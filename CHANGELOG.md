@@ -51,6 +51,11 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- **Regression tuning with `metric="r2_score"` scored every trial -inf** (#25).
+  `evaluate_regression` returned the key `r2`, so the trainer never found
+  `r2_score`. It now returns both names. An unknown metric name also raises
+  `ValueError` listing the valid choices, before any training, instead of
+  tuning on nothing.
 - **Random-holdout mode tuned on the holdout it reported.** Optuna selected
   hyperparameters on the same 20% holdout whose metrics were then shown, which biases them
   upwards. It now tunes on an inner split of the training rows, and the holdout is scored
