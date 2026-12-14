@@ -208,7 +208,7 @@ class ModelEvaluator:
             lines.append(f"MAE:  {self.metrics['mae']:.4f}")
             lines.append(f"MSE:  {self.metrics['mse']:.4f}")
             lines.append(f"RMSE: {self.metrics['rmse']:.4f}")
-            lines.append(f"R²:   {self.metrics.get('r2_score', self.metrics['r2']):.4f}")
+            lines.append(f"R²:   {self.metrics['r2']:.4f}")
 
             if "mape" in self.metrics:
                 lines.append(f"MAPE: {self.metrics['mape']:.4f}")
@@ -223,4 +223,3 @@ class ModelEvaluator:
                 f.write(report)
 
         return report
-        

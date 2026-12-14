@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import optuna
 import pandas as pd
 import pytest
 
@@ -17,16 +18,26 @@ def _regression_data():
     return X, y
 
 
-def test_regression_r2_score_gives_finite_trial_scores():
+def test_regression_r2_score_gives_finite_trial_scores(monkeypatch):
     X, y = _regression_data()
-    seen = []
+    study = optuna.create_study(direction="maximize")
+    monkeypatch.setattr(optuna, "create_study", lambda **kwargs: study)
     trainer = AutoXGBTrainer(task="regression", n_trials=2, metric="r2_score")
-    trainer.fit(X, y, progress_callback=seen.append)
+    trainer.fit(X, y)
 
-    assert seen and all(math.isfinite(p["best_value"]) for p in seen)
+    assert len(study.trials) == 2
+    assert all(math.isfinite(trial.value) for trial in study.trials)
     assert trainer.training_metrics is not None
     assert "r2_score" in trainer.training_metrics
     assert trainer.training_metrics["r2_score"] == trainer.training_metrics["r2"]
+
+
+def test_regression_metric_disambiguates_small_integer_targets():
+    X, y = _regression_data()
+    trainer = AutoXGBTrainer(metric="r2_score", n_trials=1)
+    trainer.fit(X.head(20), y.head(20).round().astype(int))
+    assert trainer.task == "regression"
+    assert math.isfinite(trainer.training_metrics["r2_score"])
 
 
 def test_unknown_classification_metric_raises_before_training():

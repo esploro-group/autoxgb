@@ -210,6 +210,9 @@ class AutoXGBTrainer:
         task = self.task
         if task == "auto":
             task = self._detect_task(y)
+            # Small samples of integer prices can look like class labels.
+            if y.dtype.kind in "iuf" and self.metric in (*_VALID_METRICS["regression"], "r2"):
+                task = "regression"
             self.task = task
         self.optimisation_metric = self.metric or (
             "f1_score" if task == "classification" else "rmse"
