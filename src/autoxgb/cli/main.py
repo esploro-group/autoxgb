@@ -62,8 +62,8 @@ def train(
     gap: int = typer.Option(0, help="Rows embargoed between train and test windows"),
     metric: Optional[str] = typer.Option(
         None,
-        help="Metric to optimise: f1_score|roc_auc|accuracy|log_loss (classification), "
-        "rmse|mae|r2_score (regression)",
+        help="Metric to optimise: f1_score|roc_auc|accuracy|precision|recall|log_loss "
+        "(classification), rmse|mae|mse|r2_score|mape (regression)",
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
 ) -> None:
