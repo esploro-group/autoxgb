@@ -425,3 +425,28 @@ class TestTemporalMetrics:
         assert "r2" in result
         # R² should be between -inf and 1 (can be negative for poor models)
         assert result["r2"] <= 1.0
+
+    @pytest.mark.parametrize("bad_period", [0, -1, -12])
+    def test_mase_and_rmsse_reject_non_positive_seasonal_period(self, bad_period):
+        """seasonal_period < 1 must raise ValueError."""
+        y_true = np.array([1.0, 2.0])
+        y_pred = np.array([1.5, 2.5])
+        y_train = np.array([1.0, 2.0, 3.0])
+
+        with pytest.raises(ValueError, match="seasonal_period must be >= 1"):
+            TemporalMetrics.mase(y_true, y_pred, y_train, seasonal_period=bad_period)
+
+        with pytest.raises(ValueError, match="seasonal_period must be >= 1"):
+            TemporalMetrics.rmsse(y_true, y_pred, y_train, seasonal_period=bad_period)
+
+    def test_mase_and_rmsse_reject_short_training_series(self):
+        """len(y_train) <= seasonal_period must raise ValueError instead of returning nan."""
+        y_true = np.array([1.0, 2.0])
+        y_pred = np.array([1.5, 2.5])
+        y_train = np.array([1.0, 2.0, 3.0])
+
+        with pytest.raises(ValueError, match="must be greater than seasonal_period"):
+            TemporalMetrics.mase(y_true, y_pred, y_train, seasonal_period=3)
+
+        with pytest.raises(ValueError, match="must be greater than seasonal_period"):
+            TemporalMetrics.rmsse(y_true, y_pred, y_train, seasonal_period=12)

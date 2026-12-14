@@ -20,6 +20,17 @@ class TemporalMetrics:
     """
 
     @staticmethod
+    def _naive_seasonal_errors(y_train: np.ndarray, seasonal_period: int) -> np.ndarray:
+        """Return in-sample seasonal naive forecast errors after validating inputs."""
+        if seasonal_period < 1:
+            raise ValueError(f"seasonal_period must be >= 1, got {seasonal_period}")
+        if len(y_train) <= seasonal_period:
+            raise ValueError(
+                f"y_train length ({len(y_train)}) must be greater than seasonal_period ({seasonal_period})"
+            )
+        return y_train[seasonal_period:] - y_train[:-seasonal_period]
+
+    @staticmethod
     def mase(
         y_true: Union[np.ndarray, pd.Series],
         y_pred: Union[np.ndarray, pd.Series],
@@ -50,10 +61,8 @@ class TemporalMetrics:
         mae_forecast = np.mean(np.abs(y_true - y_pred))
 
         # Calculate MAE of naive forecast on training data
-        naive_forecast = y_train[:-seasonal_period] if seasonal_period > 0 else y_train[:-1]
-        naive_actual = y_train[seasonal_period:] if seasonal_period > 0 else y_train[1:]
-
-        mae_naive = np.mean(np.abs(naive_actual - naive_forecast))
+        naive_errors = TemporalMetrics._naive_seasonal_errors(y_train, seasonal_period)
+        mae_naive = np.mean(np.abs(naive_errors))
 
         # Avoid division by zero
         if mae_naive == 0:
@@ -152,10 +161,8 @@ class TemporalMetrics:
         rmse_forecast = np.sqrt(mse_forecast)
 
         # Calculate RMSE of naive forecast on training data
-        naive_forecast = y_train[:-seasonal_period] if seasonal_period > 0 else y_train[:-1]
-        naive_actual = y_train[seasonal_period:] if seasonal_period > 0 else y_train[1:]
-
-        mse_naive = np.mean((naive_actual - naive_forecast) ** 2)
+        naive_errors = TemporalMetrics._naive_seasonal_errors(y_train, seasonal_period)
+        mse_naive = np.mean(naive_errors**2)
         rmse_naive = np.sqrt(mse_naive)
 
         # Avoid division by zero
