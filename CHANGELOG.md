@@ -78,6 +78,8 @@ package and the command stay `autoxgb`.
   Experiment detail failed to parse metrics.
 - `autoxgb forecast` failed because `pandas` was used before it was imported. `autoxgb worker` imported a module that does not exist (the command was removed).
 - Importing `autoxgb.api.server` no longer creates `data/autoxgb.db` as a side effect.
+- **Categorical chi-square drift detection missed shifts when sample sizes differed** (#28).
+  It now compares unequal sample sizes instead of silently reporting no drift.
 
 ### Changed
 - The distribution is renamed `autoxgboost` (an `autoxgboost` console script is added).

@@ -208,26 +208,25 @@ class DriftDetector:
             return False, None, None
 
         if self.categorical_method == "chi2":
-            # Chi-square test
-            baseline_counts = baseline.value_counts()
-            new_counts = new.value_counts()
+            # Chi-square test of independence on 2 x k paired counts
+            baseline_map = {k: int(v) for k, v in baseline.value_counts().items() if v > 0}
+            new_map = {k: int(v) for k, v in new.value_counts().items() if v > 0}
 
-            # Align categories
-            all_categories = set(baseline_counts.index) | set(new_counts.index)
-            baseline_freq = np.array([baseline_counts.get(cat, 0) for cat in all_categories])
-            new_freq = np.array([new_counts.get(cat, 0) for cat in all_categories])
-
-            # Add small constant to avoid zeros
-            baseline_freq = baseline_freq + 1
-            new_freq = new_freq + 1
-
-            # Chi-square test
-            try:
-                statistic, p_value = stats.chisquare(new_freq, baseline_freq)
-                drift_detected = p_value < self.significance_level
-                return drift_detected, p_value, statistic
-            except Exception:
+            if not baseline_map or not new_map:
                 return False, None, None
+
+            # Align categories across both samples
+            chi2_categories = list(dict.fromkeys([*baseline_map, *new_map]))
+            if len(chi2_categories) < 2:
+                return False, 1.0, 0.0
+
+            baseline_freq = np.array([baseline_map.get(cat, 0) for cat in chi2_categories])
+            new_freq = np.array([new_map.get(cat, 0) for cat in chi2_categories])
+            contingency_table = np.vstack([baseline_freq, new_freq])
+
+            statistic, p_value, _, _ = stats.chi2_contingency(contingency_table)
+            drift_detected = bool(p_value < self.significance_level)
+            return drift_detected, float(p_value), float(statistic)
 
         elif self.categorical_method == "psi":
             # Population Stability Index
