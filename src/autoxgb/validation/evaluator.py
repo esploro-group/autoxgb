@@ -154,7 +154,9 @@ class ModelEvaluator:
         metrics["mae"] = float(mean_absolute_error(y_true, y_pred))
         metrics["mse"] = float(mean_squared_error(y_true, y_pred))
         metrics["rmse"] = float(np.sqrt(metrics["mse"]))
-        metrics["r2"] = float(r2_score(y_true, y_pred))
+        # "r2_score" is the name the trainer and CLI use, "r2" stays for
+        # callers that already read it.
+        metrics["r2"] = metrics["r2_score"] = float(r2_score(y_true, y_pred))
 
         # MAPE (avoid division by zero)
         try:
@@ -206,7 +208,7 @@ class ModelEvaluator:
             lines.append(f"MAE:  {self.metrics['mae']:.4f}")
             lines.append(f"MSE:  {self.metrics['mse']:.4f}")
             lines.append(f"RMSE: {self.metrics['rmse']:.4f}")
-            lines.append(f"R²:   {self.metrics['r2']:.4f}")
+            lines.append(f"R²:   {self.metrics.get('r2_score', self.metrics['r2']):.4f}")
 
             if "mape" in self.metrics:
                 lines.append(f"MAPE: {self.metrics['mape']:.4f}")
@@ -221,3 +223,4 @@ class ModelEvaluator:
                 f.write(report)
 
         return report
+# 
