@@ -20,6 +20,11 @@ _SUMMARY_KEYS = {
     "regression": ["rmse", "mae", "r2_score", "mape"],
 }
 
+_VALID_METRICS = {
+    "classification": ["accuracy", "precision", "recall", "f1_score", "roc_auc", "log_loss"],
+    "regression": ["mae", "mse", "rmse", "r2_score", "mape"],
+}
+
 
 def _fmt_time(value: Any) -> Any:
     if isinstance(value, (pd.Timestamp, np.datetime64)):
@@ -84,8 +89,9 @@ class AutoXGBTrainer:
             gap: Rows dropped between each train window and the following test
                 window (an embargo, e.g. to cover label horizons that overlap)
             metric: Metric to optimise. Classification: 'f1_score' (default),
-                'roc_auc', 'accuracy', 'log_loss'. Regression: 'rmse' (default),
-                'mae', 'r2_score'.
+                'roc_auc', 'accuracy', 'precision', 'recall', 'log_loss'.
+                Regression: 'rmse' (default), 'mae', 'mse', 'r2_score', 'mape'.
+                An unknown name raises ValueError in fit(), before training.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -208,6 +214,15 @@ class AutoXGBTrainer:
         self.optimisation_metric = self.metric or (
             "f1_score" if task == "classification" else "rmse"
         )
+        # "r2" was the old evaluator key, keep it working as an alias.
+        if task == "regression" and self.optimisation_metric == "r2":
+            self.optimisation_metric = "r2_score"
+        valid_metrics = _VALID_METRICS.get(task)
+        if valid_metrics is not None and self.optimisation_metric not in valid_metrics:
+            raise ValueError(
+                f"Unknown metric {self.optimisation_metric!r} for {task} task. "
+                f"Valid metrics are: {', '.join(valid_metrics)}."
+            )
 
         # Encode class labels to 0..k-1 (XGBoost requirement); keep originals.
         n_classes = 0
