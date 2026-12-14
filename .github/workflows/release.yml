@@ -43,7 +43,7 @@ jobs:
           /tmp/wheel-venv/bin/autoxgb --version
           /tmp/wheel-venv/bin/autoxgboost --version
           /tmp/wheel-venv/bin/python -c "import autoxgb, autoxgb.mcp_server; print(autoxgb.__version__)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
