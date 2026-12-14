@@ -52,6 +52,7 @@ def test_evaluator_regression_metrics():
     assert "mse" in metrics
     assert "rmse" in metrics
     assert "r2" in metrics
+    assert metrics["r2_score"] == metrics["r2"]
 
     # Check MAE is positive
     assert metrics["mae"] > 0.0
