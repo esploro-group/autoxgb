@@ -32,6 +32,7 @@ def _fmt_time(value: Any) -> Any:
 # Import temporal components
 try:
     from autoxgb.temporal.forecasting import TemporalForecaster
+    from autoxgb.temporal.metrics import TemporalMetrics
     from autoxgb.temporal.validation import WalkForwardValidator
 
     TEMPORAL_AVAILABLE = True
@@ -568,7 +569,11 @@ class AutoXGBTrainer:
             exog_cols=exog_cols,
         )
 
-        # Perform walk-forward validation if requested
+        # Walk-forward validation: refit a fresh forecaster on each fold's
+        # training rows only, forecast the fold's test window, and score it.
+        # No fold ever trains on rows after its test window starts.
+        self.walk_forward_results = None
+        self.training_metrics = {}
         if use_walk_forward:
             if initial_train_size is None:
                 # Default to 70% of data for initial training
@@ -578,17 +583,75 @@ class AutoXGBTrainer:
                 initial_train_size=initial_train_size,
                 horizon=horizon,
                 step_size=max(1, horizon // 3),  # Step by ~1/3 of horizon
+                max_folds=self.n_splits,
             )
-
-            # Note: WalkForwardValidator expects a fitted model with fit/predict methods
-            # For now, we'll store the validator for later use
             self.validator = validator
 
-            # Store validation metrics if available
-            # This would require running validation, which we can add later
-            self.training_metrics = {"forecaster_fitted": True}
-        else:
-            self.training_metrics = {"forecaster_fitted": True}
+            ordered = data.sort_values(timestamp_col).reset_index(drop=True)
+            period = 1
+            features = getattr(self.temporal_forecaster, "temporal_features", None)
+            if features is not None and getattr(features, "detected_period_", None):
+                period = int(features.detected_period_)
+
+            metrics_calculator = TemporalMetrics()
+            fold_metrics = []
+            for fold_idx, (train_idx, test_idx) in enumerate(validator.split(ordered)):
+                fold_forecaster = TemporalForecaster(
+                    horizon=horizon,
+                    frequency=frequency,
+                    use_exog=(exog_cols is not None and len(exog_cols) > 0),
+                    n_estimators=self.kwargs.get("n_estimators", 100),
+                    **temporal_kwargs,
+                )
+                train_rows = ordered.iloc[train_idx]
+                test_rows = ordered.iloc[test_idx]
+                fold_forecaster.fit(
+                    data=train_rows,
+                    timestamp_col=timestamp_col,
+                    target_col=target_col,
+                    exog_cols=exog_cols,
+                )
+                y_pred = fold_forecaster.predict(
+                    steps=len(test_idx),
+                    exog_future=test_rows[exog_cols] if exog_cols else None,
+                )
+                y_train = train_rows[target_col]
+                # A fold shorter than one season cannot scale MASE by that
+                # season, so fall back to the one-step naive forecast.
+                fold_period = period if len(y_train) > period else 1
+                scores = metrics_calculator.calculate_all(
+                    y_true=test_rows[target_col].to_numpy(dtype=float),
+                    y_pred=np.asarray(y_pred, dtype=float),
+                    y_train=y_train.to_numpy(dtype=float),
+                    seasonal_period=fold_period,
+                )
+                fold_metrics.append(
+                    {
+                        "fold": fold_idx,
+                        "train_start": int(train_idx[0]),
+                        "train_end": int(train_idx[-1]),
+                        "test_start": int(test_idx[0]),
+                        "test_end": int(test_idx[-1]),
+                        "train_rows": len(train_idx),
+                        "test_rows": len(test_idx),
+                        **{
+                            k: float(scores[k])
+                            for k in ("mae", "rmse", "smape", "mase")
+                            if k in scores
+                        },
+                    }
+                )
+
+            if fold_metrics:
+                metric_keys = ["mae", "rmse", "smape", "mase"]
+                df_m = pd.DataFrame(fold_metrics)[metric_keys]
+                self.walk_forward_results = {
+                    "n_splits": len(fold_metrics),
+                    "folds": fold_metrics,
+                    "mean": {k: float(v) for k, v in df_m.mean().items()},
+                    "std": {k: float(v) for k, v in df_m.std(ddof=0).items()},
+                }
+                self.training_metrics = dict(self.walk_forward_results["mean"])
 
         return self
 
