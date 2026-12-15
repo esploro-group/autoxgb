@@ -17,6 +17,21 @@ Coordinated disclosure is preferred; we will credit you unless you ask us not to
 
 AutoXGBoost is pre-1.0. Security fixes land on `main` and in the next release.
 
+## Checking a saved model
+
+Only load models from sources you trust. Keep the companion files beside the
+model when copying it. A SHA-256 digest detects accidental changes. Anyone
+who can replace both files can also replace the digest.
+
+To authenticate files shared between trusted systems, set the same non-empty
+`AUTOXGB_MODEL_SIGNING_KEY` in the training and loading environments. Keep it
+separate from the artefacts. Saving writes a `.sig` containing an HMAC-SHA256
+over the model bytes. Loading checks it before deserialisation. A missing
+signature fails with a key configured. For a trusted unsigned legacy model,
+`AutoXGBTrainer.load(path, verify=False)` allows a missing signature with a warning.
+A mismatch still fails. Without a key, loading checks the `.sha256` digest
+and warns if it is missing. A digest alone cannot establish who wrote the file.
+
 ## Things to know when deploying
 
 | Area | What to know |

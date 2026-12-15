@@ -20,13 +20,15 @@ Environment:
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
 import time
-import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from functools import wraps
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -43,6 +45,7 @@ except ImportError:  # mcp 1.x
     MCP_V2 = False
 
 from autoxgb import __version__
+from autoxgb.utils.logger import request_id, setup_logger
 from autoxgb.workspace import Workspace, WorkspaceError, list_templates
 
 INSTRUCTIONS = """\
@@ -77,13 +80,39 @@ class Job:
             r = self.result
             d["result"] = {
                 k: r.get(k)
-                for k in ("model_id", "name", "task", "metrics", "walk_forward", "validation")
+                for k in (
+                    "model_id",
+                    "name",
+                    "task",
+                    "metrics",
+                    "walk_forward",
+                    "validation",
+                    "manifest",
+                )
             } | {"shap_top_features": (r.get("shap_importance") or [])[:5]}
         return d
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+logger = logging.getLogger("autoxgb.mcp")
+
+
+def _log_tool(func):
+    """Correlate the call with its background job, without logging arguments."""
+
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        token = request_id.set(uuid.uuid4().hex)
+        try:
+            logger.info("Tool %s", func.__name__)
+            return func(*args, **kwargs)
+        finally:
+            request_id.reset(token)
+
+    return wrapped
 
 
 class JobManager:
@@ -97,12 +126,14 @@ class JobManager:
         job = Job(job_id=uuid.uuid4().hex[:12], params=params)
         with self._lock:
             self.jobs[job.job_id] = job
-        self._pool.submit(self._run, job)
+        logger.info("Training queued", extra={"job_id": job.job_id})
+        self._pool.submit(copy_context().run, self._run, job)
         return job
 
     def _run(self, job: Job) -> None:
         job.status = "running"
         job.started_at = _now()
+        logger.info("Training running", extra={"job_id": job.job_id})
 
         def on_progress(p: dict[str, Any]) -> None:
             job.progress = p
@@ -112,11 +143,10 @@ class JobManager:
             job.status = "completed"
         except Exception as exc:  # surfaced to the client via get_job
             job.error = f"{type(exc).__name__}: {exc}"
-            if not isinstance(exc, WorkspaceError):
-                traceback.print_exc(file=sys.stderr)
             job.status = "failed"
         finally:
             job.finished_at = _now()
+            logger.info("Training %s", job.status, extra={"job_id": job.job_id})
 
     def get(self, job_id: str) -> Job:
         try:
@@ -139,6 +169,7 @@ def create_server(
 
     Separated from ``main`` so tests can drive it in-memory.
     """
+    setup_logger(logger.name, stderr=True)
     ws = workspace or Workspace()
     jobs = JobManager(ws, max_workers=int(os.environ.get("AUTOXGB_MCP_WORKERS", "1")))
     if MCP_V2:
@@ -148,6 +179,7 @@ def create_server(
     mcp._autoxgb_http = {"host": host, "port": port}
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def profile_dataset(path: str, target: str | None = None) -> dict[str, Any]:
         """Profile a CSV/Parquet file: shape, column types, missingness, duplicates,
         data-quality score, likely time columns and (if target given) class balance or
@@ -155,6 +187,7 @@ def create_server(
         return ws.profile_dataset(path, target)
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def list_domain_templates() -> list[dict[str, Any]]:
         """List domain templates (e.g. finance_credit_scoring, finance_fraud_detection)
         with their required/optional feature names. Pass a template name to train_model
@@ -162,6 +195,7 @@ def create_server(
         return list_templates()
 
     @mcp.tool(annotations=WRITES)
+    @_log_tool
     def train_model(
         path: str,
         target: str,
@@ -177,6 +211,11 @@ def create_server(
         wait_seconds: float = 0,
         split_by: Literal["row", "period"] = "row",
         entity_column: str | None = None,
+        pruning: bool = False,
+        n_jobs: int | None = None,
+        device: Literal["cpu", "cuda"] | None = None,
+        optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -191,6 +230,10 @@ def create_server(
           "period" with time_column to keep each observed timestamp together.
         - metric: classification f1_score (default) | roc_auc | accuracy | log_loss;
           regression rmse (default) | mae | r2_score.
+        - pruning: stop weak trials after at least half the tuning folds.
+        - early_stopping_rounds: positive patience within each walk-forward fold.
+        - n_jobs: threads per XGBoost model. device: cpu or cuda.
+        - optuna_jobs: concurrent trials (default 1).
         - template: optional domain template name from list_domain_templates.
         """
         params = dict(
@@ -201,6 +244,11 @@ def create_server(
             split_by=split_by,
             entity_column=entity_column,
             n_trials=max(1, min(int(n_trials), 500)),
+            pruning=pruning,
+            n_jobs=n_jobs,
+            device=device,
+            optuna_jobs=optuna_jobs,
+            early_stopping_rounds=early_stopping_rounds,
             n_splits=n_splits,
             gap=gap,
             test_size=test_size,
@@ -216,6 +264,7 @@ def create_server(
         return job.view()
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def get_job(job_id: str) -> dict[str, Any]:
         """Status of a training job: queued | running | completed | failed, Optuna
         progress (trial / n_trials / best_value), and on completion the model_id,
@@ -223,6 +272,7 @@ def create_server(
         return jobs.get(job_id).view()
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def list_jobs() -> list[dict[str, Any]]:
         """List training jobs started by this server process (most recent first)."""
         return [
@@ -232,12 +282,14 @@ def create_server(
         ]
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def list_models() -> list[dict[str, Any]]:
         """List trained models in the workspace with task, target, validation strategy
         and holdout metrics."""
         return ws.list_models()
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def get_model(model_id: str) -> dict[str, Any]:
         """Full training record for a model: validation scheme (train/holdout periods,
         fold boundaries), holdout metrics, per-fold walk-forward metrics, best
@@ -245,6 +297,7 @@ def create_server(
         return ws.get_model(model_id)
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def predict(
         model_id: str,
         path: str | None = None,
@@ -257,6 +310,7 @@ def create_server(
         return ws.predict(model_id, data_path=path, records=records, max_rows=max_rows)
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def explain_model(
         model_id: str,
         path: str | None = None,
@@ -269,6 +323,7 @@ def create_server(
         return ws.explain(model_id, data_path=path, top_k=top_k, row_index=row_index)
 
     @mcp.tool(annotations=WRITES)
+    @_log_tool
     def generate_model_card(
         model_id: str,
         intended_use: list[str] | None = None,
@@ -345,10 +400,7 @@ def main(
     os.environ.setdefault("AUTOXGB_PROGRESS_BAR", "0")
     ws = Workspace(home) if home else Workspace()
     mcp = create_server(ws, host=host, port=port)
-    print(
-        f"autoxgb MCP server {__version__} | transport={transport} | workspace={ws.root}",
-        file=sys.stderr,
-    )
+    logger.info("Starting MCP server %s over %s", __version__, transport)
     if transport == "stdio":
         _run_stdio(mcp)
     elif transport in ("streamable-http", "http", "sse"):

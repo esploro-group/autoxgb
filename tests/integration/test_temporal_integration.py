@@ -112,6 +112,8 @@ class TestTemporalIntegration:
         assert loaded_trainer.is_temporal is True
         assert loaded_trainer.task == "forecasting"
         assert loaded_trainer.temporal_forecaster is not None
+        assert loaded_trainer.manifest == trainer.manifest
+        assert len(loaded_trainer.manifest["data_sha256"]) == 64
 
         # Test prediction works
         forecast = loaded_trainer.predict_temporal(steps=7)

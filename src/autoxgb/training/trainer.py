@@ -1,18 +1,27 @@
 """Main training class for AutoXGBoost."""
 
+import json
 import pickle
+import warnings
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union, cast
 
 import numpy as np
+import optuna
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
-from xgboost import XGBClassifier, XGBRegressor
+from xgboost import Booster, XGBClassifier, XGBRegressor
+from xgboost.core import XGBoostError
 
+from autoxgb._model_files import read_model, write_model
 from autoxgb.preprocessing.encoder import AutoEncoder
+from autoxgb.training.early_stopping import record_tree_counts, stopping_split
+from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
+from autoxgb.validation.overfitting import backtest_overfitting
 from autoxgb.validation.splitter import (
     PurgedKFold,
     TimeSeriesSplitter,
@@ -45,6 +54,7 @@ def _fmt_time(value: Any) -> Any:
 # Import temporal components
 try:
     from autoxgb.temporal.forecasting import TemporalForecaster
+    from autoxgb.temporal.metrics import TemporalMetrics
     from autoxgb.temporal.validation import WalkForwardValidator
 
     TEMPORAL_AVAILABLE = True
@@ -86,6 +96,11 @@ class AutoXGBTrainer:
         cv: str = "walk_forward",
         label_horizon: int = 0,
         embargo: int = 0,
+        pruning: bool = False,
+        n_jobs: Optional[int] = None,
+        device: Optional[str] = None,
+        optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -112,6 +127,12 @@ class AutoXGBTrainer:
                 together and counts integer gaps and the holdout fraction in observed periods.
             entity_column: With time_column, exclude training rows whose ID occurs in
                 the following test window. The ID is never used as a feature.
+            pruning: Allow Optuna to stop weak trials after at least half the folds.
+            n_jobs: XGBoost threads per model. None keeps the XGBoost default.
+            device: XGBoost device ("cpu" or "cuda"). None keeps the default.
+            optuna_jobs: Concurrent Optuna trials, independent of XGBoost threads.
+            early_stopping_rounds: Optional patience for choosing the tree count on
+                a trailing slice inside each walk-forward training window.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -125,6 +146,11 @@ class AutoXGBTrainer:
         self.cv = cv
         self.label_horizon = label_horizon
         self.embargo = embargo
+        self.pruning = pruning
+        self.n_jobs = n_jobs
+        self.device = device
+        self.optuna_jobs = optuna_jobs
+        self.early_stopping_rounds = early_stopping_rounds
         self.metric = metric
         self.kwargs = kwargs
 
@@ -133,6 +159,7 @@ class AutoXGBTrainer:
         self.feature_names: Optional[list[str]] = None
         self.best_params: Optional[Dict[str, Any]] = None
         self.training_metrics: Optional[Dict[str, float]] = None
+        self.manifest: dict[str, Any] | None = None
         self.label_encoder: Optional[LabelEncoder] = None
         self.classes_: Optional[np.ndarray] = None
         self.walk_forward_results: Optional[Dict[str, Any]] = None
@@ -166,6 +193,35 @@ class AutoXGBTrainer:
         if value is None or (isinstance(value, float) and np.isnan(value)):
             return float("-inf")
         return float(value) if name in self._MAXIMISE else -float(value)
+
+    def _resource_params(self) -> Dict[str, Any]:
+        """Validate training resources once, before starting the study."""
+        for name, jobs in (("n_jobs", self.n_jobs), ("optuna_jobs", self.optuna_jobs)):
+            if jobs is not None and jobs != -1 and jobs < 1:
+                raise ValueError(f"{name} must be positive or -1")
+        if self.n_jobs not in (None, 1) and self.optuna_jobs != 1:
+            warnings.warn(
+                "Parallel Optuna trials with multithreaded XGBoost can oversubscribe CPU cores. "
+                "Set n_jobs=1 or optuna_jobs=1.",
+                stacklevel=3,
+            )
+        if self.device not in (None, "cpu", "cuda"):
+            raise ValueError("device must be 'cpu' or 'cuda'")
+        if self.device == "cuda":
+            # XGBoost can silently fall back to CPU even in a CUDA-enabled build.
+            try:
+                probe = Booster(params={"num_feature": 1, "device": "cuda", "verbosity": 0})
+                resolved = json.loads(probe.save_config())["learner"]["generic_param"]["device"]
+            except XGBoostError as exc:
+                raise ValueError("XGBoost could not initialise CUDA") from exc
+            if not resolved.startswith("cuda"):
+                raise ValueError("CUDA is unavailable to XGBoost. Use device='cpu' instead.")
+        params: Dict[str, Any] = {}
+        if self.n_jobs is not None:
+            params["n_jobs"] = self.n_jobs
+        if self.device is not None:
+            params["device"] = self.device
+        return params
 
     def _make_model(self, task: str, params: Dict[str, Any], n_classes: int):
         params = dict(params)
@@ -220,7 +276,7 @@ class AutoXGBTrainer:
             test_size: Fraction of rows or periods held out (the most recent when
                 ``time_column`` is set, a random sample otherwise)
             progress_callback: Called after every Optuna trial with a dict
-                ``{"trial", "n_trials", "best_value", "metric"}``
+                ``{"trial", "n_trials", "best_value", "metric", "duration_seconds"}``
 
         Returns:
             self: Fitted trainer instance
@@ -232,6 +288,20 @@ class AutoXGBTrainer:
             raise ValueError("split_by must be 'row' or 'period'")
         if self.split_by == "period" and validation_data is None and self.time_column is None:
             raise ValueError("split_by='period' requires a time_column")
+        if self.pruning and (not time_aware or self.n_splits < 2):
+            raise ValueError(
+                "pruning requires a time_column, at least two folds and no validation_data"
+            )
+        patience = self.early_stopping_rounds
+        if patience is not None:
+            if isinstance(patience, bool) or not isinstance(patience, int) or patience < 1:
+                raise ValueError("early_stopping_rounds must be a positive integer")
+            if not time_aware or self.cv != "walk_forward" or self.n_splits < 2:
+                raise ValueError(
+                    "early_stopping_rounds requires walk-forward folds, a time_column "
+                    "and no validation_data"
+                )
+        resources = self._resource_params()
         purged = None
         if self.cv == "purged_kfold":
             if not time_aware:
@@ -261,6 +331,7 @@ class AutoXGBTrainer:
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
         X = X.reset_index(drop=True)
+        raw_features = X
         y = pd.Series(np.asarray(y), name=getattr(y, "name", "target"))
 
         task = self.task
@@ -455,6 +526,23 @@ class AutoXGBTrainer:
             Xte = enc.transform(X.iloc[te])
             fold_data.append((Xtr, y_enc.iloc[tr], Xte, y_enc.iloc[te]))
 
+        # Inner selectors need their own encoders, fitted before the validation slice.
+        stopping_data = []
+        if patience is not None:
+            for (tr, _), info in zip(folds, self.validation_info["folds"], strict=True):
+                stopping_data.append(
+                    stopping_split(
+                        X.iloc[tr],
+                        y_enc.iloc[tr],
+                        times.iloc[tr],
+                        entities.iloc[tr] if entities is not None else None,
+                        task=task,
+                        split_by=self.split_by,
+                        gap=self.gap,
+                        info=info,
+                    )
+                )
+
         # Without walk-forward folds, tune on an inner split of the training rows
         # so the holdout that is reported is never used to choose hyperparameters.
         tune_data = (X_train_encoded, y_train, X_val_encoded, y_val)
@@ -473,24 +561,54 @@ class AutoXGBTrainer:
                 )
                 self.validation_info["tuning"] = "holdout"
 
+        warmup = (len(fold_data) + 1) // 2
         optimizer = HyperparameterOptimizer(
             n_trials=self.n_trials,
+            n_jobs=self.optuna_jobs,
+            pruner=optuna.pruners.MedianPruner(n_warmup_steps=warmup) if self.pruning else None,
             random_seed=self.random_seed,
             direction="maximize",
         )
 
         def objective(trial):
             params = optimizer.get_default_search_space(trial, task)
+            params.update(resources)
             if fold_data:
                 scores = []
-                for Xtr, ytr, Xte, yte in fold_data:
+                by_fold: list[float | None] = [None] * len(fold_data)
+                iterations: list[int | None] = [None] * len(fold_data)
+                for step, (Xtr, ytr, Xte, yte) in enumerate(fold_data, start=1):
                     if task == "classification" and ytr.nunique() < 2:
                         continue
-                    model = self._make_model(task, params, n_classes)
+                    fold_params = params
+                    if stopping_data and (split := stopping_data[step - 1]) is not None:
+                        Xi, yi, Xv, yv = split
+                        selector = self._make_model(
+                            task, {**params, "early_stopping_rounds": patience}, n_classes
+                        )
+                        selector.fit(Xi, yi, eval_set=[(Xv, yv)], verbose=False)
+                        iteration = int(selector.best_iteration)
+                        iterations[step - 1] = iteration
+                        fold_params = {**params, "n_estimators": iteration + 1}
+                    # Refit from scratch on the full outer training window.
+                    model = self._make_model(task, fold_params, n_classes)
                     model.fit(Xtr, ytr, verbose=False)
-                    scores.append(self._score(task, self._evaluate(task, model, Xte, yte.values)))
-                finite = [s for s in scores if np.isfinite(s)]
-                return float(np.mean(finite)) if finite else float("-inf")
+                    score = self._score(task, self._evaluate(task, model, Xte, yte.values))
+                    if not np.isfinite(score):
+                        continue
+                    scores.append(score)
+                    by_fold[step - 1] = score
+                    if self.pruning:
+                        trial.report(float(np.mean(scores)), step=step)
+                        # Count scored folds, even when earlier folds were unusable.
+                        # A fully evaluated trial should always compete for best.
+                        if len(scores) >= warmup and step < len(fold_data) and trial.should_prune():
+                            trial.set_user_attr("fold_scores", by_fold)
+                            raise optuna.TrialPruned()
+                trial.set_user_attr("fold_scores", by_fold)
+                if stopping_data:
+                    trial.set_user_attr("best_iterations", iterations)
+                return float(np.mean(scores)) if scores else float("-inf")
             Xtr, ytr, Xte, yte = tune_data
             model = self._make_model(task, params, n_classes)
             model.fit(Xtr, ytr, verbose=False)
@@ -507,6 +625,9 @@ class AutoXGBTrainer:
                 progress_callback(
                     {
                         "trial": trial.number + 1,
+                        "duration_seconds": (
+                            trial.duration.total_seconds() if trial.duration is not None else None
+                        ),
                         "n_trials": self.n_trials,
                         "best_value": best,
                         "metric": self.optimisation_metric,
@@ -516,12 +637,45 @@ class AutoXGBTrainer:
             callbacks.append(_cb)
 
         best = optimizer.optimize(objective, callbacks=callbacks)
-        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0}
+        if fold_data and self.cv == "walk_forward":
+            assert optimizer.study is not None
+            # Read in trial-number order, even if parallel trials finished out of order.
+            rows = [
+                {
+                    "trial_id": t.number,
+                    "state": t.state.name.lower(),
+                    "scores": t.user_attrs["fold_scores"],
+                }
+                for t in optimizer.study.get_trials(deepcopy=False)
+            ]
+            value = optimizer.study.best_value
+            if self.optimisation_metric not in self._MAXIMISE:
+                value = -value
+            self.validation_info.update(
+                trial_scores=rows,
+                tuning_metric=self.optimisation_metric,
+                tuning_mean=value if np.isfinite(value) else None,
+                pbo=backtest_overfitting(rows),
+            )
+        if self.pruning and optimizer.study is not None:
+            self.validation_info["pruned_trials"] = len(
+                optimizer.study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.PRUNED,))
+            )
+        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0, **resources}
         if task == "classification":
             fixed.update({"objective": "binary:logistic", "eval_metric": "logloss"})
         else:
             fixed.update({"objective": "reg:squarederror", "eval_metric": "rmse"})
         self.best_params = {**fixed, **best}
+
+        if patience is not None:
+            assert optimizer.study is not None
+            self.best_params["n_estimators"] = record_tree_counts(
+                self.validation_info,
+                optimizer.study.best_trial.user_attrs["best_iterations"],
+                self.best_params["n_estimators"],
+                patience,
+            )
 
         # Tuning fold metrics for the chosen parameters
         if fold_data:
@@ -529,7 +683,11 @@ class AutoXGBTrainer:
             for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
                 if task == "classification" and ytr.nunique() < 2:
                     continue
-                model = self._make_model(task, self.best_params, n_classes)
+                fold_params = self.best_params
+                if patience is not None:
+                    trees = self.validation_info["folds"][i]["n_estimators"]
+                    fold_params = {**fold_params, "n_estimators": trees}
+                model = self._make_model(task, fold_params, n_classes)
                 model.fit(Xtr, ytr, verbose=False)
                 m = self._evaluate(task, model, Xte, yte.values)
                 fold_metrics.append({"fold": i, **{k: m[k] for k in _SUMMARY_KEYS[task] if k in m}})
@@ -547,6 +705,14 @@ class AutoXGBTrainer:
         self.model.fit(X_train_encoded, y_train)
         self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
+
+        # Map the final training rows back to the original inputs, before label
+        # encoding and removal of time/entity columns. Never fingerprint the holdout.
+        positions = order[X_train.index] if time_aware else X_train.index
+        frame = pd.concat([raw_features.iloc[positions], y.iloc[positions]], axis=1)
+        self.manifest = training_manifest(
+            frame, self.random_seed, self.validation_info.get("train_period")
+        )
 
         return self
 
@@ -692,7 +858,11 @@ class AutoXGBTrainer:
             exog_cols=exog_cols,
         )
 
-        # Perform walk-forward validation if requested
+        # Walk-forward validation: refit a fresh forecaster on each fold's
+        # training rows only, forecast the fold's test window, and score it.
+        # No fold ever trains on rows after its test window starts.
+        self.walk_forward_results = None
+        self.training_metrics = {}
         if use_walk_forward:
             if initial_train_size is None:
                 # Default to 70% of data for initial training
@@ -702,18 +872,82 @@ class AutoXGBTrainer:
                 initial_train_size=initial_train_size,
                 horizon=horizon,
                 step_size=max(1, horizon // 3),  # Step by ~1/3 of horizon
+                max_folds=self.n_splits,
             )
-
-            # Note: WalkForwardValidator expects a fitted model with fit/predict methods
-            # For now, we'll store the validator for later use
             self.validator = validator
 
-            # Store validation metrics if available
-            # This would require running validation, which we can add later
-            self.training_metrics = {"forecaster_fitted": True}
-        else:
-            self.training_metrics = {"forecaster_fitted": True}
+            ordered = data.sort_values(timestamp_col).reset_index(drop=True)
+            period = 1
+            features = getattr(self.temporal_forecaster, "temporal_features", None)
+            if features is not None and getattr(features, "detected_period_", None):
+                period = int(features.detected_period_)
 
+            metrics_calculator = TemporalMetrics()
+            fold_metrics = []
+            for fold_idx, (train_idx, test_idx) in enumerate(validator.split(ordered)):
+                fold_forecaster = TemporalForecaster(
+                    horizon=horizon,
+                    frequency=frequency,
+                    use_exog=(exog_cols is not None and len(exog_cols) > 0),
+                    n_estimators=self.kwargs.get("n_estimators", 100),
+                    **temporal_kwargs,
+                )
+                train_rows = ordered.iloc[train_idx]
+                test_rows = ordered.iloc[test_idx]
+                fold_forecaster.fit(
+                    data=train_rows,
+                    timestamp_col=timestamp_col,
+                    target_col=target_col,
+                    exog_cols=exog_cols,
+                )
+                y_pred = fold_forecaster.predict(
+                    steps=len(test_idx),
+                    exog_future=test_rows[exog_cols] if exog_cols else None,
+                )
+                y_train = train_rows[target_col]
+                # A fold shorter than one season cannot scale MASE by that
+                # season, so fall back to the one-step naive forecast.
+                fold_period = period if len(y_train) > period else 1
+                scores = metrics_calculator.calculate_all(
+                    y_true=test_rows[target_col].to_numpy(dtype=float),
+                    y_pred=np.asarray(y_pred, dtype=float),
+                    y_train=y_train.to_numpy(dtype=float),
+                    seasonal_period=fold_period,
+                )
+                fold_metrics.append(
+                    {
+                        "fold": fold_idx,
+                        "train_start": int(train_idx[0]),
+                        "train_end": int(train_idx[-1]),
+                        "test_start": int(test_idx[0]),
+                        "test_end": int(test_idx[-1]),
+                        "train_rows": len(train_idx),
+                        "test_rows": len(test_idx),
+                        **{
+                            k: float(scores[k])
+                            for k in ("mae", "rmse", "smape", "mase")
+                            if k in scores
+                        },
+                    }
+                )
+
+            if fold_metrics:
+                metric_keys = ["mae", "rmse", "smape", "mase"]
+                df_m = pd.DataFrame(fold_metrics)[metric_keys]
+                self.walk_forward_results = {
+                    "n_splits": len(fold_metrics),
+                    "folds": fold_metrics,
+                    "mean": {k: float(v) for k, v in df_m.mean().items()},
+                    "std": {k: float(v) for k, v in df_m.std(ddof=0).items()},
+                }
+                self.training_metrics = dict(self.walk_forward_results["mean"])
+
+        dates = data[timestamp_col]
+        self.manifest = training_manifest(
+            data[[timestamp_col, *(exog_cols or []), target_col]],
+            temporal_kwargs.get("random_state", temporal_kwargs.get("seed")),
+            [_fmt_time(dates.min()), _fmt_time(dates.max())],
+        )
         return self
 
     def predict_temporal(
@@ -772,6 +1006,7 @@ class AutoXGBTrainer:
             "feature_names": self.feature_names,
             "best_params": self.best_params,
             "training_metrics": self.training_metrics,
+            "manifest": self.manifest,
             "n_trials": self.n_trials,
             "time_column": self.time_column,
             "random_seed": self.random_seed,
@@ -786,22 +1021,28 @@ class AutoXGBTrainer:
             "cv": self.cv,
             "label_horizon": self.label_horizon,
             "embargo": self.embargo,
+            "pruning": self.pruning,
+            "n_jobs": self.n_jobs,
+            "device": self.device,
+            "optuna_jobs": self.optuna_jobs,
+            "early_stopping_rounds": self.early_stopping_rounds,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
             "validation_info": self.validation_info,
         }
 
-        with open(path, "wb") as f:
-            pickle.dump(save_dict, f)
+        write_model(path, pickle.dumps(save_dict))
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "AutoXGBTrainer":
+    def load(cls, path: Union[str, Path], *, verify: bool = True) -> "AutoXGBTrainer":
         """
         Load a trained model.
 
         Args:
-            path: Path to the saved model
+            path: Path to the saved model from a trusted source.
+            verify: Require a signature when a signing key is configured. Set to
+                False only for trusted unsigned legacy files. Mismatches always fail.
 
         Returns:
             trainer: Loaded trainer instance
@@ -810,8 +1051,8 @@ class AutoXGBTrainer:
         if not path.exists():
             raise FileNotFoundError(f"Model file not found: {path}")
 
-        with open(path, "rb") as f:
-            save_dict = pickle.load(f)
+        # Deserialise the same bytes we checked, without reopening the file.
+        save_dict = pickle.load(BytesIO(read_model(path, verify=verify)))
 
         # Create new instance
         trainer = cls(
@@ -822,6 +1063,11 @@ class AutoXGBTrainer:
             cv=save_dict.get("cv", "walk_forward"),
             label_horizon=save_dict.get("label_horizon", 0),
             embargo=save_dict.get("embargo", 0),
+            pruning=save_dict.get("pruning", False),
+            n_jobs=save_dict.get("n_jobs"),
+            device=save_dict.get("device"),
+            optuna_jobs=save_dict.get("optuna_jobs", 1),
+            early_stopping_rounds=save_dict.get("early_stopping_rounds"),
             random_seed=save_dict.get("random_seed", 42),
         )
 
@@ -831,6 +1077,9 @@ class AutoXGBTrainer:
         trainer.feature_names = save_dict.get("feature_names")
         trainer.best_params = save_dict.get("best_params")
         trainer.training_metrics = save_dict.get("training_metrics")
+        trainer.manifest = save_dict.get("manifest")
+        if trainer.manifest:
+            warn_on_version_change(trainer.manifest)
         trainer.temporal_forecaster = save_dict.get("temporal_forecaster")
         trainer.is_temporal = save_dict.get("is_temporal", False)
         trainer.label_encoder = save_dict.get("label_encoder")

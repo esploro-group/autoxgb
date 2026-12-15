@@ -28,6 +28,8 @@ import os
 import shutil
 import uuid
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
 from time import perf_counter
@@ -35,9 +37,13 @@ import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
+from autoxgb._model_files import SIDECARS
+from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
+from autoxgb.api.observability import Metrics, RequestLog, server_error
+from autoxgb.utils.logger import JsonFormatter, json_logging, setup_logger
 from autoxgb.api.security import (
     ALLOWED_HOSTS_ENV,
     CORS_ORIGINS_ENV,
@@ -82,102 +88,33 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["*"],
     )
-    # Added last, so it runs first: refuse other origins and foreign Host headers
+    # Refuse other origins and foreign Host headers
     # before CORS handling or any route.
     app.add_middleware(LocalOriginGuard, allowed_origins=origins, allowed_hosts=allowed_hosts)
 
+    logger = setup_logger("autoxgb.studio", stderr=True)
+    metrics = None
+    if os.environ.get("AUTOXGB_METRICS") == "1":
+        try:
+            metrics = Metrics(app)
+        except ModuleNotFoundError as exc:
+            if exc.name != "prometheus_client":
+                raise
+            raise RuntimeError("Install autoxgboost[observability] to enable metrics") from exc
+    app.add_middleware(RequestLog, logger=logger, metrics=metrics)
+    app.add_exception_handler(Exception, server_error)
+
     # Storage paths
-    data_path = Path(data_dir)
+    data_path = Path(data_dir).resolve()
     models_dir = data_path / "models"
     datasets_dir = data_path / "datasets"
-    db_path = data_path / "autoxgb.db"
+    db_path = data_path / DATABASE
 
     data_path.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as db:
+        migrate(db, data_path)
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
-
-    # Initialize SQLite database
-    def init_db():
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        c = conn.cursor()
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS datasets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                filename TEXT NOT NULL,
-                filepath TEXT NOT NULL,
-                rows INTEGER,
-                columns INTEGER,
-                file_size INTEGER,
-                column_names TEXT,
-                column_types TEXT,
-                description TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS experiments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                dataset_id INTEGER,
-                target_column TEXT,
-                task TEXT,
-                status TEXT DEFAULT 'pending',
-                progress INTEGER DEFAULT 0,
-                message TEXT,
-                config TEXT,
-                metrics TEXT,
-                model_path TEXT,
-                feature_importance TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                completed_at TIMESTAMP,
-                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS models (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                experiment_id INTEGER,
-                filepath TEXT NOT NULL,
-                task TEXT,
-                metrics TEXT,
-                is_active INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (experiment_id) REFERENCES experiments(id)
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS suggestions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dataset_id INTEGER,
-                category TEXT,
-                priority TEXT,
-                title TEXT,
-                description TEXT,
-                action TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
-            )
-        """
-        )
-
-        conn.commit()
-        conn.close()
-
-    init_db()
 
     def get_db():
         conn = sqlite3.connect(str(db_path))
@@ -304,7 +241,7 @@ def create_app(
 
         # Load preview
         try:
-            filepath = Path(d["filepath"])
+            filepath = data_path / d["filepath"]
             if filepath.exists():
                 df = pd.read_csv(filepath, nrows=100)
                 d["preview"] = df.to_dict(orient="records")
@@ -360,7 +297,7 @@ def create_app(
             (
                 name or file.filename,
                 file.filename,
-                str(filepath),
+                filepath.relative_to(data_path).as_posix(),
                 rows,
                 columns,
                 file_size,
@@ -395,7 +332,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Dataset not found")
 
         # Delete file
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if filepath.exists():
             filepath.unlink()
 
@@ -418,7 +355,7 @@ def create_app(
         if not row:
             raise HTTPException(status_code=404, detail="Dataset not found")
 
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Dataset file not found")
 
@@ -662,7 +599,18 @@ def create_app(
         entity_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""
-        conn = get_db_func()
+
+        def transition(status: str) -> None:
+            logger.info("Training %s", status, extra={"job_id": experiment_id})
+            if metrics is not None:
+                metrics.jobs.labels(status).inc()
+
+        transition("running")
+        try:
+            conn = get_db_func()
+        except sqlite3.Error:
+            transition("failed")
+            raise
         c = conn.cursor()
 
         def update_progress(progress: int, message: str, status: str = "running"):
@@ -679,7 +627,7 @@ def create_app(
             update_progress(5, "Loading data...")
 
             # Load data
-            filepath = Path(dataset_path)
+            filepath = data_path / dataset_path
             df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
 
             update_progress(10, "Preparing features...")
@@ -708,6 +656,8 @@ def create_app(
             )
 
             def on_trial(p: Dict[str, Any]):
+                if metrics is not None and p.get("duration_seconds") is not None:
+                    metrics.trials.observe(p["duration_seconds"])
                 pct = 20 + int(60 * p["trial"] / max(1, p["n_trials"]))
                 best = p.get("best_value")
                 best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
@@ -720,7 +670,7 @@ def create_app(
             update_progress(80, "Evaluating model...")
 
             # Get metrics from training_metrics attribute
-            metrics = trainer.training_metrics or {}
+            training_metrics = trainer.training_metrics or {}
 
             # Save model
             model_path = models_dir_path / f"experiment_{experiment_id}.pkl"
@@ -780,8 +730,8 @@ def create_app(
                 WHERE id = ?
             """,
                 (
-                    json.dumps(metrics),
-                    str(model_path),
+                    json.dumps(training_metrics),
+                    model_path.relative_to(data_path).as_posix(),
                     json.dumps(feature_importance),
                     datetime.now(timezone.utc).isoformat(),
                     actual_task,
@@ -799,15 +749,17 @@ def create_app(
                 (
                     f"Model from Experiment {experiment_id}",
                     experiment_id,
-                    str(model_path),
+                    model_path.relative_to(data_path).as_posix(),
                     actual_task,
-                    json.dumps(metrics),
+                    json.dumps(training_metrics),
                 ),
             )
 
             conn.commit()
+            transition("completed")
 
         except Exception as e:
+            transition("failed")
             c.execute(
                 """
                 UPDATE experiments SET status = 'failed', message = ?, progress = 0 WHERE id = ?
@@ -839,7 +791,7 @@ def create_app(
         if row["status"] != "completed" or not row["model_path"]:
             raise HTTPException(status_code=409, detail="Experiment has not completed")
 
-        trainer = AutoXGBTrainer.load(row["model_path"])
+        trainer = AutoXGBTrainer.load(data_path / row["model_path"])
         config = json.loads(row["config"]) if row["config"] else {}
         metrics = json.loads(row["metrics"]) if row["metrics"] else {}
         importance = json.loads(row["feature_importance"]) if row["feature_importance"] else []
@@ -857,6 +809,7 @@ def create_app(
             training_duration=config.get("training_seconds"),
             validation_strategy=validation.get("description", "holdout"),
             validation_info=validation,
+            manifest=trainer.manifest,
             test_size=float(config.get("test_size", 0.2)),
         )
         card.add_performance_metrics(
@@ -939,7 +892,7 @@ def create_app(
     def _model_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         """Serialise a models row in the camelCase shape the Studio expects."""
         m = dict(row)
-        filepath = Path(m["filepath"])
+        filepath = data_path / m["filepath"]
         return {
             "id": m["id"],
             "name": m["name"],
@@ -976,7 +929,7 @@ def create_app(
     @api.get("/models/{model_id}/download")
     async def download_model(model_id: int):
         """Download the pickled model file. Only load pickles you trust."""
-        filepath = Path(_model_row(model_id)["filepath"])
+        filepath = data_path / _model_row(model_id)["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Model file not found")
         return FileResponse(
@@ -993,9 +946,11 @@ def create_app(
         row = c.execute("SELECT filepath FROM models WHERE id = ?", (model_id,)).fetchone()
 
         if row:
-            filepath = Path(row["filepath"])
+            filepath = data_path / row["filepath"]
             if filepath.exists():
                 filepath.unlink()
+            for suffix in SIDECARS:
+                Path(str(filepath) + suffix).unlink(missing_ok=True)
 
         c.execute("DELETE FROM models WHERE id = ?", (model_id,))
         conn.commit()
@@ -1039,7 +994,7 @@ def create_app(
         if not row:
             raise HTTPException(status_code=404, detail="Model not found")
 
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Model file not found")
         if not request.data:
@@ -1082,7 +1037,7 @@ def create_app(
 
             if row:
                 try:
-                    df = pd.read_csv(row["filepath"])
+                    df = pd.read_csv(data_path / row["filepath"])
                     assistant.load_dataset(df, row["name"])
 
                     if request.context.get("target_column"):
@@ -1167,6 +1122,26 @@ def create_app(
     async def health():
         return {"status": "healthy", "service": "autoxgb-api"}
 
+    @app.get("/ready")
+    def ready():
+        """Check storage without creating a missing database or changing its data."""
+        try:
+            with tempfile.NamedTemporaryFile(dir=data_path) as probe:
+                probe.write(b"1")
+                probe.flush()
+        except OSError:
+            raise HTTPException(status_code=503, detail="Data directory unavailable")
+        try:
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
+                if db.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
+                    raise HTTPException(status_code=503, detail="Studio schema version mismatch")
+                # Exercise a real write transaction without touching any model rows.
+                db.execute("UPDATE models SET id = id WHERE 0")
+                db.rollback()
+        except sqlite3.Error:
+            raise HTTPException(status_code=503, detail="Database unavailable or not writable")
+        return {"status": "ready"}
+
     # Mount API router
     app.include_router(api)
 
@@ -1215,8 +1190,17 @@ def run_server(
         os.environ[CORS_ORIGINS_ENV] = ",".join(validate_origins(cors_origins))
     if not is_loopback_host(host) and ALLOWED_HOSTS_ENV not in os.environ:
         os.environ[ALLOWED_HOSTS_ENV] = "*"
+    from copy import deepcopy
+    from uvicorn.config import LOGGING_CONFIG
+
+    log_config = deepcopy(LOGGING_CONFIG)
+    if json_logging():
+        log_config["formatters"]["default"] = {"()": JsonFormatter}
+        os.environ["AUTOXGB_PROGRESS_BAR"] = "0"
     uvicorn.run(
         "autoxgb.api.server:get_app",
+        log_config=log_config,
+        access_log=False,  # RequestLog uses route templates instead of raw paths and queries.
         factory=True,
         host=host,
         port=port,

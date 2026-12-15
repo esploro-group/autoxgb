@@ -277,14 +277,19 @@ class SchemaValidator:
             # Infer nullability
             nullable = series.isnull().any()
 
-            # Infer uniqueness (only if all non-null values are unique)
+            # Infer uniqueness (only for non-numeric identifier-like columns)
             non_null = series.dropna()
-            unique = len(non_null) == non_null.nunique() if len(non_null) > 0 else False
+            is_numeric = pd.api.types.is_numeric_dtype(series)
+            unique = (
+                not is_numeric and len(non_null) == non_null.nunique()
+                if len(non_null) > 0
+                else False
+            )
 
             # Infer range for numeric columns
             min_value = None
             max_value = None
-            if pd.api.types.is_numeric_dtype(series):
+            if is_numeric:
                 min_value = float(series.min()) if pd.notna(series.min()) else None
                 max_value = float(series.max()) if pd.notna(series.max()) else None
 

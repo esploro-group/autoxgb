@@ -128,6 +128,9 @@ def test_full_tool_flow(tmp_path, credit_csv):
             models = _payload(await c.call_tool("list_models", {}))
             models = models if isinstance(models, list) else models["result"]
             assert models[0]["model_id"] == model_id
+            saved = _payload(await c.call_tool("get_model", {"model_id": model_id}))
+            manifest = job["result"]["manifest"]
+            assert models[0]["manifest"] == saved["manifest"] == manifest
 
             pred = _payload(
                 await c.call_tool(
@@ -161,6 +164,8 @@ def test_full_tool_flow(tmp_path, credit_csv):
 
             card = _payload(await c.call_tool("generate_model_card", {"model_id": model_id}))
             assert "walk-forward" in card["markdown"].lower()
+            assert "## Reproducibility" in card["markdown"]
+            assert manifest["data_sha256"] in card["markdown"]
             assert Path(card["path"]).exists()
 
             bad = await c.call_tool("get_model", {"model_id": "../etc"})
@@ -280,5 +285,73 @@ def test_entity_exclusions_through_mcp(tmp_path, credit_csv):
             saved = job["result"]
             assert "account" not in workspace.get_model(saved["model_id"])["input_columns"]
             assert saved["validation"]["holdout_exclusions"]["excluded_rows"] == 72
+
+    anyio.run(run)
+
+
+def test_tool_and_job_logs_exclude_arguments(tmp_path, credit_csv, monkeypatch, capsys):
+    monkeypatch.setenv("AUTOXGB_LOG_FORMAT", "json")
+    ws = Workspace(str(tmp_path / "ws"))
+
+    def fail_training(**kwargs):
+        raise ValueError("private-row")
+
+    monkeypatch.setattr(ws, "train", fail_training)
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            return _payload(
+                await client.call_tool(
+                    "train_model",
+                    {"path": str(credit_csv), "target": "private-target", "wait_seconds": 3},
+                )
+            )
+
+    result = anyio.run(run)
+    assert result["status"] == "failed"
+    logs = capsys.readouterr().err
+    assert "private-" not in logs and str(credit_csv) not in logs
+    events = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+    assert [e["message"] for e in events] == [
+        "Tool train_model",
+        "Training queued",
+        "Training running",
+        "Training failed",
+    ]
+    assert all(e["job_id"] == result["job_id"] for e in events[1:])
+    assert events[0]["request_id"] and len({e["request_id"] for e in events}) == 1
+
+
+def test_tuning_controls_through_mcp(tmp_path, credit_csv):
+    workspace = Workspace(tmp_path / "ws")
+    server = create_server(workspace)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "application_date",
+                "n_splits": 3,
+                "n_trials": 1,
+                "pruning": True,
+                "n_jobs": 1,
+                "device": "cpu",
+                "optuna_jobs": 2,
+                "early_stopping_rounds": 4,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            saved = workspace.get_model(job["result"]["model_id"])
+            assert saved["best_params"]["n_jobs"] == 1
+            assert saved["best_params"]["device"] == "cpu"
+            assert saved["validation"]["pruned_trials"] == 0
+            assert (
+                "n_estimators chosen by early stopping"
+                in workspace.model_card(saved["model_id"])["markdown"]
+            )
+            assert "**Pruned trials:** 0" in workspace.model_card(saved["model_id"])["markdown"]
 
     anyio.run(run)

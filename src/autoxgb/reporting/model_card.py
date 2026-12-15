@@ -74,6 +74,7 @@ class ModelCardGenerator:
         validation_strategy: str = "train_test_split",
         test_size: float = 0.2,
         validation_info: Optional[Dict[str, Any]] = None,
+        manifest: Optional[Dict[str, Any]] = None,
     ) -> "ModelCardGenerator":
         """Add training dataset and process details.
 
@@ -84,12 +85,14 @@ class ModelCardGenerator:
             validation_strategy: Validation approach used
             test_size: Proportion of data used for validation
             validation_info: Optional trainer summary with the recorded window boundaries
+            manifest: Reproducibility record captured by the fitted trainer
 
         Returns:
             Self for method chaining
         """
         self.training_details = {
             "n_samples": n_samples,
+            "manifest": manifest,
             "n_features": n_features,
             "training_duration": training_duration,
             "validation_strategy": validation_strategy,
@@ -237,6 +240,8 @@ class ModelCardGenerator:
         # Training Data
         if self.training_details:
             sections.append(self._generate_training_data())
+            if manifest := self.training_details.get("manifest"):
+                sections.append(self._generate_reproducibility(manifest))
 
         # Performance
         if self.performance_metrics:
@@ -317,6 +322,27 @@ class ModelCardGenerator:
                 f"({n} distinct ID{'s' if n != 1 else ''})"
             )
 
+        if stopping := info.get("early_stopping"):
+            counts = [
+                str(f["n_estimators"]) for f in info["folds"] if f["best_iteration"] is not None
+            ]
+            summary = (
+                f"median of {', '.join(counts)} = {stopping['n_estimators']}"
+                if counts
+                else f"no valid inner splits, using cap of {stopping['cap']}"
+            )
+            lines.append(f"- **n_estimators chosen by early stopping:** {summary}")
+        pbo = info.get("pbo")
+        if pbo and pbo["probability"] is not None:
+            lines.append(f"- **Tuning mean ({info['tuning_metric']}):** {info['tuning_mean']:.4f}")
+            lines.append(
+                f"- **Probability of backtest overfitting (PBO):** {pbo['probability']:.1%} "
+                f"({pbo['complete_trials']} complete trials, {pbo['excluded_trials']} excluded, "
+                f"{pbo['blocks']} blocks). This estimates how often the best trial on half the "
+                "tuning blocks ranks below the median on the other half."
+            )
+        if "pruned_trials" in info:
+            lines.append(f"- **Pruned trials:** {info['pruned_trials']}")
         if info.get("entity_column") is not None:
             lines.append(f"- **Entity isolation:** `{info['entity_column']}`")
         if info.get("holdout_period"):
@@ -334,12 +360,33 @@ class ModelCardGenerator:
                 if purged
                 else f"train through {fold['train_end']}"
             )
+            if reason := fold.get("early_stopping_fallback"):
+                training += f" (early stopping skipped: {reason})"
             lines.append(
                 f"- **Fold {fold['fold']}:** {training}, "
                 f"test from {fold['test_start']} to {fold['test_end']}" + exclusions(fold)
             )
         if details["training_duration"] is not None:
             lines.append(f"- **Training Duration:** {details['training_duration']:.2f}s")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _generate_reproducibility(manifest: Dict[str, Any]) -> str:
+        lines = [
+            "## Reproducibility\n",
+            f"- **Trained at (UTC):** {manifest['trained_at']}",
+            f"- **Training rows:** {manifest['n_rows']}",
+            f"- **Training data SHA-256:** `{manifest['data_sha256']}`",
+            f"- **Platform:** {manifest['platform']}",
+        ]
+        if period := manifest.get("time_range"):
+            lines.append(f"- **Training range:** {period[0]} to {period[1]}")
+        if manifest.get("random_seed") is not None:
+            lines.append(f"- **Random seed:** {manifest['random_seed']}")
+        if commit := manifest.get("git_commit"):
+            lines.append(f"- **Git commit:** `{commit}`")
+        for name, version in manifest["versions"].items():
+            lines.append(f"- **{name}:** {version}")
         return "\n".join(lines)
 
     def _generate_performance(self) -> str:

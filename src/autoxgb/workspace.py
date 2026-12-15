@@ -173,6 +173,11 @@ class Workspace:
         cv: str = "walk_forward",
         label_horizon: int = 0,
         embargo: int = 0,
+        pruning: bool = False,
+        n_jobs: int | None = None,
+        device: str | None = None,
+        optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -208,6 +213,11 @@ class Workspace:
             cv=cv,
             label_horizon=label_horizon,
             embargo=embargo,
+            pruning=pruning,
+            n_jobs=n_jobs,
+            device=device,
+            optuna_jobs=optuna_jobs,
+            early_stopping_rounds=early_stopping_rounds,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,
@@ -228,6 +238,7 @@ class Workspace:
             "name": name or f"{Path(data_path).stem}-{target}",
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "autoxgb_version": __version__,
+            "manifest": trainer.manifest,
             "data_path": str(self.resolve_data_path(data_path)),
             "target": target,
             "task": trainer.task,
@@ -271,6 +282,7 @@ class Workspace:
                         "template",
                         "time_column",
                         "metrics",
+                        "manifest",
                     )
                 }
                 | {"validation_strategy": (meta.get("validation") or {}).get("strategy")}
@@ -434,6 +446,7 @@ class Workspace:
             training_duration=meta.get("training_seconds"),
             validation_strategy=val.get("description", val.get("strategy", "holdout")),
             validation_info=val,
+            manifest=meta.get("manifest"),
             test_size=val.get("test_size", 0.2),
         )
         card.add_performance_metrics(

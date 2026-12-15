@@ -14,6 +14,7 @@ from sklearn.metrics import (
     r2_score,
     recall_score,
     roc_auc_score,
+    roc_curve,
 )
 
 
@@ -113,10 +114,11 @@ class ModelEvaluator:
             try:
                 if n_classes == 2:
                     # Binary classification - use positive class probability
-                    if y_pred_proba.ndim == 2:
-                        metrics["roc_auc"] = float(roc_auc_score(y_true, y_pred_proba[:, 1]))
-                    else:
-                        metrics["roc_auc"] = float(roc_auc_score(y_true, y_pred_proba))
+                    pos_proba = y_pred_proba[:, 1] if y_pred_proba.ndim == 2 else y_pred_proba
+                    metrics["roc_auc"] = float(roc_auc_score(y_true, pos_proba))
+                    metrics["gini_coefficient"] = float(2.0 * metrics["roc_auc"] - 1.0)
+                    fpr, tpr, _ = roc_curve(y_true, pos_proba)
+                    metrics["ks_statistic"] = float(np.max(tpr - fpr))
                 else:
                     # Multiclass - use one-vs-rest
                     metrics["roc_auc"] = float(
@@ -194,6 +196,10 @@ class ModelEvaluator:
 
             if "roc_auc" in self.metrics:
                 lines.append(f"ROC AUC:   {self.metrics['roc_auc']:.4f}")
+            if "gini_coefficient" in self.metrics:
+                lines.append(f"Gini:      {self.metrics['gini_coefficient']:.4f}")
+            if "ks_statistic" in self.metrics:
+                lines.append(f"KS Stat:   {self.metrics['ks_statistic']:.4f}")
 
             if "true_positives" in self.metrics:
                 lines.append("")

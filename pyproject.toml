@@ -58,11 +58,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+observability = ["prometheus-client>=0.20"]
 connectors = [
     "pyarrow>=14.0.0",
     "sqlalchemy>=2.0.0",
 ]
 all = [
+    "prometheus-client>=0.20",
     "pyarrow>=14.0.0",
     "sqlalchemy>=2.0.0",
     "mlflow-skinny>=2.12",
@@ -201,6 +203,7 @@ module = [
     "onnxmltools.*",
     "onnxruntime.*",
     "mlflow.*",
+    "prometheus_client.*",
     "onnx.*",
     "anthropic.*",
     "openai.*",

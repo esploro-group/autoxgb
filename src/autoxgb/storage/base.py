@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 from enum import Enum
 
+from autoxgb._model_files import SIDECARS, check_model, model_checks
+
 
 class StorageType(Enum):
     """Supported storage backend types."""
@@ -174,17 +176,30 @@ class StorageBackend(ABC):
     def save_model(self, model_id: str, data: bytes) -> str:
         """Save a model file."""
         key = f"models/{model_id}.pkl"
-        return self.save(key, data, content_type="application/octet-stream")
+        uri = self.save(key, data, content_type="application/octet-stream")
+        checks = model_checks(data)
+        for suffix, value in checks.items():
+            self.save(key + suffix, value, content_type="text/plain")
+        if ".sig" not in checks and self.exists(key + ".sig"):
+            self.delete(key + ".sig")
+        return uri
 
-    def load_model(self, model_id: str) -> Optional[bytes]:
-        """Load a model file."""
+    def load_model(self, model_id: str, *, verify: bool = True) -> Optional[bytes]:
+        """Check the stored bytes before returning them to the caller."""
         key = f"models/{model_id}.pkl"
-        return self.load(key)
+        data = self.load(key)
+        if data is not None:
+            check_model(data, lambda suffix: self.load(key + suffix), verify=verify)
+        return data
 
     def delete_model(self, model_id: str) -> bool:
         """Delete a model file."""
         key = f"models/{model_id}.pkl"
-        return self.delete(key)
+        if not self.delete(key):
+            return False
+        for suffix in SIDECARS:
+            self.delete(key + suffix)
+        return True
 
     def list_models(self) -> List[str]:
         """List all model IDs."""

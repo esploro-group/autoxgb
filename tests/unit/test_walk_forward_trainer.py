@@ -1,12 +1,14 @@
 """Time-aware validation in AutoXGBTrainer (walk-forward + out-of-time holdout)."""
 
 import numpy as np
+import optuna
 import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
 from autoxgb import AutoXGBTrainer
 from autoxgb.cli.main import app
+from autoxgb.reporting.model_card import ModelCardGenerator
 
 
 @pytest.fixture
@@ -92,6 +94,11 @@ def test_walk_forward_classification(panel):
     assert "date" not in trainer.feature_names
     assert [p["trial"] for p in seen] == [1, 2, 3]
 
+    rows = info["trial_scores"]
+    assert [row["trial_id"] for row in rows] == [0, 1, 2]
+    assert all(row["state"] == "complete" and len(row["scores"]) == 4 for row in rows)
+    assert max(np.mean(row["scores"]) for row in rows) == pytest.approx(wf["mean"]["roc_auc"])
+
     # original labels round-trip
     assert set(trainer.predict(X)) <= {-1, 1}
     assert list(trainer.classes_) == [-1, 1]
@@ -118,6 +125,7 @@ def test_multiclass_string_labels():
     trainer.fit(X, y)
     assert trainer.task == "classification"
     assert trainer.validation_summary()["strategy"] == "random_holdout"
+    assert "trial_scores" not in trainer.validation_summary()
     assert set(trainer.predict(X)) <= {"down", "flat", "up"}
     assert trainer.predict_proba(X).shape[1] == 3
 
@@ -133,6 +141,12 @@ def test_regression_walk_forward():
     trainer.fit(X, y)
     assert trainer.optimisation_metric == "mae"
     assert set(trainer.walk_forward_results["mean"]) >= {"rmse", "mae"}
+    info = trainer.validation_summary()
+    assert info["tuning_metric"] == "mae"
+    assert info["tuning_mean"] == pytest.approx(trainer.walk_forward_results["mean"]["mae"])
+    assert max(np.mean(row["scores"]) for row in info["trial_scores"]) == pytest.approx(
+        -info["tuning_mean"]
+    )
 
 
 def test_random_holdout_is_not_used_for_tuning(monkeypatch):
@@ -450,6 +464,7 @@ def test_purged_fit_uses_only_eligible_rows_and_scores_holdout_once(monkeypatch)
     trainer.fit(frame, frame.x, test_size=6 / 28)
     info = trainer.validation_summary()
     assert info["strategy"] == "purged_kfold"
+    assert "trial_scores" not in info
     # The final two pre-holdout labels reach into the holdout. The remaining 20 rows
     # form four test blocks. For rows 5..9, purge 3,4,10,11 and embargo 12.
     assert fitted[0] == list(range(20))
@@ -551,3 +566,182 @@ def test_purged_invalid_configuration(params):
     x = np.arange(40)
     with pytest.raises(ValueError, match="cv|time_column|n_splits|label_horizon|embargo"):
         AutoXGBTrainer(n_trials=1, **params).fit(pd.DataFrame({"t": x, "x": x}), x % 2)
+
+
+def test_pruning_records_fold_means_and_excludes_pruned_trial(panel, monkeypatch, tmp_path):
+    # The pruned trial has a better partial score. Only the completed one can win.
+    studies = []
+    decisions = []
+
+    def prune_second(pruner, study, trial):
+        decisions.append((trial.number, trial.last_step))
+        return trial.number == 1
+
+    create = optuna.create_study
+
+    def capture_study(**kwargs):
+        studies.append(create(**kwargs))
+        return studies[-1]
+
+    monkeypatch.setattr(optuna, "create_study", capture_study)
+    monkeypatch.setattr(optuna.pruners.MedianPruner, "prune", prune_second)
+    trainer = AutoXGBTrainer(n_trials=2, n_splits=5, time_column="date", pruning=True)
+    scores = iter([0.1] * 5 + [0.7, 0.8, 0.9, 1.0, 1.0])
+    monkeypatch.setattr(trainer, "_score", lambda *args: next(scores))
+    progress = []
+    trainer.fit(panel.drop(columns="sign"), panel.sign, progress_callback=progress.append)
+
+    first, second = studies[0].trials
+    assert first.state == optuna.trial.TrialState.COMPLETE
+    assert second.state == optuna.trial.TrialState.PRUNED
+    assert decisions == [(0, 3), (0, 4), (1, 3)]
+    assert second.intermediate_values == pytest.approx({1: 0.7, 2: 0.75, 3: 0.8})
+    assert first.intermediate_values == pytest.approx(dict.fromkeys(range(1, 6), 0.1))
+    assert studies[0].best_trial.number == first.number
+    assert all(trainer.best_params[k] == v for k, v in first.params.items())
+    assert [event["best_value"] for event in progress] == pytest.approx([0.1, 0.1])
+    assert trainer.walk_forward_results["n_splits"] == 5
+
+    path = tmp_path / "pruned.pkl"
+    trainer.save(path)
+    loaded = AutoXGBTrainer.load(path)
+    assert loaded.pruning
+    info = loaded.validation_summary()
+    assert info["pruned_trials"] == 1
+    assert info["trial_scores"] == [
+        {"trial_id": 0, "state": "complete", "scores": [0.1] * 5},
+        {"trial_id": 1, "state": "pruned", "scores": [0.7, 0.8, 0.9, None, None]},
+    ]
+    assert info["pbo"]["excluded_trials"] == 1
+    assert info["trial_scores"] == trainer.validation_summary()["trial_scores"]
+    card = ModelCardGenerator(model_name="test")
+    card.add_training_details(n_samples=len(panel), validation_info=info)
+    assert "**Pruned trials:** 1" in card.generate()
+    assert "Probability of backtest overfitting" not in card.generate()
+
+
+def test_pruning_is_opt_in(panel, monkeypatch):
+    study = optuna.create_study(direction="maximize")
+    monkeypatch.setattr(optuna, "create_study", lambda **kwargs: study)
+    trainer = AutoXGBTrainer(n_trials=1, n_splits=3, time_column="date")
+    trainer.fit(panel.drop(columns="sign"), panel.sign)
+    assert not study.trials[0].intermediate_values
+    assert "pruned_trials" not in trainer.validation_summary()
+
+
+def test_pruning_requires_folds(panel):
+    trainer = AutoXGBTrainer(n_trials=1, pruning=True)
+    with pytest.raises(ValueError, match="pruning requires"):
+        trainer.fit(panel[["x1", "x2"]], panel.sign)
+
+
+def test_training_resources_reach_every_fit(panel, monkeypatch, tmp_path):
+    from xgboost import XGBClassifier
+
+    calls = []
+    fit = XGBClassifier.fit
+
+    def record(model, *args, **kwargs):
+        calls.append((model.n_jobs, model.device))
+        return fit(model, *args, **kwargs)
+
+    monkeypatch.setattr(XGBClassifier, "fit", record)
+    trainer = AutoXGBTrainer(n_trials=1, time_column="date", n_splits=3, n_jobs=2, device="cpu")
+    trainer.fit(panel.drop(columns="sign"), panel.sign)
+    assert calls == [(2, "cpu")] * 7  # tuning, reporting and final fit
+    path = tmp_path / "resources.pkl"
+    trainer.save(path)
+    loaded = AutoXGBTrainer.load(path)
+    assert (loaded.n_jobs, loaded.device, loaded.optuna_jobs) == (2, "cpu", 1)
+    assert loaded.best_params["n_jobs"] == 2
+    assert loaded.best_params["device"] == "cpu"
+
+
+def test_optuna_parallelism_is_separate(panel, monkeypatch):
+    jobs = []
+    optimise = optuna.Study.optimize
+
+    def record(study, *args, **kwargs):
+        jobs.append(kwargs["n_jobs"])
+        return optimise(study, *args, **kwargs)
+
+    monkeypatch.setattr(optuna.Study, "optimize", record)
+    trainer = AutoXGBTrainer(n_trials=1, n_jobs=2, optuna_jobs=3)
+    with pytest.warns(UserWarning, match="oversubscribe"):
+        trainer.fit(panel[["x1", "x2"]], panel.sign)
+    assert jobs == [3]
+    assert trainer.model.n_jobs == 2
+
+
+def test_cuda_fallback_fails_before_tuning(panel, monkeypatch):
+    import xgboost
+
+    monkeypatch.setattr(
+        xgboost.Booster,
+        "save_config",
+        lambda self: '{"learner":{"generic_param":{"device":"cpu"}}}',
+    )
+    trainer = AutoXGBTrainer(n_trials=1, device="cuda")
+    with pytest.raises(ValueError, match="CUDA"):
+        trainer.fit(panel[["x1", "x2"]], panel.sign)
+    assert trainer.model is None
+
+
+def test_cli_training_controls(panel, tmp_path):
+    data = tmp_path / "panel.csv"
+    panel.to_csv(data, index=False)
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(data),
+            "sign",
+            "--time-column",
+            "date",
+            "--n-splits",
+            "3",
+            "--n-trials",
+            "1",
+            "--pruning",
+            "--early-stopping-rounds",
+            "4",
+            "--n-jobs",
+            "1",
+            "--device",
+            "cpu",
+            "--optuna-jobs",
+            "2",
+            "--output",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Pruned trials: 0" in result.output
+    loaded = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    assert (loaded.pruning, loaded.n_jobs, loaded.device, loaded.optuna_jobs) == (True, 1, "cpu", 2)
+    assert loaded.early_stopping_rounds == 4
+
+
+@pytest.mark.parametrize("options", [{"n_jobs": 0}, {"optuna_jobs": -2}, {"device": "tpu"}])
+def test_invalid_training_resources(panel, options):
+    trainer = AutoXGBTrainer(n_trials=1, **options)
+    with pytest.raises(ValueError, match=next(iter(options))):
+        trainer.fit(panel[["x1", "x2"]], panel.sign)
+
+
+def test_nonfinite_fold_does_not_advance_pruning_warmup(panel, monkeypatch):
+    decisions = []
+
+    def keep(pruner, study, trial):
+        decisions.append(trial.last_step)
+        return False
+
+    monkeypatch.setattr(optuna.pruners.MedianPruner, "prune", keep)
+    trainer = AutoXGBTrainer(time_column="date", n_trials=1, n_splits=5, pruning=True)
+    scores = iter([0.4, -np.inf, 0.5, 0.6, 0.7])
+    monkeypatch.setattr(trainer, "_score", lambda *args: next(scores))
+    trainer.fit(panel.drop(columns="sign"), panel.sign)
+    assert decisions == [4]  # three scored folds, one left to skip
+    info = trainer.validation_summary()
+    assert info["trial_scores"][0]["scores"] == [0.4, None, 0.5, 0.6, 0.7]
+    assert info["pbo"]["excluded_trials"] == 1

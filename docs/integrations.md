@@ -94,6 +94,50 @@ uv run --with jupyter jupyter nbconvert --to notebook --execute \
 
 Or open it in Jupyter or VS Code with the project environment as the kernel.
 
+## Conversational assistant
+
+`ConversationalAssistant()` and Studio chat use local rules. They make no
+model requests, even when provider environment variables are set. To use a
+model in Python, install its optional SDK and choose a provider explicitly.
+
+```python
+from autoxgb.assistant import ConversationalAssistant
+
+assistant = ConversationalAssistant(
+    "openai-compatible",
+    base_url="http://localhost:11434/v1",
+    model="llama3.2",
+)
+print(assistant.chat("How do I compare two classifiers?")["message"])
+```
+
+| Provider | Install | Settings |
+| --- | --- | --- |
+| `openai-compatible` | `pip install openai` | Set `base_url` and `model`. Pass `api_key` if the server requires one. |
+| `azure-openai` | `pip install openai` | Set `azure_endpoint`, `deployment` and `api_version`. The deployment name selects the model. |
+| `gpt4` | `pip install openai` | Set `model` to the OpenAI model ID. |
+| `claude` | `pip install anthropic` | Set `model` to the Claude model ID. |
+| `bedrock` | `pip install boto3` | Set `model` to a Bedrock model ID that supports Converse. Configure the region and credentials through the AWS SDK. |
+
+For compatible servers such as vLLM, Ollama and LiteLLM, arguments take
+precedence over `AUTOXGB_LLM_BASE_URL`, `AUTOXGB_LLM_MODEL` and
+`AUTOXGB_LLM_API_KEY`. With no key, this client uses a placeholder for
+keyless servers. Azure OpenAI, OpenAI and Claude accept `api_key` or their
+SDK's usual environment settings.
+
+Earlier versions constructed a client for `gpt4` and `claude` but answered
+locally. Those providers now require a model name and make a request on
+each `chat()`. Use `local` to keep answering offline.
+
+### Data sent to the LLM provider
+
+- Each request includes the current message verbatim, including anything
+  you paste into it, with the user role and selected model or deployment.
+  Claude also receives a 1,024-token output limit.
+- AutoXGBoost does not attach earlier messages, dataset names, column names,
+  rows, previews, model results or metrics. History, suggested actions and
+  the data in the Python response stay local.
+
 ## Agent frameworks via MCP
 
 Both examples start `autoxgb mcp` as a stdio subprocess.

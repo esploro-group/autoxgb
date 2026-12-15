@@ -28,6 +28,7 @@ class HyperparameterOptimizer:
         random_seed: int = 42,
         direction: str = "maximize",
         show_progress_bar: Optional[bool] = None,
+        pruner: Optional[optuna.pruners.BasePruner] = None,
     ) -> None:
         """
         Initialize the optimizer.
@@ -38,12 +39,14 @@ class HyperparameterOptimizer:
             n_jobs: Number of parallel jobs
             random_seed: Random seed for reproducibility
             direction: Optimization direction ('maximize' or 'minimize')
+            pruner: Optional rule for stopping trials on intermediate scores
         """
         self.n_trials = n_trials
         self.timeout = timeout
         self.n_jobs = n_jobs
         self.random_seed = random_seed
         self.direction = direction
+        self.pruner = pruner
         if show_progress_bar is None:
             show_progress_bar = os.environ.get("AUTOXGB_PROGRESS_BAR", "1") != "0"
         self.show_progress_bar = show_progress_bar
@@ -74,6 +77,7 @@ class HyperparameterOptimizer:
             study_name=study_name or "xgboost_optimization",
             direction=self.direction,
             sampler=sampler,
+            pruner=self.pruner,
         )
 
         # Run optimization

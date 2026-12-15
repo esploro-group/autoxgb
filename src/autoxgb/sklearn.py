@@ -40,8 +40,18 @@ class _AutoXGBBase(BaseEstimator):
         random_seed: int = 42,
         split_by: str = "row",
         entity_column: str | None = None,
+        pruning: bool = False,
+        n_jobs: int | None = None,
+        device: str | None = None,
+        optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
     ) -> None:
         self.n_trials = n_trials
+        self.pruning = pruning
+        self.n_jobs = n_jobs
+        self.device = device
+        self.optuna_jobs = optuna_jobs
+        self.early_stopping_rounds = early_stopping_rounds
         self.metric = metric
         self.time_column = time_column
         self.split_by = split_by
@@ -56,6 +66,11 @@ class _AutoXGBBase(BaseEstimator):
         self.trainer_ = AutoXGBTrainer(
             task=self._task,
             n_trials=self.n_trials,
+            pruning=self.pruning,
+            n_jobs=self.n_jobs,
+            device=self.device,
+            optuna_jobs=self.optuna_jobs,
+            early_stopping_rounds=self.early_stopping_rounds,
             metric=self.metric,
             time_column=self.time_column,
             split_by=self.split_by,

@@ -117,6 +117,7 @@ all = [
     { name = "onnx" },
     { name = "onnxmltools" },
     { name = "onnxruntime" },
+    { name = "prometheus-client" },
     { name = "pyarrow" },
     { name = "sqlalchemy" },
 ]
@@ -146,6 +147,9 @@ notebook = [
     { name = "nbclient" },
     { name = "nbformat" },
     { name = "xlrd" },
+]
+observability = [
+    { name = "prometheus-client" },
 ]
 onnx = [
     { name = "onnx" },
@@ -192,6 +196,8 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.0.0,<3" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.1.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.6.0" },
+    { name = "prometheus-client", marker = "extra == 'all'", specifier = ">=0.20" },
+    { name = "prometheus-client", marker = "extra == 'observability'", specifier = ">=0.20" },
     { name = "pyarrow", marker = "extra == 'all'", specifier = ">=14.0.0" },
     { name = "pyarrow", marker = "extra == 'connectors'", specifier = ">=14.0.0" },
     { name = "pydantic", specifier = ">=2.5.0" },
@@ -216,7 +222,7 @@ requires-dist = [
     { name = "xlrd", specifier = ">=2.0" },
     { name = "xlrd", marker = "extra == 'notebook'", specifier = ">=2.0" },
 ]
-provides-extras = ["connectors", "all", "dev", "mlflow", "onnx", "langchain", "notebook"]
+provides-extras = ["observability", "connectors", "all", "dev", "mlflow", "onnx", "langchain", "notebook"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2296,6 +2302,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/f4/9b/6a4ffb4ed980519da959e1cf3122fc6cb41211daa58dbae1c73c0e519a37/pre_commit-4.5.0.tar.gz", hash = "sha256:dc5a065e932b19fc1d4c653c6939068fe54325af8e741e74e88db4d28a4dd66b", size = 198428, upload-time = "2025-11-22T21:02:42.304Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/c4/b2d28e9d2edf4f1713eb3c29307f1a63f3d67cf09bdda29715a36a68921a/pre_commit-4.5.0-py2.py3-none-any.whl", hash = "sha256:25e2ce09595174d9c97860a95609f9f852c0614ba602de3561e267547f2335e1", size = 226429, upload-time = "2025-11-22T21:02:40.836Z" },
+]
+
+[[package]]
+name = "prometheus-client"
+version = "0.26.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/73/f1334c29c2af4cd9dba6c7817e61b611bd0215e2eb5565c6064a4de18802/prometheus_client-0.26.0.tar.gz", hash = "sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b", size = 92910, upload-time = "2026-07-24T19:36:41.893Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/eb/a3/b69efbf4143b5b9859b977770bbbabcc2796b702fa69dc40271e45cd5a56/prometheus_client-0.26.0-py3-none-any.whl", hash = "sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6", size = 64494, upload-time = "2026-07-24T19:36:40.854Z" },
 ]
 
 [[package]]

@@ -49,7 +49,8 @@ def test_train_lists_columns_when_target_is_missing(tmp_path):
     assert message.partition(":")[2].strip().split(", ") == expected
 
 
-def test_train_saves_model_after_one_trial(tmp_path):
+def test_train_saves_model_after_one_trial(tmp_path, monkeypatch):
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
     result = runner.invoke(
         app, ["train", str(SAMPLE), "target", "--n-trials", "1", "--output", str(tmp_path)]
     )
@@ -58,3 +59,13 @@ def test_train_saves_model_after_one_trial(tmp_path):
     model = tmp_path / "model.pkl"
     assert model.is_file()
     assert model.stat().st_size > 0
+    assert (tmp_path / "model.pkl.sha256").is_file()
+
+    monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "test-only")
+    args = ["validate", str(SAMPLE), str(model), "target", "--output", str(tmp_path)]
+    rejected = runner.invoke(app, args)
+    assert rejected.exit_code == 1
+    assert "Missing model signature" in rejected.output
+    with pytest.warns(UserWarning, match="unsigned"):
+        legacy = runner.invoke(app, [*args, "--allow-unsigned"])
+    assert legacy.exit_code == 0, legacy.output

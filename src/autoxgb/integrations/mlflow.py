@@ -27,6 +27,7 @@ import mlflow
 import pandas as pd
 from mlflow.pyfunc import PythonModel
 
+from autoxgb._model_files import SIDECARS
 from autoxgb.training.trainer import AutoXGBTrainer
 
 
@@ -119,9 +120,14 @@ def log_to_mlflow(
 
 
 def _log_pyfunc(artifact_path: str, pkl: Path, kwargs: dict[str, Any]):
+    artifacts = {"trainer": str(pkl)}
+    for suffix in SIDECARS:
+        sidecar = Path(str(pkl) + suffix)
+        if sidecar.exists():
+            artifacts["trainer" + suffix] = str(sidecar)
     common = dict(
         python_model=AutoXGBPyfunc(),
-        artifacts={"trainer": str(pkl)},
+        artifacts=artifacts,
         **kwargs,
     )
     try:  # MLflow >= 2.20 prefers ``name``

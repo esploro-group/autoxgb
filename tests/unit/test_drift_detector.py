@@ -241,3 +241,48 @@ def test_save_report(sample_data, tmp_path):
 
     assert saved_path.exists()
     assert saved_path == output_path
+
+
+def test_missing_numerical_and_categorical_features_reported_as_drift():
+    rng = np.random.default_rng(0)
+    baseline = pd.DataFrame(
+        {
+            "a": rng.normal(0, 1, 100),
+            "b": rng.normal(0, 1, 100),
+            "c": rng.normal(0, 1, 100),
+            "d": rng.normal(0, 1, 100),
+            "e": rng.normal(0, 1, 100),
+        }
+    )
+    detector = DriftDetector(baseline)
+
+    # No missing features -> missing_features is empty
+    clean = detector.detect_drift(baseline.copy())
+    assert clean["missing_features"] == []
+
+    # Drop two numerical features -> drift_score == 0.4, overall_drift == True
+    partial = baseline[["a", "b", "c"]].copy()
+    res = detector.detect_drift(partial)
+    assert res["missing_features"] == ["d", "e"]
+    assert "d" in res["drifted_features"]
+    assert "e" in res["drifted_features"]
+    assert res["drift_score"] == pytest.approx(0.4)
+    assert res["overall_drift"] is True
+
+    report = detector.generate_report(latest_only=True)
+    assert "Missing Features" in report
+    assert "d, e" in report
+
+    # Missing categorical column is also reported
+    cat_base = pd.DataFrame(
+        {
+            "num": rng.normal(0, 1, 100),
+            "cat": rng.choice(["x", "y"], 100),
+        }
+    )
+    cat_detector = DriftDetector(cat_base)
+    cat_res = cat_detector.detect_drift(cat_base[["num"]].copy())
+    assert cat_res["missing_features"] == ["cat"]
+    assert "cat" in cat_res["drifted_features"]
+    assert cat_res["drift_score"] == pytest.approx(0.5)
+    assert cat_res["overall_drift"] is True

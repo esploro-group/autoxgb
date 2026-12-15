@@ -159,6 +159,115 @@ See Marcos López de Prado, *Advances in Financial Machine Learning* (Wiley,
 2018), [chapter 7](https://www.oreilly.com/library/view/advances-in-financial/9781119482086/c07.xhtml),
 and the [boundary convention for this implementation](https://github.com/esploro-group/autoxgb/issues/32#issuecomment-7735654192).
 
+## Tuning controls
+
+Each Optuna trial normally fits a model on every usable fold. With
+`pruning=True`, the trainer reports the running mean of the finite tuning
+scores after each scored fold. Losses are negated so higher is always better.
+Optuna's median pruner waits for five completed trials and at least half
+the folds (rounded up) before it can stop a trial. Only completed trials
+can win. The chosen parameters are still evaluated on all usable folds and
+the final fit uses the full training window.
+
+```sh
+autoxgb train panel.csv target --time-column date --n-splits 5 --n-trials 50 \
+    --pruning --n-jobs 2 --device cpu --optuna-jobs 1
+```
+
+Pruning requires a time column and at least two folds. It cannot be used
+with a separate validation set. Early walk-forward folds have less training
+history and noisier scores. A trial that would do well later can be dropped
+early, so compare against an unpruned run. The holdout never enters the pruning
+decision. With pruning enabled, the CLI, model card and
+`trainer.validation_summary()["pruned_trials"]` report how many trials stopped.
+
+The trainer, scikit-learn estimators, workspace and MCP `train_model` accept
+the same options as Python keywords. The CLI uses hyphens in their names.
+
+- `pruning` defaults to false. It stops a trial between folds, without
+  changing the number of trees within a fit.
+- `early_stopping_rounds` sets patience within each walk-forward fold.
+  It is off by default. See [early stopping](#early-stopping-within-folds).
+- `n_jobs` sets threads per XGBoost fit. Omitting it keeps XGBoost's default.
+- `optuna_jobs` sets concurrent trials (default 1). Running several multithreaded
+  fits at once can oversubscribe the CPU. Use one thread per fit when running
+  many trials in parallel. Keep trials sequential for reproducible sampling.
+- `device` accepts `cpu` or `cuda`. Omitting it keeps XGBoost's default.
+  Explicit CUDA requests fail before tuning if XGBoost falls back to the CPU.
+
+For a timing comparison, run
+`OMP_NUM_THREADS=1 uv run python scripts/benchmark_tuning.py --n-trials 10 50`.
+The script downloads [UCI credit default](https://archive.ics.uci.edu/dataset/350)
+(Yeh, 2009, CC BY 4.0) at runtime. The rows have no individual timestamps.
+Both modes use the same seeded shuffle and a synthetic ordering column that is
+excluded from the features. The script times `fit` and reports the best
+five-fold tuning ROC AUC and the ROC AUC on the last 20% of that shuffle.
+This measures tuning cost and score changes on a fixed split. It cannot
+estimate performance on future periods.
+
+### Early stopping within folds
+
+Set `early_stopping_rounds=10` (CLI: `--early-stopping-rounds 10`) to stop
+after ten rounds without improvement in XGBoost's validation loss (log loss
+for classification, RMSE for regression). This needs a time column, at least
+two walk-forward folds and no separate validation set.
+
+Each trial uses its `n_estimators` as a cap. The last 20% of each training
+window, rounded to the nearest row or distinct timestamp according to
+`split_by`, selects the tree count. The inner training slice respects the
+same gap and entity exclusions and has its own preprocessor. The trainer then
+refits on the whole training window before scoring the outer test rows.
+Neither those test rows nor the holdout select the tree count. This extra fit
+can cost more on small datasets. Optuna pruning still sees one score per
+scored fold, with the same warm-up.
+
+`trainer.validation_summary()["folds"]` records each zero-based `best_iteration`
+and its tree count (`best_iteration + 1`). If fewer than five units remain,
+the gap or exclusions leave no training rows, a timestamp would span both
+slices, or a classification split lacks classes, the fold uses the cap and
+records `early_stopping_fallback`. The final fit uses the median of the winning
+trial's valid tree counts (half counts round up), or the cap if none qualify.
+The model card shows that choice and any fallbacks.
+
+## Backtest overfitting
+
+After a walk-forward fit, `trainer.validation_summary()["trial_scores"]` has
+one row per Optuna trial. Each row records `trial_id`, `state` (`complete` or
+`pruned`) and `scores`. Column `i` corresponds to `summary["folds"][i]`, including
+its training and test dates. The scores are the individual objectives Optuna
+maximises, so errors such as MAE are negated. `tuning_mean` is the winning
+mean in the original units of `tuning_metric`. Skipped, non-finite and
+unreached scores are `None`. The summary survives saving and loading the model.
+
+```python
+from autoxgb.validation.overfitting import backtest_overfitting
+
+summary = trainer.validation_summary()
+estimate = backtest_overfitting(summary["trial_scores"])  # also stored in summary["pbo"]
+```
+
+The probability of backtest overfitting (PBO) estimates how often picking
+the best trial on half the tuning blocks gives a below-median result on the
+other half. It uses [combinatorially symmetric cross-validation](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)
+on the recorded scores. It never refits a model or uses the final holdout.
+The estimate describes selection within this search. It cannot predict a
+change of regime or replace evaluation on later data.
+
+- Require at least **10 complete trials and 6 folds**. Fewer trials give
+  coarse ranks and six blocks already give only 20 half-splits. Below either
+  threshold, `probability` is `None` and the card omits the estimate.
+- Exclude pruned trials and rows missing any score so every comparison uses
+  the same windows. Pruning preferentially removes weak early performers.
+  The card shows how many trials were excluded because the surviving trials
+  may be unrepresentative.
+- Use one block per fold for even counts up to 12. Otherwise use the largest
+  even count up to 12 that fits, averaging adjacent folds into blocks as
+  evenly as possible, longer blocks first. Seven folds therefore start with
+  one pair followed by five single folds. Each block gets equal weight.
+  This keeps every fold and bounds the calculation at 924 half-splits.
+- Try every half of the blocks, including both directions of each split.
+  Average the results for tied winners. Count a tie at the median as half.
+
 ## Reading the results honestly
 
 `examples/walk_forward_rates.py` builds a weekly panel from three public FRED

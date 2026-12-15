@@ -53,6 +53,15 @@ def train(
     ),
     test_size: float = typer.Option(0.2, help="Test set size (0.0-1.0)"),
     n_trials: int = typer.Option(100, help="Number of Optuna optimization trials"),
+    pruning: bool = typer.Option(
+        False, "--pruning", help="Prune weak trials across folds (requires --time-column)."
+    ),
+    n_jobs: Optional[int] = typer.Option(None, help="XGBoost threads per model."),
+    device: Optional[str] = typer.Option(None, help="XGBoost device: cpu or cuda."),
+    optuna_jobs: int = typer.Option(1, help="Number of concurrent Optuna trials."),
+    early_stopping_rounds: Optional[int] = typer.Option(
+        None, min=1, help="Patience for early stopping within walk-forward folds."
+    ),
     time_column: Optional[str] = typer.Option(
         None,
         help="Column that orders rows in time. Enables time-based tuning and an "
@@ -154,6 +163,11 @@ def train(
     trainer = AutoXGBTrainer(
         task=task,
         n_trials=n_trials,
+        pruning=pruning,
+        n_jobs=n_jobs,
+        device=device,
+        optuna_jobs=optuna_jobs,
+        early_stopping_rounds=early_stopping_rounds,
         time_column=time_column,
         split_by=split_by,
         entity_column=entity_column,
@@ -179,6 +193,8 @@ def train(
     console.print("\n[green]✓[/green] Training complete!")
     console.print(f"[dim]Detected task: {trainer.task}[/dim]")
     info = trainer.validation_summary()
+    if "pruned_trials" in info:
+        console.print(f"Pruned trials: {info['pruned_trials']}")
     if info.get("description"):
         console.print(f"[dim]Validation: {info['description']}[/dim]")
 
@@ -262,6 +278,9 @@ def validate(
         "-o",
         help="Output directory for validation reports",
     ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
 ) -> None:
     """
     Validate a trained model on new data.
@@ -310,7 +329,7 @@ def validate(
     # Load model
     console.print("\n[yellow]⚙[/yellow]  Loading model...")
     try:
-        trainer = AutoXGBTrainer.load(model_path)
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading model: {e}")
         raise typer.Exit(code=1)
@@ -374,6 +393,9 @@ def explain(
         Path("./explanations"), "--output", "-o", help="Output directory for SHAP reports"
     ),
     n_samples: int = typer.Option(100, help="Number of samples for SHAP analysis"),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
 ) -> None:
     """
     Generate SHAP explanations for a trained model.
@@ -418,7 +440,7 @@ def explain(
     # Load model
     console.print("\n[yellow]⚙[/yellow]  Loading model...")
     try:
-        trainer = AutoXGBTrainer.load(model_path)
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading model: {e}")
         raise typer.Exit(code=1)
@@ -482,6 +504,44 @@ def explain(
 
 
 @app.command()
+def backup(
+    out: Path = typer.Option(..., "--out", help="New .tar.gz archive"),
+    data_dir: Path = typer.Option(Path("./data"), "--data-dir", "-d"),
+) -> None:
+    """Back up Studio while no jobs are writing datasets or models."""
+    import sqlite3
+    import tarfile
+
+    from autoxgb._studio_data import backup_studio
+
+    try:
+        backup_studio(data_dir, out)
+    except (OSError, sqlite3.Error, tarfile.TarError, ValueError) as exc:
+        typer.echo(f"Backup failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Studio backup written to {out}")
+
+
+@app.command()
+def restore(
+    archive: Path = typer.Argument(..., exists=True, dir_okay=False),
+    data_dir: Path = typer.Option(..., "--data-dir", "-d", help="New Studio directory"),
+) -> None:
+    """Restore a trusted Studio backup into a new data directory."""
+    import sqlite3
+    import tarfile
+
+    from autoxgb._studio_data import restore_studio
+
+    try:
+        restore_studio(archive, data_dir)
+    except (OSError, sqlite3.Error, tarfile.TarError, ValueError) as exc:
+        typer.echo(f"Restore failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Studio data restored to {data_dir}")
+
+
+@app.command()
 def serve(
     port: int = typer.Option(8000, "--port", "-p", help="Port to run the server on"),
     host: str = typer.Option(
@@ -514,26 +574,28 @@ def serve(
         autoxgb serve --port 3001 --reload
         autoxgb serve --cors-origin http://localhost:5173
     """
-    console.print(
-        Panel.fit(
-            "[bold cyan]AutoXGBoost API Server[/bold cyan]\n" "[dim]ML backend for Studio UI[/dim]",
-            border_style="blue",
-        )
-    )
+    from autoxgb.utils.logger import json_logging
 
-    console.print(f"\n[green]✓[/green] Host: {host}")
-    console.print(f"[green]✓[/green] Port: {port}")
-    console.print(f"[green]✓[/green] Data directory: {data_dir}")
-    console.print(f"[green]✓[/green] Auto-reload: {reload}")
-    if cors_origin:
-        console.print(f"[green]✓[/green] Allowed browser origins: {', '.join(cors_origin)}")
-
-    # Create data directory
     data_dir.mkdir(parents=True, exist_ok=True)
+    if not json_logging():
+        console.print(
+            Panel.fit(
+                "[bold cyan]AutoXGBoost API Server[/bold cyan]\n"
+                "[dim]ML backend for Studio UI[/dim]",
+                border_style="blue",
+            )
+        )
 
-    console.print(f"\n[yellow]🚀[/yellow]  Starting server at http://{host}:{port}")
-    console.print("[dim]Press Ctrl+C to stop[/dim]")
-    console.print(f"[dim]API docs available at http://{host}:{port}/docs[/dim]\n")
+        console.print(f"\n[green]✓[/green] Host: {host}")
+        console.print(f"[green]✓[/green] Port: {port}")
+        console.print(f"[green]✓[/green] Data directory: {data_dir}")
+        console.print(f"[green]✓[/green] Auto-reload: {reload}")
+        if cors_origin:
+            console.print(f"[green]✓[/green] Allowed browser origins: {', '.join(cors_origin)}")
+
+        console.print(f"\n[yellow]🚀[/yellow]  Starting server at http://{host}:{port}")
+        console.print("[dim]Press Ctrl+C to stop[/dim]")
+        console.print(f"[dim]API docs available at http://{host}:{port}/docs[/dim]\n")
 
     try:
         from autoxgb.api.server import run_server
@@ -635,6 +697,30 @@ def forecast(
         raise typer.Exit(code=1)
 
     console.print("\n[green]✓[/green] Training complete!")
+
+    wf = trainer.walk_forward_results
+    if wf:
+        from rich.table import Table
+
+        keys = [k for k in ("mae", "rmse", "smape", "mase") if k in wf["mean"]]
+        table = Table(title="Walk-forward fold metrics (out-of-sample estimates)")
+        table.add_column("fold", justify="right")
+        table.add_column("train rows", justify="right")
+        table.add_column("test rows", justify="right")
+        for k in keys:
+            table.add_column(k, justify="right")
+        for f in wf["folds"]:
+            table.add_row(
+                str(f["fold"]),
+                str(f.get("train_rows", "")),
+                str(f.get("test_rows", "")),
+                *[f"{f.get(k, float('nan')):.4f}" for k in keys],
+            )
+        table.add_section()
+        table.add_row("mean", "", "", *[f"{wf['mean'][k]:.4f}" for k in keys], style="bold")
+        table.add_row("sd", "", "", *[f"{wf['std'][k]:.4f}" for k in keys])
+        console.print()
+        console.print(table)
 
     # Generate forecast
     forecast_steps = steps if steps is not None else horizon

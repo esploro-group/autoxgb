@@ -4,6 +4,7 @@ This module provides a natural language interface to AutoXGBoost operations,
 allowing users to train models, generate forecasts, and analyze results through conversation.
 """
 
+import os
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -71,48 +72,78 @@ class ConversationalAssistant:
 
     def __init__(
         self,
-        llm_provider: str = "local",  # "claude", "gpt4", or "local"
+        llm_provider: str = "local",
         api_key: Optional[str] = None,
         context_window: int = 10,
+        *,
+        model: Optional[str] = None,
+        base_url: Optional[str] = None,
+        azure_endpoint: Optional[str] = None,
+        deployment: Optional[str] = None,
+        api_version: Optional[str] = None,
     ):
-        """
-        Initialize conversational assistant.
+        """Use local rules unless a provider is explicitly selected.
 
-        Args:
-            llm_provider: LLM provider ("claude", "gpt4", "local")
-            api_key: API key for LLM provider (if not local)
-            context_window: Number of messages to remember
+        Remote providers receive only the current message. The context window
+        controls local history, never the text sent to a provider. Set model for
+        gpt4, claude, bedrock and openai-compatible. For azure-openai, supply
+        the deployment name, azure_endpoint and api_version instead.
         """
         self.llm_provider = llm_provider
         self.api_key = api_key
         self.context_window = context_window
         self.context = ConversationContext()
+        if llm_provider == "local":
+            return
 
-        # Initialize LLM if using external provider
-        if llm_provider != "local" and api_key:
-            self._init_llm()
+        if base_url is not None and llm_provider != "openai-compatible":
+            raise ValueError("base_url requires the openai-compatible provider")
+        if llm_provider == "openai-compatible":
+            base_url = base_url or os.getenv("AUTOXGB_LLM_BASE_URL")
+            model = model or os.getenv("AUTOXGB_LLM_MODEL")
+            # A keyless server still needs a placeholder for the SDK. Never
+            # let the client pick up a vendor key for a custom endpoint.
+            api_key = api_key or os.getenv("AUTOXGB_LLM_API_KEY") or "local"
+            if not base_url:
+                raise ValueError("openai-compatible requires base_url")
+        elif llm_provider == "azure-openai":
+            if not (azure_endpoint and deployment and api_version):
+                raise ValueError("azure-openai requires azure_endpoint, deployment and api_version")
+            model = deployment
+        elif llm_provider not in ("gpt4", "claude", "bedrock"):
+            raise ValueError(f"Unknown LLM provider: {llm_provider}")
 
-    def _init_llm(self):
-        """Initialize external LLM provider."""
+        if not model:
+            raise ValueError(f"{llm_provider} requires a model")
+        self.model = model
+        self.llm_client = self._init_llm(api_key, base_url, azure_endpoint, api_version)
+
+    def _init_llm(
+        self,
+        api_key: Optional[str],
+        base_url: Optional[str],
+        azure_endpoint: Optional[str],
+        api_version: Optional[str],
+    ) -> Any:
+        """Import only the selected provider's optional SDK."""
+        if self.llm_provider == "bedrock":
+            import boto3
+
+            return boto3.client("bedrock-runtime")
         if self.llm_provider == "claude":
-            try:
-                import anthropic
+            import anthropic
 
-                self.llm_client = anthropic.Anthropic(api_key=self.api_key)
-            except ImportError:
-                raise ImportError(
-                    "anthropic package required for Claude. Install with: pip install anthropic"
-                )
+            return anthropic.Anthropic(api_key=api_key)
 
-        elif self.llm_provider == "gpt4":
-            try:
-                import openai
+        import openai
 
-                self.llm_client = openai.OpenAI(api_key=self.api_key)
-            except ImportError:
-                raise ImportError(
-                    "openai package required for GPT-4. Install with: pip install openai"
-                )
+        if self.llm_provider == "azure-openai":
+            return openai.AzureOpenAI(
+                api_key=api_key, azure_endpoint=azure_endpoint, api_version=api_version
+            )
+        if self.llm_provider == "openai-compatible":
+            return openai.OpenAI(api_key=api_key, base_url=base_url)
+        return openai.OpenAI(api_key=api_key)
 
     def chat(self, user_message: str) -> Dict[str, Any]:
         """
@@ -128,16 +159,14 @@ class ConversationalAssistant:
                 - actions: List of suggested actions
                 - data: Any data to display
         """
-        # Add user message to history
-        self.context.conversation_history.append(Message(role="user", content=user_message))
-
         # Detect intent
         intent, parameters = self._detect_intent(user_message)
 
         # Generate response based on intent
         response = self._generate_response(intent, parameters, user_message)
 
-        # Add assistant response to history
+        # If the provider raises, leave the previous turns intact.
+        self.context.conversation_history.append(Message(role="user", content=user_message))
         self.context.conversation_history.append(
             Message(
                 role="assistant",
@@ -272,10 +301,11 @@ class ConversationalAssistant:
         Returns:
             Response dictionary
         """
-        if self.llm_provider == "local":
-            return self._generate_local_response(intent, parameters, user_message)
-        else:
-            return self._generate_llm_response(intent, parameters, user_message)
+        response = self._generate_local_response(intent, parameters, user_message)
+        if self.llm_provider != "local":
+            # Actions and previews stay local. Only the text comes from the provider.
+            response["message"] = self._generate_llm_response(user_message)
+        return response
 
     def _generate_local_response(
         self, intent: Intent, parameters: Dict[str, Any], user_message: str
@@ -541,13 +571,30 @@ Just ask naturally, and I'll guide you through the process!
 
         return {"message": message, "intent": "help", "actions": [], "data": None}
 
-    def _generate_llm_response(
-        self, intent: Intent, parameters: Dict[str, Any], user_message: str
-    ) -> Dict[str, Any]:
-        """Generate response using external LLM."""
-        # This would call Claude/GPT-4 with context
-        # For now, fallback to local response
-        return self._generate_local_response(intent, parameters, user_message)
+    def _generate_llm_response(self, user_message: str) -> str:
+        """Send only the current user message, without any local context."""
+        messages = [{"role": "user", "content": user_message}]
+        text: Optional[str]
+        if self.llm_provider == "bedrock":
+            result = self.llm_client.converse(
+                modelId=self.model,
+                messages=[{"role": "user", "content": [{"text": user_message}]}],
+            )
+            blocks = result["output"]["message"]["content"]
+            text = "\n".join(block["text"] for block in blocks if "text" in block)
+        elif self.llm_provider == "claude":
+            message = self.llm_client.messages.create(
+                model=self.model, messages=messages, max_tokens=1024
+            )
+            text = "\n".join(block.text for block in message.content if block.type == "text")
+        else:
+            completion = self.llm_client.chat.completions.create(
+                model=self.model, messages=messages
+            )
+            text = completion.choices[0].message.content if completion.choices else None
+        if not text:
+            raise ValueError(f"{self.llm_provider} returned no text")
+        return text
 
     def load_dataset(self, dataframe: pd.DataFrame, name: Optional[str] = None):
         """Load a dataset into context."""

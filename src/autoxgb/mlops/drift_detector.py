@@ -85,6 +85,7 @@ class DriftDetector:
             "feature_drift": {},
             "prediction_drift": None,
             "drifted_features": [],
+            "missing_features": [],
         }
 
         # Check feature drift
@@ -95,6 +96,9 @@ class DriftDetector:
         # Numerical features
         for col in self.numerical_cols:
             if col not in new_data.columns:
+                results["missing_features"].append(col)
+                results["drifted_features"].append(col)
+                feature_drifts.append(1.0)
                 continue
 
             drift_detected, p_value, statistic = self._detect_numerical_drift(
@@ -119,6 +123,9 @@ class DriftDetector:
         # Categorical features
         for col in self.categorical_cols:
             if col not in new_data.columns:
+                results["missing_features"].append(col)
+                results["drifted_features"].append(col)
+                feature_drifts.append(1.0)
                 continue
 
             drift_detected, p_value, statistic = self._detect_categorical_drift(
@@ -344,9 +351,10 @@ class DriftDetector:
         sections.append(f"**Overall Drift:** {'⚠️ YES' if results['overall_drift'] else '✅ NO'}")
         sections.append(f"**Drift Score:** {results['drift_score']:.2%}\n")
 
-        if results["drifted_features"]:
+        measured_drifts = [f for f in results["drifted_features"] if f in results["feature_drift"]]
+        if measured_drifts:
             sections.append("### Drifted Features\n")
-            for feature in results["drifted_features"]:
+            for feature in measured_drifts:
                 drift_info = results["feature_drift"][feature]
                 sections.append(f"- **{feature}** ({drift_info['type']})")
                 sections.append(f"  - Method: {drift_info['method']}")
@@ -354,8 +362,11 @@ class DriftDetector:
                     sections.append(f"  - P-value: {drift_info['p_value']:.4f}")
                 if drift_info["statistic"] is not None:
                     sections.append(f"  - Statistic: {drift_info['statistic']:.4f}")
-        else:
+        elif not results.get("missing_features"):
             sections.append("### No Feature Drift Detected ✅\n")
+
+        if results.get("missing_features"):
+            sections.append(f"### Missing Features\n\n- {', '.join(results['missing_features'])}\n")
 
         if results["prediction_drift"] is not None:
             sections.append("### Prediction Drift\n")

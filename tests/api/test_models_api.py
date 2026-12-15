@@ -76,6 +76,15 @@ def test_set_active_accepts_json_body(client_with_model):
     assert client.patch("/api/models/99/active", json={"isActive": True}).status_code == 404
 
 
+def test_delete_removes_model_checks(client_with_model):
+    client, path = client_with_model
+    digest = path.with_suffix(".pkl.sha256")
+    assert digest.exists()
+    assert client.delete("/api/models/1").status_code == 200
+    assert not path.exists()
+    assert not digest.exists()
+
+
 def test_download_model(client_with_model):
     client, model_path = client_with_model
     r = client.get("/api/models/1/download")

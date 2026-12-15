@@ -1,0 +1,105 @@
+"""Tests for SchemaValidator."""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from autoxgb.preprocessing.validator import SchemaValidator
+
+SAMPLE_CSV = Path(__file__).resolve().parents[2] / "examples" / "sample_classification.csv"
+
+
+def _sample_df() -> pd.DataFrame:
+    return pd.read_csv(SAMPLE_CSV)
+
+
+class TestSchemaValidator:
+    def test_validate_without_schema_raises(self):
+        validator = SchemaValidator()
+        with pytest.raises(ValueError, match="No schema defined"):
+            validator.validate(_sample_df())
+
+    def test_inferred_schema_validates_same_file(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        assert validator.validate(df) is True
+        assert validator.get_report()["errors"] == []
+
+    def test_null_value_fails_validation(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        bad = df.copy()
+        bad.loc[0, "age"] = None
+        assert validator.validate(bad) is False
+        assert validator.get_report()["errors"][0]["error_type"] == "null_values"
+
+    def test_range_violation_fails_validation(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        bad = df.copy()
+        bad.loc[0, "credit_score"] = 10000
+        assert validator.validate(bad) is False
+        assert any(e["error_type"] == "range_violation" for e in validator.get_report()["errors"])
+
+    def test_missing_column_fails_validation(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        bad = df.drop(columns=["income"])
+        assert validator.validate(bad) is False
+        assert any(
+            "Missing required columns: {'income'}" in e["message"]
+            for e in validator.get_report()["errors"]
+        )
+
+    def test_extra_column_allowed_for_inferred_schema(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        with_extra = df.copy()
+        with_extra["extra_col"] = 1
+        assert validator.validate(with_extra) is True
+
+    def test_invalid_categorical_value_fails_validation(self):
+        train = pd.DataFrame({"region": ["north", "south", "north"]})
+        validator = SchemaValidator()
+        validator.infer_schema(train)
+
+        bad = pd.DataFrame({"region": ["east"]})
+        assert validator.validate(bad) is False
+        assert validator.get_report()["errors"][0]["error_type"] == "invalid_values"
+
+    def test_strict_mode_raises_on_error(self):
+        df = _sample_df()
+        validator = SchemaValidator(strict=True)
+        validator.infer_schema(df)
+
+        bad = df.drop(columns=["income"])
+        with pytest.raises(ValueError, match="Validation failed"):
+            validator.validate(bad)
+
+    def test_numeric_columns_not_marked_unique_while_string_ids_are(self):
+        df = _sample_df()
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+
+        age_schema = next(c for c in schema.columns if c.name == "age")
+        assert age_schema.unique is False
+
+        two_same_age = df.iloc[:2].copy()
+        two_same_age["age"] = 30
+        assert validator.validate(two_same_age) is True
+
+        id_df = pd.DataFrame({"user_id": ["u1", "u2", "u3"], "score": [10, 20, 30]})
+        id_schema = validator.infer_schema(id_df)
+        assert next(c for c in id_schema.columns if c.name == "user_id").unique is True
+        assert next(c for c in id_schema.columns if c.name == "score").unique is False

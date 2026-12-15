@@ -10,9 +10,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
+### Migrations
+<!-- For each schema change list the version transition, affected data and upgrade notes. -->
+- Studio schema 0 → 1 converts managed dataset and model paths to paths relative
+  to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
+
 ### Added
 - Add an offline scikit-learn Pipeline example with chronological validation
   and class probabilities for later rows.
+- Keep [walk-forward scores for every trial](docs/time-series-validation.md#backtest-overfitting)
+  and report the probability of backtest overfitting when the search is large enough.
+- Choose the tree count inside each walk-forward training window with optional
+  [early stopping](docs/time-series-validation.md#early-stopping-within-folds).
+  The model card records the final count and any skipped inner splits.
+- Opt in to pruning weak trials across tuning folds. Set XGBoost threads and
+  device independently of Optuna trial concurrency in Python, the CLI, the
+  scikit-learn estimators and MCP. See [tuning controls](docs/time-series-validation.md#tuning-controls).
+- Studio adds a storage readiness check, request IDs and opt-in Prometheus
+  metrics. Studio and MCP can emit structured JSON logs for requests and
+  training jobs. See [observability](docs/observability.md).
+- `ConversationalAssistant` can call OpenAI-compatible servers, Azure OpenAI
+  and Amazon Bedrock. The `gpt4` and `claude` options now call the selected
+  model too. [Choose a model explicitly](docs/integrations.md#conversational-assistant)
+  to send the current message. Studio and the default Python assistant stay local.
+- `autoxgb backup` and `autoxgb restore` move Studio data between directories.
+- Check saved model bytes before loading. Training writes a SHA-256 digest and,
+  with `AUTOXGB_MODEL_SIGNING_KEY`, an HMAC signature. Storage backends and
+  MLflow keep the companion files alongside the model.
+- Record training versions, seed, Git revision and data fingerprint in saved
+  models, model cards and workspace metadata. Loading a model warns if the
+  AutoXGBoost or XGBoost major or minor version has changed.
 - Opt into `cv="purged_kfold"` for overlapping labels. The model card reports
   purged and embargoed rows per fold and flags training on later observations.
 - Use an elapsed gap such as `gap="1D"` before each walk-forward test window
@@ -35,6 +62,8 @@ package and the command stay `autoxgb`.
 - `autoxgb.integrations.mlflow.log_to_mlflow` (a pyfunc that takes raw frames, per-fold
   metrics and the model card) and `autoxgb.integrations.onnx.export_onnx`.
 - `autoxgb.datasets`: runtime downloaders for UCI credit default and FRED Treasury yields.
+- Compare tuning and later scores in a [walk-forward study](research/selection-bias/README.md)
+  using weekly Treasury yields and synthetic credit applications.
 - Examples: a walk-forward rates study, a credit-default notebook, and OpenAI Agents SDK and
   LangChain MCP clients.
 - Studio: a time-column field, live Optuna progress, a walk-forward fold table, SHAP on
@@ -62,6 +91,11 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- **`fit_temporal(use_walk_forward=True)` now runs the walk-forward folds** (#50).
+  It built a `WalkForwardValidator` and never ran it, so forecasts carried no
+  out-of-sample metrics. Each fold now refits a fresh forecaster on past rows
+  only and scores its test window; per-fold MAE, RMSE, sMAPE and MASE land in
+  `walk_forward_results`, and `autoxgb forecast` prints the fold table.
 - A missing time column now raises an error instead of silently switching to
   a shuffled holdout. The CLI lists the available feature columns (#26).
 - Studio model cards distinguish categorical and numerical input columns from

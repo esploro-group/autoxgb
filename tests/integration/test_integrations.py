@@ -1,5 +1,7 @@
 """MLflow and ONNX integrations (skipped when the optional extra is missing)."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -25,7 +27,8 @@ def fitted():
     return trainer, X, y
 
 
-def test_mlflow_roundtrip(fitted, tmp_path):
+def test_mlflow_roundtrip(fitted, tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "mlflow-test-only")
     mlflow = pytest.importorskip("mlflow")
     from autoxgb.integrations.mlflow import log_to_mlflow
 
@@ -41,6 +44,10 @@ def test_mlflow_roundtrip(fitted, tmp_path):
     assert "wf_roc_auc_mean" in run.data.metrics
 
     model = mlflow.pyfunc.load_model(info["model_uri"])
+
+    artifacts = model.metadata.flavors["python_function"]["artifacts"]
+    for name in ("trainer.pkl.sha256", "trainer.pkl.sig"):
+        assert any(Path(item["path"]).name == name for item in artifacts.values())
     np.testing.assert_array_equal(np.asarray(model.predict(X)), trainer.predict(X))
     proba = model.predict(X, params={"proba": True})
     assert list(proba.columns) == ["0", "1"]

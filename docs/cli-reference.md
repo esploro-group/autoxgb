@@ -43,6 +43,16 @@ its mean ± sd, followed by metrics on the out-of-time holdout. See
 
 Set `AUTOXGB_PROGRESS_BAR=0` to turn off Optuna's progress bar, for example in CI logs.
 
+### Moving a trained model
+
+`train` writes `model.pkl.sha256` next to `model.pkl`. With
+`AUTOXGB_MODEL_SIGNING_KEY` set, it also writes `model.pkl.sig`. Copy the
+files together. `validate` and `explain` check the bytes before loading.
+Use the same key in both environments. A missing signature then stops the
+command unless you pass `--allow-unsigned` for a trusted legacy model.
+Without a key, a missing digest produces a warning. A mismatch always stops
+the command. See [model file checks](../SECURITY.md#checking-a-saved-model).
+
 ## `autoxgb validate DATA_PATH MODEL_PATH TARGET`
 
 Loads `MODEL_PATH` (a `model.pkl` from `train`), scores it on `DATA_PATH`, and
@@ -75,6 +85,13 @@ last-value forecast before trusting it. Options:
 - `--frequency`: `D`, `H`, `W` or `M`
 - `--steps`
 - `--output-dir` (default `forecasts`)
+
+## `autoxgb backup` and `autoxgb restore`
+
+`autoxgb backup --data-dir ./data --out studio.tar.gz` saves the Studio database
+and its data files. Wait for running jobs to finish first. Use a new archive name.
+`autoxgb restore studio.tar.gz --data-dir ./restored` restores to a new directory.
+See [Upgrading Studio](upgrading.md) for the migration and rollback steps.
 
 ## `autoxgb serve`
 

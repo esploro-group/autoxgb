@@ -71,3 +71,24 @@ def test_clone_keeps_entity_column():
     assert fitted.trainer_.feature_names == ["a", "b"]
     assert fitted.trainer_.validation_info["holdout_exclusions"]["excluded_rows"] == 64
     np.testing.assert_array_equal(fitted.predict(X), fitted.predict(X[["a", "b"]]))
+
+
+def test_clone_keeps_tuning_controls():
+    X, y = _data()
+    X["time"] = np.arange(len(X))
+    estimator = AutoXGBRegressor(
+        time_column="time",
+        n_trials=1,
+        n_splits=3,
+        pruning=True,
+        n_jobs=1,
+        device="cpu",
+        optuna_jobs=2,
+        early_stopping_rounds=4,
+    )
+    fitted = clone(estimator).fit(X, y)
+    assert fitted.trainer_.validation_summary()["pruned_trials"] == 0
+    assert fitted.trainer_.optuna_jobs == 2
+    assert fitted.trainer_.validation_summary()["early_stopping"]["rounds"] == 4
+    assert fitted.booster_.n_jobs == 1
+    assert fitted.booster_.device == "cpu"
