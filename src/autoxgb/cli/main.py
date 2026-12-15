@@ -603,6 +603,30 @@ def forecast(
 
     console.print("\n[green]✓[/green] Training complete!")
 
+    wf = trainer.walk_forward_results
+    if wf:
+        from rich.table import Table
+
+        keys = [k for k in ("mae", "rmse", "smape", "mase") if k in wf["mean"]]
+        table = Table(title="Walk-forward fold metrics (out-of-sample estimates)")
+        table.add_column("fold", justify="right")
+        table.add_column("train rows", justify="right")
+        table.add_column("test rows", justify="right")
+        for k in keys:
+            table.add_column(k, justify="right")
+        for f in wf["folds"]:
+            table.add_row(
+                str(f["fold"]),
+                str(f.get("train_rows", "")),
+                str(f.get("test_rows", "")),
+                *[f"{f.get(k, float('nan')):.4f}" for k in keys],
+            )
+        table.add_section()
+        table.add_row("mean", "", "", *[f"{wf['mean'][k]:.4f}" for k in keys], style="bold")
+        table.add_row("sd", "", "", *[f"{wf['std'][k]:.4f}" for k in keys])
+        console.print()
+        console.print(table)
+
     # Generate forecast
     forecast_steps = steps if steps is not None else horizon
     console.print(f"\n[yellow]📈[/yellow]  Generating {forecast_steps}-step forecast...")
