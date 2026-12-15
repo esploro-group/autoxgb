@@ -15,6 +15,7 @@ package and the command stay `autoxgb`.
   test window from its training data. Model cards show the exclusions.
 - Opt into `split_by="period"` to keep each timestamp together in walk-forward
   folds and the final holdout. The gap then counts observed timestamps.
+- Regression tests for CLI version output, training input errors, and one-trial training.
 - **Walk-forward validation in `AutoXGBTrainer`.** `time_column`, `n_splits` and `gap`
   give expanding-window folds with per-fold preprocessing and an out-of-time holdout.
   Results are in `walk_forward_results` and `validation_info`. Also new:
