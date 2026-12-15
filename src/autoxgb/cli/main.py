@@ -55,15 +55,31 @@ def train(
     n_trials: int = typer.Option(100, help="Number of Optuna optimization trials"),
     time_column: Optional[str] = typer.Option(
         None,
-        help="Column that orders rows in time. Enables walk-forward tuning and an "
-        "out-of-time holdout (the most recent --test-size rows)",
+        help="Column that orders rows in time. Enables time-based tuning and an "
+        "out-of-time holdout of the most recent rows or periods.",
     ),
-    n_splits: int = typer.Option(5, help="Walk-forward folds (with --time-column)"),
-    gap: int = typer.Option(0, help="Rows embargoed between train and test windows"),
+    n_splits: int = typer.Option(5, help="Tuning folds (with --time-column)"),
+    cv: str = typer.Option("walk_forward", help="Time-based tuning: walk_forward or purged_kfold."),
+    label_horizon: int = typer.Option(
+        0, min=0, help="Purged k-fold label horizon in rows or observed periods."
+    ),
+    embargo: int = typer.Option(
+        0, min=0, help="Additional units omitted after each test label window."
+    ),
+    gap: str = typer.Option(
+        "0", help="Rows, periods or a duration such as 1D before walk-forward tests and the holdout"
+    ),
+    entity_column: Optional[str] = typer.Option(
+        None, help="With --time-column, exclude test IDs from each training window."
+    ),
+    split_by: str = typer.Option(
+        "row",
+        help="Use 'row' or 'period' to count --test-size and integer --gap by row or distinct timestamp.",
+    ),
     metric: Optional[str] = typer.Option(
         None,
-        help="Metric to optimise: f1_score|roc_auc|accuracy|log_loss (classification), "
-        "rmse|mae|r2_score (regression)",
+        help="Metric to optimise: f1_score|roc_auc|accuracy|precision|recall|log_loss "
+        "(classification), rmse|mae|mse|r2_score|r2|mape (regression)",
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
 ) -> None:
@@ -80,7 +96,7 @@ def train(
     console.print(
         Panel.fit(
             "[bold cyan]AutoXGBoost Training Pipeline[/bold cyan]",
-            subtitle="Optuna · walk-forward",
+            subtitle="Optuna · purged k-fold" if cv == "purged_kfold" else "Optuna · walk-forward",
         )
     )
 
@@ -122,6 +138,15 @@ def train(
     X = df.drop(columns=[target])
     y = df[target]
 
+    if time_column is not None and time_column not in X.columns:
+        console.print(
+            f"✗ Time column {time_column!r} not found in features", style="red", markup=False
+        )
+        console.print(
+            f"Available columns: {', '.join(map(str, X.columns))}", style="dim", markup=False
+        )
+        raise typer.Exit(code=1)
+
     # Initialize trainer
     console.print(
         f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})..."
@@ -130,9 +155,14 @@ def train(
         task=task,
         n_trials=n_trials,
         time_column=time_column,
+        split_by=split_by,
+        entity_column=entity_column,
+        cv=cv,
+        label_horizon=label_horizon,
+        embargo=embargo,
         random_seed=random_seed,
         n_splits=n_splits,
-        gap=gap,
+        gap=int(gap) if gap.isdecimal() else gap,
         metric=metric,
     )
 
@@ -158,7 +188,10 @@ def train(
 
         preferred = [trainer.optimisation_metric, "accuracy", "roc_auc", "log_loss", "rmse", "mae"]
         keys = [k for k in dict.fromkeys(preferred) if k is not None and k in wf["mean"]][:4]
-        table = Table(title=f"Walk-forward folds (tuning metric: {trainer.optimisation_metric})")
+        scheme = "Walk-forward folds"
+        if info["strategy"] == "purged_kfold":
+            scheme = f"Purged k-fold (label_horizon={label_horizon}, embargo={embargo})"
+        table = Table(title=f"{scheme} (tuning metric: {trainer.optimisation_metric})")
         table.add_column("fold", justify="right")
         table.add_column("train rows", justify="right")
         table.add_column("test window")

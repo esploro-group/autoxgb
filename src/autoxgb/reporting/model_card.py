@@ -69,10 +69,11 @@ class ModelCardGenerator:
     def add_training_details(
         self,
         n_samples: int,
-        n_features: int,
+        n_features: Optional[int] = None,
         training_duration: Optional[float] = None,
         validation_strategy: str = "train_test_split",
         test_size: float = 0.2,
+        validation_info: Optional[Dict[str, Any]] = None,
     ) -> "ModelCardGenerator":
         """Add training dataset and process details.
 
@@ -82,6 +83,7 @@ class ModelCardGenerator:
             training_duration: Training time in seconds
             validation_strategy: Validation approach used
             test_size: Proportion of data used for validation
+            validation_info: Optional trainer summary with the recorded window boundaries
 
         Returns:
             Self for method chaining
@@ -92,6 +94,7 @@ class ModelCardGenerator:
             "training_duration": training_duration,
             "validation_strategy": validation_strategy,
             "test_size": test_size,
+            "validation_info": validation_info,
         }
         return self
 
@@ -112,18 +115,21 @@ class ModelCardGenerator:
 
     def add_feature_info(
         self,
-        feature_names: List[str],
+        feature_names: Optional[List[str]],
         feature_importance: Optional[Dict[str, float]] = None,
         categorical_features: Optional[List[str]] = None,
         numerical_features: Optional[List[str]] = None,
+        *,
+        encoded: bool = False,
     ) -> "ModelCardGenerator":
         """Add feature information.
 
         Args:
             feature_names: List of feature names
             feature_importance: Feature importance scores
-            categorical_features: List of categorical feature names
-            numerical_features: List of numerical feature names
+            categorical_features: Categorical input columns, if known
+            numerical_features: Numerical input columns, if known
+            encoded: Whether feature_names describes the features after encoding
 
         Returns:
             Self for method chaining
@@ -131,9 +137,10 @@ class ModelCardGenerator:
         self.feature_info = {
             "feature_names": feature_names,
             "feature_importance": feature_importance or {},
-            "categorical_features": categorical_features or [],
-            "numerical_features": numerical_features or [],
-            "n_features": len(feature_names),
+            "categorical_features": categorical_features,
+            "numerical_features": numerical_features,
+            "n_features": len(feature_names) if feature_names is not None else None,
+            "encoded": encoded,
         }
         return self
 
@@ -292,20 +299,48 @@ class ModelCardGenerator:
     def _generate_training_data(self) -> str:
         """Generate training data section."""
         details = self.training_details
-        duration = (
-            f"{details.get('training_duration', 0):.2f}s"
-            if details.get("training_duration")
-            else "N/A"
-        )
+        lines = ["## Training Data\n", f"- **Number of Samples:** {details['n_samples']:,}"]
+        if details["n_features"] is not None:
+            lines.append(f"- **Number of Features:** {details['n_features']}")
+        lines.append(f"- **Validation Strategy:** {details['validation_strategy']}")
+        info = details.get("validation_info") or {}
+        unit = " of observed timestamps" if info.get("split_by") == "period" else ""
+        lines.append(f"- **Test Set Size:** {details['test_size'] * 100:.1f}%{unit}")
 
-        return f"""## Training Data
+        def exclusions(window: Dict[str, Any]) -> str:
+            if "excluded_rows" not in window:
+                return ""
+            rows = window["excluded_rows"]
+            n = window["excluded_entities"]
+            return (
+                f", excluded {rows} training row{'s' if rows != 1 else ''} "
+                f"({n} distinct ID{'s' if n != 1 else ''})"
+            )
 
-- **Number of Samples:** {details.get('n_samples', 'N/A'):,}
-- **Number of Features:** {details.get('n_features', 'N/A')}
-- **Validation Strategy:** {details.get('validation_strategy', 'N/A')}
-- **Test Set Size:** {details.get('test_size', 0) * 100:.1f}%
-- **Training Duration:** {duration}
-"""
+        if info.get("entity_column") is not None:
+            lines.append(f"- **Entity isolation:** `{info['entity_column']}`")
+        if info.get("holdout_period"):
+            start, end = info["holdout_period"]
+            lines.append(
+                f"- **Holdout:** {start} to {end}" + exclusions(info.get("holdout_exclusions", {}))
+            )
+        purged = info.get("strategy") == "purged_kfold"
+        if purged:
+            lines.append("- **Purged k-fold:** tuning can train on rows after the test window.")
+        for fold in info.get("folds", []):
+            training = (
+                f"{fold['train_rows']} training rows, {fold['purged_rows']} purged, "
+                f"{fold['embargoed_rows']} embargoed"
+                if purged
+                else f"train through {fold['train_end']}"
+            )
+            lines.append(
+                f"- **Fold {fold['fold']}:** {training}, "
+                f"test from {fold['test_start']} to {fold['test_end']}" + exclusions(fold)
+            )
+        if details["training_duration"] is not None:
+            lines.append(f"- **Training Duration:** {details['training_duration']:.2f}s")
+        return "\n".join(lines)
 
     def _generate_performance(self) -> str:
         """Generate performance section."""
@@ -337,9 +372,20 @@ class ModelCardGenerator:
         info = self.feature_info
         sections = ["## Features\n"]
 
-        sections.append(f"- **Total Features:** {info.get('n_features', 0)}")
-        sections.append(f"- **Categorical Features:** {len(info.get('categorical_features', []))}")
-        sections.append(f"- **Numerical Features:** {len(info.get('numerical_features', []))}")
+        categorical = info["categorical_features"]
+        numerical = info["numerical_features"]
+        if categorical is not None and numerical is not None:
+            sections.append(
+                f"- **Input columns:** {len(categorical) + len(numerical)} "
+                f"({len(categorical)} categorical, {len(numerical)} numerical)"
+            )
+        elif categorical is not None:
+            sections.append(f"- **Categorical Features:** {len(categorical)}")
+        elif numerical is not None:
+            sections.append(f"- **Numerical Features:** {len(numerical)}")
+        if info["n_features"] is not None:
+            label = "Features after encoding" if info["encoded"] else "Total Features"
+            sections.append(f"- **{label}:** {info['n_features']}")
 
         # Top important features
         importance = info.get("feature_importance", {})

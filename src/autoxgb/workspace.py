@@ -161,13 +161,18 @@ class Workspace:
         time_column: str | None = None,
         n_trials: int = 20,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         metric: str | None = None,
         template: str | None = None,
         name: str | None = None,
         random_seed: int = 42,
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        split_by: str = "row",
+        entity_column: str | None = None,
+        cv: str = "walk_forward",
+        label_horizon: int = 0,
+        embargo: int = 0,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -180,17 +185,29 @@ class Workspace:
         X = df.drop(columns=[target])
         y = df[target]
 
+        if entity_column is not None and entity_column not in X.columns:
+            raise WorkspaceError(f"Entity column {entity_column!r} not found")
+
         template_report = None
         if template:
             tpl = _get_template(template)
+            # Keep IDs out of derived features as well as the encoder.
+            ids = X.pop(entity_column) if entity_column is not None else None
             template_report = tpl.validate_data(X)
             X = tpl.engineer_features(X)
+            if ids is not None:
+                X[entity_column] = ids
 
         started = time.time()
         trainer = AutoXGBTrainer(
             task=task,
             n_trials=n_trials,
             time_column=time_column,
+            split_by=split_by,
+            entity_column=entity_column,
+            cv=cv,
+            label_horizon=label_horizon,
+            embargo=embargo,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,
@@ -219,7 +236,7 @@ class Workspace:
             "time_column": time_column,
             "n_rows": int(len(df)),
             "n_features": len(trainer.feature_names or []),
-            "input_columns": [c for c in df.columns if c != target],
+            "input_columns": [c for c in df.columns if c not in (target, entity_column)],
             "classes": (
                 [_jsonable(c) for c in trainer.classes_] if trainer.classes_ is not None else None
             ),
@@ -416,6 +433,7 @@ class Workspace:
             n_features=meta["n_features"],
             training_duration=meta.get("training_seconds"),
             validation_strategy=val.get("description", val.get("strategy", "holdout")),
+            validation_info=val,
             test_size=val.get("test_size", 0.2),
         )
         card.add_performance_metrics(
@@ -426,7 +444,9 @@ class Workspace:
             card.add_performance_metrics(
                 {f"{k} (mean over {wf['n_splits']} folds)": v for k, v in wf["mean"].items()}
                 | {f"{k} (std)": v for k, v in wf["std"].items()},
-                dataset="walk-forward",
+                dataset=(
+                    "purged k-fold" if val.get("strategy") == "purged_kfold" else "walk-forward"
+                ),
             )
         shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
         card.add_feature_info(

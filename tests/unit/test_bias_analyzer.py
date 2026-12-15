@@ -376,3 +376,30 @@ def test_single_group():
     # Should still work with single group
     assert "group" in results
     assert len(results["group"]["group_metrics"]) == 1
+
+
+def test_zero_tpr_group_reports_significant_fairness_concerns():
+    """A group with zero TPR/PPV must yield 0.0 ratios and not inflate overall score."""
+    y = np.array([1] * 5 + [0] * 5 + [1] * 5 + [0] * 5)
+    p = np.array([1, 1, 1, 1, 0, 1, 0, 0, 0, 0] + [0] * 5 + [1, 0, 0, 0, 0])
+    res = BiasAnalyzer(p, y, pd.DataFrame({"grp": ["A"] * 10 + ["B"] * 10})).analyze()["grp"]
+
+    fairness = res["fairness_metrics"]
+    assert fairness["demographic_parity_ratio"] == pytest.approx(0.2)
+    assert fairness["equal_opportunity_ratio"] == 0.0
+    assert fairness["predictive_parity_ratio"] == 0.0
+    assert fairness["overall_fairness_score"] == pytest.approx((0.2 + 0.0 + 0.0) / 3 * 100)
+    assert "Significant fairness concerns" in res["summary"]
+    assert "equal opportunity violation" in res["summary"]
+
+
+def test_regression_overall_score_uses_only_regression_ratios():
+    """Regression fairness score averages only mae_ratio and rmse_ratio."""
+    analyzer = BiasAnalyzer(
+        predictions=np.array([1.0, 2.0, 1.0, 2.0]),
+        true_labels=np.array([1.0, 2.0, 1.0, 2.0]),
+        sensitive_features=pd.DataFrame({"grp": ["A", "A", "B", "B"]}),
+        task_type="regression",
+    )
+    score = analyzer._calculate_overall_fairness_score({"mae_ratio": 0.5, "rmse_ratio": 0.5})
+    assert score == pytest.approx(50.0)

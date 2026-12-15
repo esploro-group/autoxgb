@@ -21,7 +21,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from typing import Optional, Dict, Any, List, Set
+from typing import Optional, Dict, Any, List, Literal, Set
 import pandas as pd
 import json
 import os
@@ -29,11 +29,13 @@ import shutil
 import uuid
 import sqlite3
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
+from time import perf_counter
 import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
+from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 from autoxgb.api.security import (
@@ -210,6 +212,9 @@ def create_app(
         target_column: str
         task: Optional[str] = "auto"
         timestamp_column: Optional[str] = None
+        split_by: Literal["row", "period"] = "row"
+        entity_column: Optional[str] = None
+        gap: int | str = 0
         n_trials: int = 50
         test_size: float = 0.2
         horizon: Optional[int] = 30
@@ -560,6 +565,24 @@ def create_app(
     @api.post("/experiments")
     async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
         """Create and start a new experiment."""
+        try:
+            _, duration = parse_gap(request.gap)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if duration is not None and not request.timestamp_column:
+            raise HTTPException(
+                status_code=422, detail="A duration gap requires a timestamp_column"
+            )
+        if request.entity_column is not None and (
+            not request.timestamp_column
+            or request.entity_column in (request.timestamp_column, request.target_column)
+        ):
+            raise HTTPException(
+                status_code=422, detail="Choose distinct timestamp, entity and target columns"
+            )
+        if request.split_by == "period" and not request.timestamp_column:
+            raise HTTPException(status_code=422, detail="Period splits require a timestamp_column")
+
         # Get dataset
         conn = get_db()
         c = conn.cursor()
@@ -574,6 +597,9 @@ def create_app(
             "n_trials": request.n_trials,
             "test_size": request.test_size,
             "timestamp_column": request.timestamp_column,
+            "split_by": request.split_by,
+            "entity_column": request.entity_column,
+            "gap": request.gap,
             "horizon": request.horizon,
             "frequency": request.frequency,
         }
@@ -607,6 +633,9 @@ def create_app(
                 get_db,
                 models_dir,
                 time_column=request.timestamp_column,
+                split_by=request.split_by,
+                entity_column=request.entity_column,
+                gap=request.gap,
             )
 
         background_tasks.add_task(run_training)
@@ -628,6 +657,9 @@ def create_app(
         get_db_func,
         models_dir_path,
         time_column: Optional[str] = None,
+        split_by: str = "row",
+        gap: int | str = 0,
+        entity_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""
         conn = get_db_func()
@@ -670,6 +702,9 @@ def create_app(
                 task=actual_task,
                 n_trials=n_trials,
                 time_column=time_column or None,
+                split_by=split_by,
+                entity_column=entity_column,
+                gap=gap,
             )
 
             def on_trial(p: Dict[str, Any]):
@@ -678,7 +713,9 @@ def create_app(
                 best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
                 update_progress(pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}")
 
+            started = perf_counter()
             trainer.fit(X, y, test_size=test_size, progress_callback=on_trial)
+            training_seconds = perf_counter() - started
 
             update_progress(80, "Evaluating model...")
 
@@ -724,6 +761,7 @@ def create_app(
                 "SELECT config FROM experiments WHERE id = ?", (experiment_id,)
             ).fetchone()
             config = json.loads(row["config"]) if row and row["config"] else {}
+            config["training_seconds"] = training_seconds
             config["validation"] = trainer.validation_summary()
             config["walk_forward"] = trainer.walk_forward_results
             c.execute(
@@ -745,7 +783,7 @@ def create_app(
                     json.dumps(metrics),
                     str(model_path),
                     json.dumps(feature_importance),
-                    datetime.now().isoformat(),
+                    datetime.now(timezone.utc).isoformat(),
                     actual_task,
                     "Training complete!",
                     experiment_id,
@@ -816,8 +854,9 @@ def create_app(
         )
         card.add_training_details(
             n_samples=int(row["dataset_rows"] or 0),
-            n_features=len(trainer.feature_names or []),
+            training_duration=config.get("training_seconds"),
             validation_strategy=validation.get("description", "holdout"),
+            validation_info=validation,
             test_size=float(config.get("test_size", 0.2)),
         )
         card.add_performance_metrics(
@@ -829,8 +868,12 @@ def create_app(
                 {f"{k} (mean of {wf['n_splits']} folds)": v for k, v in wf["mean"].items()},
                 dataset="walk-forward",
             )
+        encoder = trainer.preprocessor
         card.add_feature_info(
-            feature_names=trainer.feature_names or [],
+            feature_names=trainer.feature_names,
+            encoded=True,
+            categorical_features=encoder.categorical_cols_ if encoder is not None else None,
+            numerical_features=encoder.numerical_cols_ if encoder is not None else None,
             feature_importance={f["feature"]: f["importance"] for f in importance},
         )
         card.add_hyperparameters(trainer.best_params or {})

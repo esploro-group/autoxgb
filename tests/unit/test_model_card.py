@@ -222,3 +222,28 @@ def test_confusion_counts_render_as_integers_and_sections_are_separated():
     assert "- **true_negatives:** 2,251" in card
     assert "- **precision:** 0.0000" in card
     assert "- **true_negatives:** 2,251\n\n### Walk-forward" in card
+
+
+def test_model_card_distinguishes_missing_values_from_zero():
+    card = ModelCardGenerator(model_name="test")
+    card.add_training_details(n_samples=20, n_features=1)
+    card.add_feature_info(feature_names=["income"])
+    text = card.generate()
+    assert "Training Duration" not in text
+    assert "Categorical Features" not in text
+    assert "Numerical Features" not in text
+
+    card.add_training_details(n_samples=20, n_features=1, training_duration=0.0)
+    card.add_feature_info(
+        feature_names=["income"], categorical_features=[], numerical_features=["income"]
+    )
+    text = card.generate()
+    assert "**Training Duration:** 0.00s" in text
+    assert "**Input columns:** 1 (0 categorical, 1 numerical)" in text
+
+    card.add_feature_info(feature_names=None, encoded=True, categorical_features=[])
+    text = card.generate()
+    assert "**Categorical Features:** 0" in text
+    assert "Numerical Features" not in text
+    assert "Input columns" not in text
+    assert "Features after encoding" not in text

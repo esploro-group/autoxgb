@@ -219,10 +219,8 @@ class BiasAnalyzer:
         )
 
         # Equal opportunity (TPR parity)
-        if all(tpr > 0 for tpr in tpr_values):
-            fairness["equal_opportunity_ratio"] = (
-                float(min(tpr_values) / max(tpr_values)) if max(tpr_values) > 0 else 1.0
-            )
+        if max(tpr_values) > 0:
+            fairness["equal_opportunity_ratio"] = float(min(tpr_values) / max(tpr_values))
         fairness["equal_opportunity_difference"] = float(max(tpr_values) - min(tpr_values))
 
         # Equalized odds (considers both TPR and FPR)
@@ -230,10 +228,8 @@ class BiasAnalyzer:
         fairness["fpr_difference"] = float(max(fpr_values) - min(fpr_values))
 
         # Predictive parity (PPV parity)
-        if all(ppv > 0 for ppv in ppv_values):
-            fairness["predictive_parity_ratio"] = (
-                float(min(ppv_values) / max(ppv_values)) if max(ppv_values) > 0 else 1.0
-            )
+        if max(ppv_values) > 0:
+            fairness["predictive_parity_ratio"] = float(min(ppv_values) / max(ppv_values))
         fairness["predictive_parity_difference"] = float(max(ppv_values) - min(ppv_values))
 
         # Overall fairness score (simple heuristic)
@@ -277,17 +273,18 @@ class BiasAnalyzer:
 
     def _calculate_overall_fairness_score(self, fairness_metrics: Dict[str, float]) -> float:
         """Calculate overall fairness score (0-100, higher is better)."""
-        # Simple heuristic: average of ratio-based metrics
-        ratio_metrics = [
-            fairness_metrics.get("demographic_parity_ratio", 1.0),
-            fairness_metrics.get("equal_opportunity_ratio", 1.0),
-            fairness_metrics.get("predictive_parity_ratio", 1.0),
-            fairness_metrics.get("mae_ratio", 1.0),
-            fairness_metrics.get("rmse_ratio", 1.0),
+        ratio_keys = (
+            "demographic_parity_ratio",
+            "equal_opportunity_ratio",
+            "predictive_parity_ratio",
+            "mae_ratio",
+            "rmse_ratio",
+        )
+        valid_ratios = [
+            fairness_metrics[key]
+            for key in ratio_keys
+            if key in fairness_metrics and fairness_metrics[key] is not None
         ]
-
-        # Filter out None values and calculate average
-        valid_ratios = [r for r in ratio_metrics if r is not None]
         if valid_ratios:
             avg_ratio = np.mean(valid_ratios)
             return float(avg_ratio * 100)

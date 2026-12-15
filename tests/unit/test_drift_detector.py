@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats
 
 from autoxgb.mlops.drift_detector import DriftDetector
 
@@ -73,6 +74,84 @@ def test_categorical_drift_detection(sample_data):
 
     assert "categorical_1" in result["drifted_features"]
     assert result["feature_drift"]["categorical_1"]["drift_detected"]
+
+
+def _categorical_frame(counts):
+    """Build a single categorical column with exact value counts."""
+    return pd.DataFrame(
+        {"category": [value for value, count in counts.items() for _ in range(count)]}
+    )
+
+
+def _assert_chi2_matches_reference(feature, observed, expected):
+    """Check detector chi-square output against scipy and a manual Pearson sum."""
+    statistic, p_value, _, scipy_expected = stats.chi2_contingency(observed, correction=False)
+    np.testing.assert_allclose(scipy_expected, expected)
+    pearson = ((observed - expected) ** 2 / expected).sum()
+    np.testing.assert_allclose(feature["statistic"], statistic)
+    np.testing.assert_allclose(feature["statistic"], pearson)
+    np.testing.assert_allclose(feature["p_value"], p_value)
+
+
+def test_categorical_chi2_drift_deterministic():
+    """Chi-square flags a deterministic categorical shift."""
+    baseline = _categorical_frame({"A": 600, "B": 300, "C": 100})
+    shifted = _categorical_frame({"A": 50, "B": 150, "C": 300})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="chi2")
+    result = detector.detect_drift(new_data=shifted)
+
+    feature = result["feature_drift"]["category"]
+    observed = np.array([[600, 300, 100], [50, 150, 300]])
+    expected = np.array([[1300 / 3, 300.0, 800 / 3], [650 / 3, 150.0, 400 / 3]])
+    _assert_chi2_matches_reference(feature, observed, expected)
+    assert feature["drift_detected"]
+    assert feature["p_value"] < 0.05
+
+
+def test_categorical_chi2_no_drift_identical_proportions():
+    """Identical categorical proportions produce no drift and a finite p-value."""
+    baseline = _categorical_frame({"A": 600, "B": 300, "C": 100})
+    new = _categorical_frame({"A": 300, "B": 150, "C": 50})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="chi2")
+    result = detector.detect_drift(new_data=new)
+
+    feature = result["feature_drift"]["category"]
+    observed = np.array([[600, 300, 100], [300, 150, 50]])
+    expected = np.array([[600.0, 300.0, 100.0], [300.0, 150.0, 50.0]])
+    _assert_chi2_matches_reference(feature, observed, expected)
+    assert not feature["drift_detected"]
+    assert np.isfinite(feature["p_value"])
+    assert feature["p_value"] >= detector.significance_level
+
+
+def test_categorical_chi2_single_category_unequal_sizes():
+    """A single identical category across unequal sizes reports no drift."""
+    baseline = _categorical_frame({"A": 300})
+    new = _categorical_frame({"A": 100})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="chi2")
+    result = detector.detect_drift(new_data=new)
+
+    feature = result["feature_drift"]["category"]
+    assert not feature["drift_detected"]
+    assert feature["p_value"] == 1.0
+    assert feature["statistic"] == 0.0
+
+
+def test_categorical_chi2_unseen_category():
+    """An unseen category is handled and flagged as drift."""
+    baseline = _categorical_frame({"A": 600, "B": 300, "C": 100})
+    new = _categorical_frame({"A": 600, "B": 300, "C": 100, "D": 100})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="chi2")
+    result = detector.detect_drift(new_data=new)
+
+    feature = result["feature_drift"]["category"]
+    assert feature["drift_detected"]
+    assert np.isfinite(feature["p_value"])
+    assert feature["p_value"] < 0.05
 
 
 def test_wasserstein_method(sample_data):

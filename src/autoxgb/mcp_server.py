@@ -169,12 +169,14 @@ def create_server(
         time_column: str | None = None,
         n_trials: int = 20,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         metric: str | None = None,
         template: str | None = None,
         name: str | None = None,
         wait_seconds: float = 0,
+        split_by: Literal["row", "period"] = "row",
+        entity_column: str | None = None,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -182,9 +184,11 @@ def create_server(
         to block until done for small datasets.
 
         - time_column: column ordering rows in time. Enables walk-forward validation:
-          rows sorted by time, expanding-window folds (n_splits) for tuning, `gap` rows
-          embargoed between train and test, most recent test_size rows as an
-          out-of-time holdout. Use it for any time-ordered data.
+          expanding-window folds (n_splits) and a final out-of-time holdout.
+        - entity_column: with time_column, omit test IDs from each training window.
+        - gap: integer count or a duration such as "1D" with time_column.
+        - split_by: count the test_size fraction and integer gaps in rows (default) or use
+          "period" with time_column to keep each observed timestamp together.
         - metric: classification f1_score (default) | roc_auc | accuracy | log_loss;
           regression rmse (default) | mae | r2_score.
         - template: optional domain template name from list_domain_templates.
@@ -194,6 +198,8 @@ def create_server(
             target=target,
             task=task,
             time_column=time_column,
+            split_by=split_by,
+            entity_column=entity_column,
             n_trials=max(1, min(int(n_trials), 500)),
             n_splits=n_splits,
             gap=gap,

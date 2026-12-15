@@ -11,6 +11,15 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Opt into `cv="purged_kfold"` for overlapping labels. The model card reports
+  purged and embargoed rows per fold and flags training on later observations.
+- Use an elapsed gap such as `gap="1D"` before each walk-forward test window
+  and the holdout, even when dates are missing. Integer gaps keep their units.
+- Set `entity_column` for walk-forward validation to exclude IDs seen in each
+  test window from its training data. Model cards show the exclusions.
+- Opt into `split_by="period"` to keep each timestamp together in walk-forward
+  folds and the final holdout. The gap then counts observed timestamps.
+- Regression tests for CLI version output, training input errors, and one-trial training.
 - **Walk-forward validation in `AutoXGBTrainer`.** `time_column`, `n_splits` and `gap`
   give expanding-window folds with per-fold preprocessing and an out-of-time holdout.
   Results are in `walk_forward_results` and `validation_info`. Also new:
@@ -56,6 +65,16 @@ package and the command stay `autoxgb`.
   out-of-sample metrics. Each fold now refits a fresh forecaster on past rows
   only and scores its test window; per-fold MAE, RMSE, sMAPE and MASE land in
   `walk_forward_results`, and `autoxgb forecast` prints the fold table.
+- A missing time column now raises an error instead of silently switching to
+  a shuffled holdout. The CLI lists the available feature columns (#26).
+- Studio model cards distinguish categorical and numerical input columns from
+  features after encoding. New experiments record the fit duration and store
+  completion times in UTC. Older cards omit unmeasured durations (#40).
+- **Regression tuning with `metric="r2_score"` scored every trial -inf** (#25).
+  `evaluate_regression` returned the key `r2`, so the trainer never found
+  `r2_score`. It now returns both names. An unknown metric name also raises
+  `ValueError` listing the valid choices, before any training, instead of
+  tuning on nothing.
 - **Random-holdout mode tuned on the holdout it reported.** Optuna selected
   hyperparameters on the same 20% holdout whose metrics were then shown, which biases them
   upwards. It now tunes on an inner split of the training rows, and the holdout is scored
@@ -83,6 +102,8 @@ package and the command stay `autoxgb`.
   Experiment detail failed to parse metrics.
 - `autoxgb forecast` failed because `pandas` was used before it was imported. `autoxgb worker` imported a module that does not exist (the command was removed).
 - Importing `autoxgb.api.server` no longer creates `data/autoxgb.db` as a side effect.
+- **Categorical chi-square drift detection missed shifts when sample sizes differed** (#28).
+  It now compares unequal sample sizes instead of silently reporting no drift.
 
 ### Changed
 - The distribution is renamed `autoxgboost` (an `autoxgboost` console script is added).

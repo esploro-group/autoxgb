@@ -2,8 +2,9 @@
 
 Financial data is time-ordered. A random train/test split lets the model learn
 from rows that come after the rows it is scored on. On market, credit and fraud
-data that leakage inflates scores, sometimes badly. If you give AutoXGBoost a
-time column, the whole pipeline respects time order.
+data that leakage can inflate scores. With a time column, AutoXGBoost uses
+past-only walk-forward tuning by default and reserves the most recent data
+for a final evaluation.
 
 ## What happens with `time_column`
 
@@ -44,11 +45,119 @@ output, so you can tell which scheme produced a number. (With fewer than 20
 training rows there is no inner split; the description then warns that the
 holdout metrics are optimistic.)
 
+## Multiple rows per timestamp
+
+By default a cut can fall inside a date. When several accounts share the same
+timestamp, ask the trainer to keep all rows for each timestamp together.
+
+```python
+trainer = AutoXGBTrainer(time_column="date", split_by="period", n_splits=3, gap=2)
+trainer.fit(X, y, test_size=0.2)
+```
+
+The holdout takes the most recent 20% of distinct timestamps, rounded to
+the nearest whole timestamp with a minimum of one. It can contain more or
+less than 20% of the rows. Each fold and the holdout leave two complete
+observed timestamps out of training immediately before the test window.
+Missing calendar days do not count. Distinct times on the same day stay
+distinct, so use a date column for daily splits. An account can still appear
+in different periods.
+
+The same option is available as `--split-by period` on `autoxgb train`, or
+`split_by="period"` on the sklearn estimators, `Workspace.train` and the MCP
+`train_model` tool. In Studio, choose a **Time column**, select **Distinct
+timestamps** under **Split by**, then set **Gap** in observed timestamps.
+The model card shows the split unit and the dates of the holdout and each
+tuning fold.
+
+For pre-sorted data, use `TimeSeriesSplitter(split_by="period")` and pass
+one timestamp per row as `groups` to `split`. Its integer `test_size` is
+the number of distinct timestamps per fold.
+
+## Evaluating accounts unseen in each window
+
+Pass `entity_column="account_id"` alongside `time_column` to measure performance
+on accounts absent from the corresponding training set. The CLI option is
+`--entity-column`. Studio exposes **Entity ID** after you select a time column.
+
+In both row and period mode, the split boundaries and gap are calculated first.
+For each fold, every training row whose ID occurs in that fold's test window is
+then removed before fitting the encoder and model. The final fit uses the same
+rule against the holdout. All test rows stay in place. An account excluded in
+one window can be used for training in another.
+
+The ID column must be present and complete. It is never a feature. If all
+training accounts return in a test window, training stops and names that
+window. The model card and `validation_info` report the number of training rows
+and distinct IDs removed per fold and for the holdout (`holdout_exclusions`).
+
 ## Choosing `gap`
 
-Set `gap` to at least the label horizon, measured in rows. For a label built
-from the next 5 rows, use `gap=5`. If features use trailing windows that could
+For a label measured in elapsed time, set `gap="1D"` or another positive
+duration understood by `pandas.Timedelta`. This requires a `time_column`
+with valid dates or datetimes, in either split mode. For example, if a test
+starts on Monday 12 January, a one-day gap keeps Friday 9 January. A gap of
+one observed business date drops Friday. If the test starts on Tuesday,
+Monday is exactly on the one-day cutoff and is excluded.
+
+Only rows with `time < test_start - duration` are eligible for training.
+Trim the holdout's training data first. On that prefix, size the folds as
+for `gap=0`, then trim each training window without moving its test rows.
+Entity exclusion runs afterwards. An empty training window raises an error.
+
+Use `--gap 1D` on the CLI or choose **Elapsed time** under **Gap unit** in
+Studio. With `TimeSeriesSplitter`, supply sorted timestamps in `groups` even
+in row mode.
+
+For an integer, set `gap` to at least the label horizon, measured in rows by default or
+observed timestamps in period mode. For a label built from the next 5 rows,
+use `gap=5` in row mode. If features use trailing windows that could
 straddle the boundary, a larger gap is safer.
+
+## Purged k-fold for overlapping labels
+
+Keep the default `cv="walk_forward"` to simulate predicting each test block
+from its past. Choose `cv="purged_kfold"` to test every eligible pre-holdout
+observation once, including the earliest block. **Tuning can train on rows
+after the test window.** Use the separate out-of-time holdout to assess
+performance on later data.
+
+```python
+trainer = AutoXGBTrainer(
+    time_column="date", cv="purged_kfold", n_splits=4,
+    label_horizon=2, embargo=1, split_by="period",
+)
+trainer.fit(X, y, test_size=0.2)
+```
+
+The same options work in `Workspace.train`. On the CLI use
+`--cv purged_kfold --label-horizon 2 --embargo 1 --split-by period`
+with `--time-column date`. For pre-sorted data, import `PurgedKFold` from
+`autoxgb.validation` and pass timestamps as `groups` for period splits.
+
+Both counts are non-negative integers, measured in rows by default or in
+distinct observed timestamps with `split_by="period"`. Each label covers
+the closed interval `[t, t + label_horizon]`. For test units 5 through 9
+and the settings above:
+
+1. Units 3 and 4 have labels that reach the test block. The last test label
+   ends at 11, so units 10 and 11 overlap it too. Purge all four.
+2. The embargo starts **after** the last label ends. Skip unit 12 and
+   resume training at 13. This is one unit more conservative than counting
+   the embargo from the last label end, which would resume at 12.
+3. Apply any `entity_column` exclusion to the remaining training rows.
+   The model card and `validation_info["folds"]` report the actual row
+   counts for each removal, even when periods contain different row counts.
+
+The final holdout keeps its original test dates. Before tuning and final
+fitting, remove enough preceding rows to satisfy both `gap` and the label
+horizon. Within tuning folds the horizon and embargo govern exclusions.
+An empty training set raises an error naming the fold. The existing
+`walk_forward_results` attribute holds the tuning scores for either scheme.
+
+See Marcos López de Prado, *Advances in Financial Machine Learning* (Wiley,
+2018), [chapter 7](https://www.oreilly.com/library/view/advances-in-financial/9781119482086/c07.xhtml),
+and the [boundary convention for this implementation](https://github.com/esploro-group/autoxgb/issues/32#issuecomment-7735654192).
 
 ## Reading the results honestly
 

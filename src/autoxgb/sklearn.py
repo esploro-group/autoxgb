@@ -35,13 +35,17 @@ class _AutoXGBBase(BaseEstimator):
         metric: str | None = None,
         time_column: str | None = None,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         random_seed: int = 42,
+        split_by: str = "row",
+        entity_column: str | None = None,
     ) -> None:
         self.n_trials = n_trials
         self.metric = metric
         self.time_column = time_column
+        self.split_by = split_by
+        self.entity_column = entity_column
         self.n_splits = n_splits
         self.gap = gap
         self.test_size = test_size
@@ -54,6 +58,8 @@ class _AutoXGBBase(BaseEstimator):
             n_trials=self.n_trials,
             metric=self.metric,
             time_column=self.time_column,
+            split_by=self.split_by,
+            entity_column=self.entity_column,
             n_splits=self.n_splits,
             gap=self.gap,
             random_seed=self.random_seed,

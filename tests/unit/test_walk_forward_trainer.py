@@ -3,8 +3,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+from typer.testing import CliRunner
 
 from autoxgb import AutoXGBTrainer
+from autoxgb.cli.main import app
 
 
 @pytest.fixture
@@ -26,6 +28,47 @@ def panel():
     )
     # shuffle so the trainer has to restore time order itself
     return df.sample(frac=1.0, random_state=1).reset_index(drop=True)
+
+
+def test_missing_time_column_rejects_random_holdout(panel):
+    X = panel[["x1", "x2"]]
+    trainer = AutoXGBTrainer(time_column="date", n_trials=1)
+    with pytest.raises(ValueError, match="time_column 'date' not found.*x1.*x2"):
+        trainer.fit(X, panel["sign"])
+    assert trainer.label_encoder is None
+    assert trainer.preprocessor is None
+
+
+def test_explicit_validation_data_does_not_require_time_column(panel):
+    X, y = panel[["x1", "x2"]], panel["sign"]
+    trainer = AutoXGBTrainer(time_column="date", n_trials=1)
+    trainer.fit(X.iloc[:300], y.iloc[:300], validation_data=(X.iloc[300:], y.iloc[300:]))
+    assert trainer.validation_summary()["strategy"] == "user_validation_set"
+
+
+@pytest.mark.parametrize("time_column", ["nosuch", "sign"])
+def test_cli_missing_time_column_lists_only_features(panel, tmp_path, time_column):
+    data = tmp_path / "sample.csv"
+    panel[["x1", "x2", "sign"]].to_csv(data, index=False)
+    output = tmp_path / "output"
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(data),
+            "sign",
+            "--time-column",
+            time_column,
+            "--n-trials",
+            "1",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 1
+    assert f"Time column '{time_column}' not found" in result.output
+    assert "Available columns: x1, x2" in result.output.splitlines()
+    assert not (output / "model.pkl").exists()
 
 
 def test_walk_forward_classification(panel):
@@ -125,3 +168,386 @@ def test_tiny_data_falls_back_and_says_so():
     trainer.fit(X, y, test_size=0.2)
     assert trainer.validation_info["tuning"] == "holdout"
     assert "optimistic" in trainer.validation_info["description"]
+
+
+@pytest.mark.parametrize("uneven", [False, True])
+def test_walk_forward_by_period(uneven, tmp_path):
+    dates = pd.bdate_range("2026-01-05", periods=31)
+    counts = [10] * 31 if not uneven else [2] * 25 + [12] * 6
+    frame = pd.DataFrame({"date": dates.repeat(counts)})
+    frame["row"] = np.arange(len(frame))
+    frame = frame.sample(frac=1, random_state=31).reset_index(drop=True)
+    trainer = AutoXGBTrainer(
+        time_column="date", split_by="period", task="classification", gap=2, n_splits=3, n_trials=1
+    )
+    trainer.fit(frame, frame["row"] % 2, test_size=0.2)
+    info = trainer.validation_summary()
+    assert info["split_by"] == "period"
+    assert info["n_periods"] == 31
+    assert "split by period: 31 dates" in info["description"]
+    assert len(info["folds"]) == 3
+    for fold in info["folds"]:
+        end = dates.get_loc(pd.Timestamp(fold["train_end"]))
+        start = dates.get_loc(pd.Timestamp(fold["test_start"]))
+        assert end + 2 < start
+        assert fold["train_rows"] == sum(counts[: end + 1])
+        assert fold["test_rows"] == sum(counts[start : start + 4])
+    assert pd.Timestamp(info["train_period"][1]) == dates[-9]
+    assert pd.Timestamp(info["holdout_period"][0]) == dates[-6]
+    expected = frame[frame.date >= dates[-6]].sort_values("date", kind="stable")
+    np.testing.assert_array_equal(trainer.holdout_features_["row"], expected["row"])
+    if uneven:
+        assert len(expected) == 72 != round(0.2 * len(frame))
+    trainer.save(tmp_path / "period.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "period.pkl")
+    assert restored.split_by == "period"
+    assert restored.validation_summary() == info
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"split_by": "week"}, "split_by"),
+        ({"split_by": "period"}, "time_column"),
+        ({"split_by": "period", "time_column": "date", "gap": -1}, "gap"),
+        ({"split_by": "period", "time_column": "date", "gap": 12}, "Not enough"),
+    ],
+)
+def test_bad_period_configuration_cannot_fall_back_to_random_holdout(kwargs, message):
+    X = pd.DataFrame({"date": np.repeat(np.arange(10), 10), "x": np.arange(100)})
+    with pytest.raises(ValueError, match=message):
+        AutoXGBTrainer(n_trials=1, **kwargs).fit(X, X["x"] % 2)
+
+
+def test_default_row_boundaries():
+    # 100 rows, 20 held out and two embargoed leave 78 for tuning.
+    # Each test window gets (78 - 3 * 2) // 4 = 18 rows.
+    X = pd.DataFrame({"t": np.arange(100), "feature": np.arange(100)})
+    trainer = AutoXGBTrainer(time_column="t", gap=2, n_splits=3, n_trials=1)
+    trainer.fit(X, X["feature"] % 2, test_size=0.2)
+    info = trainer.validation_summary()
+    assert info["train_period"] == [0, 77]
+    assert info["holdout_period"] == [80, 99]
+    assert [(f["train_end"], f["test_start"], f["test_end"]) for f in info["folds"]] == [
+        (21, 24, 41),
+        (39, 42, 59),
+        (57, 60, 77),
+    ]
+
+
+def test_cli_saves_period_split(tmp_path):
+    data = tmp_path / "panel.csv"
+    frame = pd.DataFrame({"day": np.repeat(np.arange(30), 4), "x": np.arange(120)})
+    frame["label"] = frame.x % 2
+    frame.to_csv(data, index=False)
+    output = tmp_path / "out"
+    args = [
+        "train",
+        str(data),
+        "label",
+        "--split-by",
+        "period",
+        "--gap",
+        "2",
+        "--n-splits",
+        "3",
+        "--n-trials",
+        "1",
+        "--output",
+        str(output),
+    ]
+    missing = CliRunner().invoke(app, args)
+    assert missing.exit_code != 0
+    assert not (output / "model.pkl").exists()
+    result = CliRunner().invoke(app, [*args, "--time-column", "day"])
+    assert result.exit_code == 0, result.output
+    info = AutoXGBTrainer.load(output / "model.pkl").validation_summary()
+    assert info["split_by"] == "period"
+    assert info["train_period"] == [0, 21]
+    assert info["holdout_period"] == [24, 29]
+
+
+@pytest.mark.parametrize(("mode", "gap"), [("row", 4), ("period", 1)])
+def test_entity_exclusion_preserves_windows(mode, gap, monkeypatch, tmp_path):
+    from autoxgb.preprocessing.encoder import AutoEncoder
+
+    # Each day has a returning account, two new ones and a rotating account.
+    frame = pd.DataFrame(
+        {
+            "day": np.repeat(np.arange(25), 4),
+            "account": [f"new{i}" for i in range(100)],
+            "x": np.arange(100),
+        }
+    )
+    frame.loc[::4, "account"] = "repeat"
+    frame.loc[1::4, "account"] = [f"group{i % 7}" for i in range(25)]
+    frame = frame.sample(frac=1, random_state=63)
+    ordered = frame.sort_values("day", kind="stable").reset_index(drop=True)
+    seen = []
+    fit = AutoEncoder.fit
+
+    def record(self, X, y=None):
+        assert list(X.columns) == ["x"]
+        assert X.x.tolist() == y.tolist()
+        seen.append(X.x.tolist())
+        return fit(self, X, y)
+
+    monkeypatch.setattr(AutoEncoder, "fit", record)
+    trainer = AutoXGBTrainer(
+        time_column="day",
+        entity_column="account",
+        split_by=mode,
+        gap=gap,
+        n_splits=3,
+        task="regression",
+        n_trials=1,
+    ).fit(frame, frame.x)
+    info = trainer.validation_summary()
+    assert info["entity_column"] == "account"
+    assert trainer.preprocessor.feature_names_ == ["x"]
+    assert len(seen) == 4
+    # 76 pre-holdout rows, then a four-row gap. Each tuning test spans 16 rows.
+    for idx, (start, end) in enumerate([(80, 100), (28, 44), (44, 60), (60, 76)]):
+        train, test = ordered.iloc[: start - 4], ordered.iloc[start:end]
+        dropped = train.account.isin(test.account)
+        assert seen[idx] == train.loc[~dropped, "x"].tolist()
+        assert train.day.max() < test.day.min()
+        if idx:
+            window = info["folds"][idx - 1]
+            assert window["test_rows"] == len(test)
+            assert window["train_rows"] == len(seen[idx])
+            assert [window["test_start"], window["test_end"]] == [test.day.min(), test.day.max()]
+        else:
+            window = info["holdout_exclusions"]
+            assert trainer.holdout_features_.x.tolist() == test.x.tolist()
+        assert window["excluded_rows"] == dropped.sum()
+        assert window["excluded_entities"] == train.loc[dropped, "account"].nunique()
+
+    trainer.save(tmp_path / "model.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    assert restored.entity_column == "account"
+    assert restored.validation_summary() == info
+    np.testing.assert_array_equal(restored.predict(frame[["x"]]), trainer.predict(frame))
+
+
+def test_entity_exclusion_rejects_invalid_inputs_and_empty_windows():
+    frame = pd.DataFrame({"day": np.arange(100), "account": "a", "x": np.arange(100)})
+    with pytest.raises(ValueError, match="time_column"):
+        AutoXGBTrainer(entity_column="account", n_trials=1).fit(frame, frame.x)
+    for name in ("day", "missing"):
+        with pytest.raises(ValueError, match="entity_column"):
+            AutoXGBTrainer(time_column="day", entity_column=name, n_trials=1).fit(frame, frame.x)
+    trainer = AutoXGBTrainer(time_column="day", entity_column="account", n_splits=3, n_trials=1)
+    with pytest.raises(ValueError, match="validation_data"):
+        trainer.fit(frame, frame.x, validation_data=(frame, frame.x))
+    with pytest.raises(ValueError, match="missing"):
+        trainer.fit(frame.assign(account=None), frame.x)
+    with pytest.raises(ValueError, match="fold 0"):
+        trainer.fit(frame, frame.x)
+    frame["account"] = frame.day // 5
+    frame.loc[80:, "account"] = np.arange(20)
+    with pytest.raises(ValueError, match="holdout"):
+        trainer.fit(frame, frame.x)
+
+
+def test_cli_entity_column(tmp_path):
+    path = tmp_path / "accounts.csv"
+    x = np.arange(100)
+    pd.DataFrame({"day": x, "id": np.where(x % 4, x, -1), "x": x, "label": x % 2}).to_csv(
+        path, index=False
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(path),
+            "label",
+            "--time-column",
+            "day",
+            "--entity-column",
+            "id",
+            "--n-trials",
+            "1",
+            "--output",
+            str(tmp_path / "out"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    trainer = AutoXGBTrainer.load(tmp_path / "out" / "model.pkl")
+    assert trainer.feature_names == ["x"]
+    assert trainer.validation_info["holdout_exclusions"] == {
+        "excluded_rows": 20,
+        "excluded_entities": 1,
+    }
+
+
+@pytest.mark.parametrize("mode", ["row", "period"])
+def test_duration_holdout_over_weekend(mode, tmp_path):
+    dates = pd.bdate_range(end="2026-01-16", periods=25)
+    X = pd.DataFrame({"date": dates.astype(str), "x": np.arange(25)}).sample(frac=1, random_state=0)
+    trainer = AutoXGBTrainer(time_column="date", split_by=mode, gap="1D", n_trials=1, n_splits=3)
+    trainer.fit(X, X.x % 2, test_size=0.2)
+    trainer.save(tmp_path / "model.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    info = restored.validation_summary()
+    assert restored.gap == info["gap"] == "1D"
+    assert info["holdout_period"][0].startswith("2026-01-12")
+    assert info["train_period"][1].startswith("2026-01-09")
+    for fold in info["folds"]:
+        assert pd.Timestamp(fold["train_end"]) + pd.Timedelta("1D") < pd.Timestamp(
+            fold["test_start"]
+        )
+
+
+@pytest.mark.parametrize(
+    "gap,message",
+    [
+        ("1D", "time_column"),
+        ("0D", "gap"),
+        ("-1D", "gap"),
+        ("bad", "gap"),
+        ("NaT", "gap"),
+        ("100D", "holdout"),
+        ("10D", "fold 0"),
+    ],
+)
+def test_duration_errors(gap, message):
+    X = pd.DataFrame({"date": pd.date_range("2026-01-01", periods=30), "x": np.arange(30)})
+    trainer = AutoXGBTrainer(
+        time_column=None if gap == "1D" else "date", gap=gap, n_splits=3, n_trials=1
+    )
+    with pytest.raises(ValueError, match=message):
+        trainer.fit(X, X.x % 2, test_size=0.2)
+
+
+def test_purged_fit_uses_only_eligible_rows_and_scores_holdout_once(monkeypatch):
+    from autoxgb.preprocessing.encoder import AutoEncoder
+
+    frame = pd.DataFrame({"time": np.arange(28), "x": np.arange(28)}).sample(frac=1, random_state=7)
+    fitted, scored = [], []
+    fit, evaluate = AutoEncoder.fit, AutoXGBTrainer._evaluate
+
+    def record_fit(self, X, y=None):
+        fitted.append(X.x.tolist())
+        assert X.x.tolist() == y.tolist()
+        return fit(self, X, y)
+
+    def record_score(self, task, model, X_enc, y_enc):
+        scored.append(y_enc.tolist())
+        return evaluate(self, task, model, X_enc, y_enc)
+
+    monkeypatch.setattr(AutoEncoder, "fit", record_fit)
+    monkeypatch.setattr(AutoXGBTrainer, "_evaluate", record_score)
+    trainer = AutoXGBTrainer(
+        time_column="time",
+        cv="purged_kfold",
+        n_splits=4,
+        label_horizon=2,
+        embargo=1,
+        task="regression",
+        n_trials=1,
+    )
+    trainer.fit(frame, frame.x, test_size=6 / 28)
+    info = trainer.validation_summary()
+    assert info["strategy"] == "purged_kfold"
+    # The final two pre-holdout labels reach into the holdout. The remaining 20 rows
+    # form four test blocks. For rows 5..9, purge 3,4,10,11 and embargo 12.
+    assert fitted[0] == list(range(20))
+    assert fitted[2] == [0, 1, 2, *range(13, 20)]
+    assert all(max(rows) < 20 for rows in fitted)
+    assert scored[-1] == list(range(22, 28))
+    assert all(max(rows) < 20 for rows in scored[:-1])
+    assert len(trainer.walk_forward_results["folds"]) == 4
+    assert [(f["purged_rows"], f["embargoed_rows"]) for f in info["folds"]] == [
+        (2, 1),
+        (4, 1),
+        (4, 1),
+        (2, 0),
+    ]
+
+
+def test_purged_period_card_counts_rows_before_entity_exclusion(tmp_path):
+    from autoxgb.workspace import Workspace
+
+    day = np.repeat(np.arange(28), 2 + np.arange(28) % 2)
+    x = np.arange(len(day))
+    data = tmp_path / "panel.csv"
+    pd.DataFrame(
+        {"day": day, "account": np.where(pd.Series(day).duplicated(), x, -1), "x": x, "y": x % 2}
+    ).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    result = ws.train(
+        data,
+        "y",
+        time_column="day",
+        entity_column="account",
+        split_by="period",
+        cv="purged_kfold",
+        label_horizon=2,
+        embargo=1,
+        n_splits=4,
+        n_trials=1,
+        test_size=6 / 28,
+    )
+    info = result["validation"]
+    assert info["holdout_period"] == [22, 27]
+    assert info["train_period"] == [0, 19]
+    second = info["folds"][1]
+    assert (second["test_start"], second["test_end"]) == (5, 9)
+    assert second["purged_rows"] == 10
+    assert second["embargoed_rows"] == 2
+    assert second["excluded_rows"] == 10
+    card = ws.model_card(result["model_id"])["markdown"]
+    assert "purged k-fold" in card.lower() and "after the test window" in card
+    assert "label_horizon=2" in card and "embargo=1" in card
+    assert "10 purged" in card and "2 embargoed" in card
+    assert "train through" not in card
+
+
+def test_purged_cli_and_saved_parameters(tmp_path):
+    data = tmp_path / "panel.csv"
+    x = np.arange(60)
+    pd.DataFrame({"day": x, "x": x, "label": x % 2}).to_csv(data, index=False)
+    output = tmp_path / "out"
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(data),
+            "label",
+            "--time-column",
+            "day",
+            "--cv",
+            "purged_kfold",
+            "--label-horizon",
+            "2",
+            "--embargo",
+            "1",
+            "--n-trials",
+            "1",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Purged k-fold" in result.output
+    saved = AutoXGBTrainer.load(output / "model.pkl")
+    assert (saved.cv, saved.label_horizon, saved.embargo) == ("purged_kfold", 2, 1)
+    assert saved.validation_summary()["label_horizon"] == 2
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"cv": "unknown"},
+        {"cv": "purged_kfold"},
+        {"cv": "purged_kfold", "time_column": "t", "n_splits": 1},
+        {"cv": "purged_kfold", "time_column": "t", "label_horizon": -1},
+        {"cv": "purged_kfold", "time_column": "t", "embargo": -1},
+        {"time_column": "t", "embargo": 1},
+    ],
+)
+def test_purged_invalid_configuration(params):
+    x = np.arange(40)
+    with pytest.raises(ValueError, match="cv|time_column|n_splits|label_horizon|embargo"):
+        AutoXGBTrainer(n_trials=1, **params).fit(pd.DataFrame({"t": x, "x": x}), x % 2)

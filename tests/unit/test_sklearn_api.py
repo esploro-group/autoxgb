@@ -49,3 +49,25 @@ def test_regressor():
     reg = AutoXGBRegressor(n_trials=2).fit(X, y)
     assert reg.score(X, y) > 0.5
     assert reg.booster_ is not None
+
+
+def test_clone_keeps_period_splits():
+    X, y = _data()
+    X["time"] = np.repeat(np.arange(40), 6)
+    estimator = AutoXGBRegressor(time_column="time", split_by="period", gap=2, n_trials=1)
+    fitted = clone(estimator).fit(X, y)
+    info = fitted.trainer_.validation_summary()
+    assert info["split_by"] == "period"
+    assert info["train_period"] == [0, 29]
+    assert info["holdout_period"] == [32, 39]
+
+
+def test_clone_keeps_entity_column():
+    X, y = _data()
+    X["time"] = np.arange(len(X))
+    X["account"] = np.where(X.time % 3, X.time, -1)
+    estimator = AutoXGBClassifier(time_column="time", entity_column="account", n_trials=1)
+    fitted = clone(estimator).fit(X, y)
+    assert fitted.trainer_.feature_names == ["a", "b"]
+    assert fitted.trainer_.validation_info["holdout_exclusions"]["excluded_rows"] == 64
+    np.testing.assert_array_equal(fitted.predict(X), fitted.predict(X[["a", "b"]]))

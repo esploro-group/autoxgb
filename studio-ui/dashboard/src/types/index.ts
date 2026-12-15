@@ -24,6 +24,9 @@ export interface Experiment {
   task: TaskType
   targetColumn: string
   timestampColumn?: string
+  splitBy?: 'row' | 'period'
+  entityColumn?: string
+  gap?: number | string
   nTrials: number
   testSize: number
   horizon?: number
