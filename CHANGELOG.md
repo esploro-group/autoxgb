@@ -51,6 +51,11 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- **`fit_temporal(use_walk_forward=True)` now runs the walk-forward folds** (#50).
+  It built a `WalkForwardValidator` and never ran it, so forecasts carried no
+  out-of-sample metrics. Each fold now refits a fresh forecaster on past rows
+  only and scores its test window; per-fold MAE, RMSE, sMAPE and MASE land in
+  `walk_forward_results`, and `autoxgb forecast` prints the fold table.
 - **Random-holdout mode tuned on the holdout it reported.** Optuna selected
   hyperparameters on the same 20% holdout whose metrics were then shown, which biases them
   upwards. It now tunes on an inner split of the training rows, and the holdout is scored
