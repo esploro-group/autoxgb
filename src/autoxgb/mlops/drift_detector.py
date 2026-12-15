@@ -352,9 +352,7 @@ class DriftDetector:
         sections.append(f"**Overall Drift:** {'⚠️ YES' if results['overall_drift'] else '✅ NO'}")
         sections.append(f"**Drift Score:** {results['drift_score']:.2%}\n")
 
-        measured_drifts = [
-            f for f in results["drifted_features"] if f in results["feature_drift"]
-        ]
+        measured_drifts = [f for f in results["drifted_features"] if f in results["feature_drift"]]
         if measured_drifts:
             sections.append("### Drifted Features\n")
             for feature in measured_drifts:
@@ -369,9 +367,7 @@ class DriftDetector:
             sections.append("### No Feature Drift Detected ✅\n")
 
         if results.get("missing_features"):
-            sections.append(
-                f"### Missing Features\n\n- {', '.join(results['missing_features'])}\n"
-            )
+            sections.append(f"### Missing Features\n\n- {', '.join(results['missing_features'])}\n")
 
         if results["prediction_drift"] is not None:
             sections.append("### Prediction Drift\n")

@@ -166,13 +166,15 @@ def test_save_report(sample_data, tmp_path):
 
 def test_missing_numerical_and_categorical_features_reported_as_drift():
     rng = np.random.default_rng(0)
-    baseline = pd.DataFrame({
-        "a": rng.normal(0, 1, 100),
-        "b": rng.normal(0, 1, 100),
-        "c": rng.normal(0, 1, 100),
-        "d": rng.normal(0, 1, 100),
-        "e": rng.normal(0, 1, 100),
-    })
+    baseline = pd.DataFrame(
+        {
+            "a": rng.normal(0, 1, 100),
+            "b": rng.normal(0, 1, 100),
+            "c": rng.normal(0, 1, 100),
+            "d": rng.normal(0, 1, 100),
+            "e": rng.normal(0, 1, 100),
+        }
+    )
     detector = DriftDetector(baseline)
 
     # No missing features -> missing_features is empty
@@ -193,10 +195,12 @@ def test_missing_numerical_and_categorical_features_reported_as_drift():
     assert "d, e" in report
 
     # Missing categorical column is also reported
-    cat_base = pd.DataFrame({
-        "num": rng.normal(0, 1, 100),
-        "cat": rng.choice(["x", "y"], 100),
-    })
+    cat_base = pd.DataFrame(
+        {
+            "num": rng.normal(0, 1, 100),
+            "cat": rng.choice(["x", "y"], 100),
+        }
+    )
     cat_detector = DriftDetector(cat_base)
     cat_res = cat_detector.detect_drift(cat_base[["num"]].copy())
     assert cat_res["missing_features"] == ["cat"]
