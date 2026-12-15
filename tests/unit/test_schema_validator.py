@@ -55,7 +55,10 @@ class TestSchemaValidator:
 
         bad = df.drop(columns=["income"])
         assert validator.validate(bad) is False
-        assert any("Missing required columns: {'income'}" in e["message"] for e in validator.get_report()["errors"])
+        assert any(
+            "Missing required columns: {'income'}" in e["message"]
+            for e in validator.get_report()["errors"]
+        )
 
     def test_extra_column_allowed_for_inferred_schema(self):
         df = _sample_df()
