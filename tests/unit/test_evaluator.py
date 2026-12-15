@@ -151,7 +151,13 @@ def test_evaluator_report_before_evaluate_raises_error():
         # Siddiqi, Credit Risk Scorecards (Wiley, 2006); Thomas et al., Credit Scoring (SIAM, 2002):
         # Gini = 2 * AUC - 1; KS = max_t |TPR(t) - FPR(t)| = ks_2samp(scores[y==1], scores[y==0]).statistic
         ([0, 0, 1, 1], [0.1, 0.4, 0.35, 0.8], 0.75, 0.50, 0.50),
-        ([0, 0, 0, 0, 1, 0, 1, 1, 1, 1], [0.05, 0.1, 0.2, 0.3, 0.35, 0.4, 0.6, 0.7, 0.8, 0.9], 0.96, 0.92, 0.80),
+        (
+            [0, 0, 0, 0, 1, 0, 1, 1, 1, 1],
+            [0.05, 0.1, 0.2, 0.3, 0.35, 0.4, 0.6, 0.7, 0.8, 0.9],
+            0.96,
+            0.92,
+            0.80,
+        ),
     ],
 )
 def test_evaluator_binary_gini_and_ks_reference_cases(
@@ -177,14 +183,16 @@ def test_evaluator_binary_gini_and_ks_reference_cases(
 def test_evaluator_multiclass_omits_gini_and_ks():
     y_true = np.array([0, 1, 2, 0, 1, 2])
     y_pred = np.array([0, 1, 2, 0, 1, 2])
-    proba = np.array([
-        [0.8, 0.1, 0.1],
-        [0.1, 0.8, 0.1],
-        [0.1, 0.1, 0.8],
-        [0.8, 0.1, 0.1],
-        [0.1, 0.8, 0.1],
-        [0.1, 0.1, 0.8],
-    ])
+    proba = np.array(
+        [
+            [0.8, 0.1, 0.1],
+            [0.1, 0.8, 0.1],
+            [0.1, 0.1, 0.8],
+            [0.8, 0.1, 0.1],
+            [0.1, 0.8, 0.1],
+            [0.1, 0.1, 0.8],
+        ]
+    )
     metrics = ModelEvaluator(task="classification").evaluate(y_true, y_pred, proba)
     assert "gini_coefficient" not in metrics
     assert "ks_statistic" not in metrics
