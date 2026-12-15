@@ -7,6 +7,7 @@ against this repository.
 | Example | Data | What it shows |
 | --- | --- | --- |
 | [`basic_usage.py`](basic_usage.py) | synthetic (`sklearn.datasets`) | Classification and regression with `AutoXGBTrainer`: save, load, predict |
+| [`sklearn_api.py`](sklearn_api.py) | synthetic chronological rows | scikit-learn Pipeline, TimeSeriesSplit, and class probabilities for later rows |
 | [`credit_scoring.py`](credit_scoring.py) | synthetic loan applications (generated) | `finance_credit_scoring` template, out-of-time validation on application date, log-loss tuning, SHAP reason codes for one applicant, model card |
 | [`fraud_detection.py`](fraud_detection.py) | synthetic card transactions, about 2% fraud (generated) | `finance_fraud_detection` template, walk-forward on transaction time with a `gap`, precision and recall at alert budgets, model card |
 | [`walk_forward_rates.py`](walk_forward_rates.py) | FRED Treasury yields (public domain, downloaded) | Walk-forward tuning with a gap, and an out-of-time holdout, for next-week yield direction |
@@ -19,6 +20,7 @@ against this repository.
 
 ```bash
 uv run python examples/basic_usage.py
+OMP_NUM_THREADS=1 uv run python examples/sklearn_api.py --n-trials 2
 uv run python examples/credit_scoring.py
 uv run python examples/fraud_detection.py
 uv run python examples/walk_forward_rates.py

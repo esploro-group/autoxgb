@@ -11,6 +11,8 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Add an offline scikit-learn Pipeline example with chronological validation
+  and class probabilities for later rows.
 - Opt into `cv="purged_kfold"` for overlapping labels. The model card reports
   purged and embargoed rows per fold and flags training on later observations.
 - Use an elapsed gap such as `gap="1D"` before each walk-forward test window
