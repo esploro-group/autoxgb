@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
         ("fraud_detection.py", "Alert budget on the holdout"),
         ("credit_scoring.py", "largest contributions to the default score"),
         ("sklearn_api.py", "TimeSeriesSplit ROC AUC"),
+        ("governed_credit_scoring.py", "Declared out-of-time holdout"),
     ],
 )
 def test_offline_example_runs(tmp_path, script, expected):
@@ -33,10 +34,30 @@ def test_offline_example_runs(tmp_path, script, expected):
         capture_output=True,
         text=True,
         env=env,
-        timeout=600,
+        timeout=60 if script == "governed_credit_scoring.py" else 600,
     )
     assert result.returncode == 0, result.stderr[-2000:]
     assert expected in result.stdout
+    if script == "governed_credit_scoring.py":
+        assert "blocked: LEAKAGE_DETECTED" in result.stdout
+        assert "chargeoff_amount" in result.stdout
+        assert "Unsealing the declared holdout once" in result.stdout
+        assert "Development vs. OOT metrics:" in result.stdout
+        assert "Model card Governance section" in result.stdout
+        assert "state=sealed" in result.stdout
+        assert "'state': 'unsealed'" in result.stdout or '"state": "unsealed"' in result.stdout
+        assert "ledger_intact: True" in result.stdout
+        assert "fits_in_experiment: 1" in result.stdout
+        assert "fit_attempts_in_experiment: 2" in result.stdout
+        cards = list(tmp_path.glob("workspace/experiments/*/cards/*.md"))
+        assert len(cards) == 1
+        card_text = cards[0].read_text(encoding="utf-8")
+        assert "## Governance" in card_text
+        assert "Holdout unsealed once" in card_text
+        assert list(tmp_path.glob("workspace/models/*/model_card.md"))
+        assert list(tmp_path.glob("workspace/experiments/*/inventory/*.json"))
+        assert list(tmp_path.glob("workspace/experiments/*/ledger.jsonl"))
+        return
     if script != "sklearn_api.py":
         assert "Template check: valid=True" in result.stdout
         assert list(tmp_path.glob("workspace/models/*/model_card.md"))
