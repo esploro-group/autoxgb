@@ -7,6 +7,7 @@ autoxgb [--version] COMMAND [ARGS]...
 | Command | What it does |
 | --- | --- |
 | `train` | Preprocess, tune with Optuna, fit XGBoost and save the model and a report |
+| `compare` | Compare two binary classifiers on the same labelled holdout |
 | `monitor` | Compare scores and numeric features with their training distributions |
 | `validate` | Score a saved model on new labelled data |
 | `explain` | SHAP summary, importance and waterfall plots for a saved model |
@@ -19,13 +20,14 @@ below match `--help` for version 0.5.0.
 
 ## Machine-readable results
 
-Add `--json` to `train`, `validate` or `forecast` to write exactly one JSON
+Add `--json` to `compare`, `train`, `validate` or `forecast` to write exactly one JSON
 object to stdout. Progress and warnings go to stderr. Without the flag,
 the normal terminal output and generated files are unchanged.
 
 | Command | Success fields |
 | --- | --- |
 | `train` | `task`, `validation` (including the description, holdout label and any period), `metrics` for the holdout, `walk_forward` (fold scores, mean and standard deviation; boundaries are in `validation.folds`), `walk_forward_role` (`tuning` when present), `model_path` and `report_path` |
+| `compare` | Row and class counts, `models`, `difference`, `common_counts`, training-window check and Markdown |
 | `validate` | `task`, `metrics`, `report_path` and `predictions_path` |
 | `forecast` | `task`, `horizon`, `frequency`, `steps`, `walk_forward`, `forecast_path` and `summary` (mean, min and max) |
 
@@ -120,6 +122,24 @@ Use the same key in both environments. A missing signature then stops the
 command unless you pass `--allow-unsigned` for a trusted legacy model.
 Without a key, a missing digest produces a warning. A mismatch always stops
 the command. See [model file checks](../SECURITY.md#checking-a-saved-model).
+
+## `autoxgb compare CHAMPION CHALLENGER DATA`
+
+Supply two model IDs from `AUTOXGB_HOME` or two trusted `.pkl` files from
+`autoxgb train`. Use workspace IDs for models trained with a domain template.
+`DATA` is a labelled CSV or Parquet file. The default output is a
+[Markdown comparison](model-risk.md#comparing-two-binary-models).
+
+```sh
+autoxgb compare old/model.pkl new/model.pkl holdout.csv --target outcome --time-column day
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--target` | Required outcome column |
+| `--time-column` | Check the time column against both fitted models |
+| `--benchmark-train` | Earlier labelled CSV or Parquet data for a logistic benchmark |
+| `--json` | Write a single JSON object instead of Markdown |
 
 ## `autoxgb monitor MODEL DATA`
 

@@ -395,6 +395,61 @@ def train(
     return None
 
 
+@app.command(cls=_JsonUsageCommand)
+@_json_command
+def compare(
+    champion: str = typer.Argument(..., help="Workspace model ID or trusted .pkl file"),
+    challenger: str = typer.Argument(..., help="Workspace model ID or trusted .pkl file"),
+    data: Path = typer.Argument(..., help="Labelled holdout (CSV/Parquet)"),
+    target: str = typer.Option(..., "--target", help="Outcome column"),
+    time_column: Optional[str] = typer.Option(None, "--time-column", help="Recorded time column"),
+    benchmark_train: Optional[Path] = typer.Option(
+        None, "--benchmark-train", help="Earlier labelled data for a logistic benchmark"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
+    """Compare two binary models on the same rows, with paired intervals."""
+    from autoxgb import AutoXGBTrainer
+    from autoxgb.validation.comparison import Classifier, compare_models
+    from autoxgb.workspace import Workspace
+
+    try:
+        ws = Workspace()
+        paths = [Path(name) for name in (champion, challenger)]
+        files = [p.suffix.lower() == ".pkl" for p in paths]
+        if all(files):
+            report = compare_models(
+                Classifier(AutoXGBTrainer.load(paths[0])),
+                Classifier(AutoXGBTrainer.load(paths[1])),
+                ws.load_data(data),
+                target=target,
+                time_column=time_column,
+                benchmark_train=(
+                    ws.load_data(benchmark_train) if benchmark_train is not None else None
+                ),
+            )
+        elif any(files):
+            raise ValueError("Supply two workspace IDs or two .pkl files")
+        else:
+            report = ws.compare(
+                champion,
+                challenger,
+                data,
+                target=target,
+                time_column=time_column,
+                benchmark_train=benchmark_train,
+            )
+    except (OSError, ValueError, KeyError) as exc:
+        if json_output:
+            raise _CommandError("comparison_failed", str(exc)) from exc
+        typer.echo(f"Cannot compare models: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        return report
+    typer.echo(report["markdown"], nl=False)
+    return None
+
+
 @app.command()
 def monitor(
     model: Path = typer.Argument(..., exists=True, dir_okay=False, help="Trained model (.pkl)"),

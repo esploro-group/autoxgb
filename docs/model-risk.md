@@ -62,6 +62,49 @@ target with the holdout alert rate at that cutoff to check for drift. If there
 are no distinct out-of-fold scores, the card explains why predictions keep the
 0.5 default.
 
+### Comparing two binary models
+
+Use `autoxgb compare CHAMPION CHALLENGER DATA --target OUTCOME` on a labelled
+holdout neither model used for fitting or tuning. The command prints Markdown.
+Use `--json` for the same results as `Workspace.compare` and the MCP tool
+`compare_models`. The two models must use the same class labels. The second
+class is positive. All rows are scored in both runs. Missing or unknown labels
+and single-class holdouts are rejected.
+
+For time-ordered fits, the recorded training windows must have the same
+start and end. Every comparison time must be strictly later than that end.
+The time column is inferred from the models or checked against
+`--time-column`. Both manifests must record the window. For two undated
+fits the report warns that it cannot check overlap. Confirm that the data
+are independent before interpreting the results.
+
+Differences are challenger minus champion. A higher ROC AUC favours the
+challenger, as does a lower Brier score. The 95% intervals use the same
+observations for both models.
+
+- For independent rows, AUC uses paired DeLong placements with half credit
+  for ties. The Brier interval uses the paired differences in squared error.
+  Both use normal approximations. An AUC interval needs at least two rows
+  of each class.
+- For ordered data, the report uses 1,000 paired circular block bootstrap
+  draws with a fixed seed. Each block spans the rounded cube root of the
+  number of distinct times. All rows at a time stay together. AUC excludes
+  single-class draws and reports the number retained. These percentile
+  intervals are approximate. Check whether the block length reflects the
+  dependence in your data.
+
+At each 1%, 2% and 5% target, the main comparison includes every tie at the
+score cutoff. Check the actual count and realised rate next to precision and
+recall. When counts differ, a second row compares the same number of alerts
+for each model, taking the smaller count of the champion and challenger.
+Only this second view breaks ties, in input order. Its precision and recall
+can depend on how tied rows are ordered.
+
+For an optional logistic benchmark, supply a separate labelled file with
+`--benchmark-train`. Its rows must also precede the holdout. The benchmark
+uses the champion's fitted feature transformation and fits the logistic
+coefficients on the earlier file. It never fits on the comparison rows.
+
 ### Probability calibration
 
 `AutoXGBTrainer`, `AutoXGBClassifier` and `Workspace.train` accept

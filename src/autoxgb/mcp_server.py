@@ -322,6 +322,27 @@ def create_server(
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
+    def compare_models(
+        champion: str,
+        challenger: str,
+        path: str,
+        target: str,
+        time_column: str | None = None,
+        benchmark_train: str | None = None,
+    ) -> dict[str, Any]:
+        """Compare two workspace model IDs on one labelled CSV or Parquet holdout.
+        Optionally fit a logistic benchmark on a separate earlier file."""
+        return ws.compare(
+            champion,
+            challenger,
+            path,
+            target=target,
+            time_column=time_column,
+            benchmark_train=benchmark_train,
+        )
+
+    @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def check_stability(model_id: str, path: str) -> dict[str, Any]:
         """Compare score and numeric feature distributions with the training sample.
         Returns PSI values and a Markdown report. No outcome column is required."""

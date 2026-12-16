@@ -29,6 +29,7 @@ EXPECTED_TOOLS = {
     "predict",
     "explain_model",
     "check_stability",
+    "compare_models",
     "generate_model_card",
 }
 
@@ -428,5 +429,27 @@ def test_evaluation_only_mcp_card(tmp_path, credit_csv):
             assert "Holdout group metrics" in card["markdown"]
             assert "fewer than 8" in card["markdown"]
             assert "**region**" in card["markdown"]
+
+    anyio.run(run)
+
+
+def test_compare_models_matches_workspace(tmp_path, credit_csv):
+    ws = Workspace(tmp_path / "ws", allowed_dirs=[tmp_path])
+    model = ws.train(
+        credit_csv, "default", n_trials=1, n_jobs=1, time_column="application_date", n_splits=2
+    )["model_id"]
+    later = pd.read_csv(credit_csv).tail(70)
+    path = tmp_path / "later.csv"
+    later.to_csv(path, index=False)
+    expected = ws.compare(model, model, path, target="default")
+    assert expected["rows"] == 70
+    assert expected["difference"]["auc"] == 0
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            args = {"champion": model, "challenger": model, "path": str(path), "target": "default"}
+            assert _payload(await client.call_tool("compare_models", args)) == expected
+            assert _err(await client.call_tool("compare_models", dict(args, path=str(credit_csv))))
 
     anyio.run(run)

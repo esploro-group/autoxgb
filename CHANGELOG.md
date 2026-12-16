@@ -17,6 +17,8 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Compare two binary classifiers on one holdout with paired intervals, realised alert budgets and an optional logistic benchmark in the CLI, workspace and MCP.
+
 - Show reproducible 90% percentile bootstrap intervals for binary holdout
   metrics on workspace model cards. Time-based holdouts resample whole periods;
   alert cutoffs are recomputed per resample and sparse holdouts explain omissions.

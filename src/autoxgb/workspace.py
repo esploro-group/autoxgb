@@ -356,6 +356,38 @@ class Workspace:
             X = _get_template(meta["template"]).engineer_features(X)
         return X
 
+    def compare(
+        self,
+        champion: str,
+        challenger: str,
+        path: str | Path,
+        *,
+        target: str,
+        time_column: str | None = None,
+        benchmark_train: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Compare two workspace classifiers on the same labelled holdout."""
+        from functools import partial
+
+        from autoxgb.validation.comparison import Classifier, compare_models
+
+        def classifier(model_id: str) -> Classifier:
+            meta = self.get_model(model_id)
+            if meta["target"] != target:
+                raise WorkspaceError(f"Expected a model trained on target {target!r}")
+            return Classifier(self.load_trainer(model_id), partial(self._features_for, meta))
+
+        return compare_models(
+            classifier(champion),
+            classifier(challenger),
+            self.load_data(path),
+            target=target,
+            time_column=time_column,
+            benchmark_train=(
+                self.load_data(benchmark_train) if benchmark_train is not None else None
+            ),
+        )
+
     def monitor(self, model_id: str, path: str | Path) -> dict[str, Any]:
         """Compare a full batch with the development sample, without requiring outcomes."""
         meta = self.get_model(model_id)
