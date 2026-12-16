@@ -69,3 +69,143 @@ def test_train_saves_model_after_one_trial(tmp_path, monkeypatch):
     with pytest.warns(UserWarning, match="unsigned"):
         legacy = runner.invoke(app, [*args, "--allow-unsigned"])
     assert legacy.exit_code == 0, legacy.output
+
+
+def _strict_json(out):
+    import json
+
+    def reject_constant(constant):
+        raise AssertionError(f"Not valid JSON: {constant}")
+
+    result = json.loads(out, parse_constant=reject_constant)
+    assert isinstance(result, dict)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("command", "extra", "error_code"),
+    [
+        ("train", ["target"], "input_not_found"),
+        ("validate", ["model.pkl", "target"], "input_not_found"),
+        ("forecast", ["date", "target"], "input_read_failed"),
+    ],
+)
+def test_json_cli_error(command, extra, error_code, tmp_path):
+    result = runner.invoke(app, [command, str(tmp_path / "missing.csv"), *extra, "--json"])
+    assert result.exit_code == 1, result.output
+    error = _strict_json(result.stdout)
+    assert set(error) == {"error"}
+    assert error["error"]["code"] == error_code
+    assert "missing.csv" in error["error"]["message"]
+
+
+def test_json_cli_usage_error_preserves_exit_code():
+    result = runner.invoke(app, ["train", "--json"])
+    assert result.exit_code == 2
+    assert _strict_json(result.stdout)["error"]["code"] == "usage_error"
+    assert "Missing argument" in result.stderr
+
+    normal = runner.invoke(app, ["train", "--not-an-option"])
+    assert normal.exit_code == 2
+    assert not normal.stdout
+
+
+def test_json_cli_train_validate_and_forecast(tmp_path, monkeypatch):
+    import datetime
+
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
+    dataset = tmp_path / "synthetic.csv"
+    dataset.write_text(
+        "time,feature,aux,target,series\n"
+        + "".join(
+            f"{datetime.date(2025, 1, 1) + datetime.timedelta(days=i)},"
+            f"{i % 11},{i % 19},{i % 2},{i // 7 + 3 * (i % 7)}\n"
+            for i in range(180)
+        )
+    )
+    train = runner.invoke(
+        app,
+        [
+            "train",
+            str(dataset),
+            "target",
+            "--time-column",
+            "time",
+            "--n-splits",
+            "2",
+            "--n-trials",
+            "2",
+            "--n-jobs",
+            "1",
+            "--output",
+            str(tmp_path / "train"),
+            "--json",
+        ],
+    )
+    assert train.exit_code == 0, train.output
+    model = _strict_json(train.stdout)
+    assert "Training" in train.stderr
+    assert model["task"] == "classification"
+    assert model["validation"]["holdout_period"]
+    assert len(model["validation"]["folds"]) == len(model["walk_forward"]["folds"]) == 2
+    assert model["walk_forward_role"] == "tuning"
+    assert "mean" in model["walk_forward"] and "std" in model["walk_forward"]
+    assert "roc_auc" in model["metrics"]
+    assert Path(model["report_path"]).is_file()
+
+    validate = runner.invoke(
+        app,
+        [
+            "validate",
+            str(dataset),
+            model["model_path"],
+            "target",
+            "--output",
+            str(tmp_path / "validate"),
+            "--json",
+        ],
+    )
+    assert validate.exit_code == 0, validate.output
+    scored = _strict_json(validate.stdout)
+    assert "roc_auc" in scored["metrics"]
+    assert Path(scored["report_path"]).is_file()
+    assert Path(scored["predictions_path"]).is_file()
+
+    forecast = runner.invoke(
+        app,
+        [
+            "forecast",
+            str(dataset),
+            "time",
+            "series",
+            "--horizon",
+            "3",
+            "--output-dir",
+            str(tmp_path / "forecast"),
+            "--json",
+        ],
+    )
+    assert forecast.exit_code == 0, forecast.output
+    projected = _strict_json(forecast.stdout)
+    assert projected["steps"] == 3
+    assert set(projected["summary"]) == {"mean", "min", "max"}
+    assert Path(projected["forecast_path"]).is_file()
+
+
+def test_json_result_normalizes_nonfinite_metrics_and_keeps_warnings_off_stdout(capsys):
+    import warnings
+
+    from autoxgb.cli.main import _json_command
+
+    @_json_command
+    def emit(*, json_output: bool = False):
+        assert json_output
+        print("progress")
+        warnings.warn("example diagnostic", RuntimeWarning, stacklevel=1)
+        return {"metrics": {"not_defined": float("nan"), "unbounded": float("inf")}}
+
+    with pytest.warns(RuntimeWarning, match="example diagnostic"):
+        emit(json_output=True)
+    capture = capsys.readouterr()
+    assert _strict_json(capture.out) == {"metrics": {"not_defined": None, "unbounded": None}}
+    assert capture.err == "progress\n"

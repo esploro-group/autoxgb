@@ -16,6 +16,7 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Add opt-in JSON results for the train, validate and forecast CLI commands.
 - Document the supported versions, public interfaces and deprecation policy.
 - Check that source changes have an Unreleased entry unless labelled `skip-changelog`.
 - Include limitations on standalone model cards, flag reused tuning data and link

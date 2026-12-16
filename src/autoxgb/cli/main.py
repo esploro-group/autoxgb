@@ -1,11 +1,17 @@
 """Main CLI application for AutoXGBoost."""
 
+import json
+import sys
+from contextlib import redirect_stdout
+from functools import wraps
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, List, NoReturn, Optional, ParamSpec
 
 import typer
+from click import Context, UsageError
 from rich.console import Console
 from rich.panel import Panel
+from typer.core import TyperCommand
 
 app = typer.Typer(
     name="autoxgb",
@@ -14,6 +20,66 @@ app = typer.Typer(
 )
 
 console = Console()
+
+
+class _JsonUsageCommand(TyperCommand):
+    """Return a machine-readable usage failure for a selected JSON command."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        option_end = args.index("--") if "--" in args else len(args)
+        json_requested = "--json" in args[:option_end]
+        try:
+            return super().parse_args(ctx, args)
+        except UsageError as error:
+            if not json_requested or ctx.resilient_parsing:
+                raise
+            message = error.format_message()
+            typer.echo(message, err=True)
+            typer.echo(json.dumps({"error": {"code": "usage_error", "message": message}}))
+            raise typer.Exit(code=2) from error
+
+
+_P = ParamSpec("_P")
+
+
+class _CommandError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _fail(json_output: bool, code: str, message: str) -> NoReturn:
+    if json_output:
+        raise _CommandError(code, message)
+    raise typer.Exit(code=1)
+
+
+def _json_command(
+    command: Callable[_P, dict[str, Any] | None],
+) -> Callable[_P, None]:
+    """Keep a command's Typer signature and isolate diagnostics in JSON mode."""
+
+    @wraps(command)
+    def invoke(*args: _P.args, **kwargs: _P.kwargs) -> None:
+        if not kwargs.get("json_output", False):
+            command(*args, **kwargs)
+            return
+        try:
+            with redirect_stdout(sys.stderr):
+                result = command(*args, **kwargs)
+                # Match the MCP Workspace's conversion of non-finite metrics to null.
+                from autoxgb.workspace import _jsonable
+
+                payload = json.dumps(_jsonable(result), allow_nan=False)
+        except _CommandError as error:
+            typer.echo(json.dumps({"error": {"code": error.code, "message": str(error)}}))
+            raise typer.Exit(code=1) from error
+        except Exception as error:
+            typer.echo(json.dumps({"error": {"code": "command_failed", "message": str(error)}}))
+            raise typer.Exit(code=1) from error
+        typer.echo(payload)
+
+    return invoke
 
 
 def version_callback(value: bool) -> None:
@@ -40,7 +106,8 @@ def main(
     pass
 
 
-@app.command()
+@app.command(cls=_JsonUsageCommand)
+@_json_command
 def train(
     data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
     target: str = typer.Argument(..., help="Target column name"),
@@ -91,7 +158,8 @@ def train(
         "(classification), rmse|mae|mse|r2_score|r2|mape (regression)",
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
-) -> None:
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
     """
     Train an XGBoost model with automated preprocessing and hyperparameter optimization.
 
@@ -118,7 +186,7 @@ def train(
     # Check file exists
     if not data_path.exists():
         console.print(f"\n[red]✗[/red] Error: Data file not found: {data_path}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "input_not_found", f"Data file not found: {data_path}")
 
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
@@ -130,16 +198,22 @@ def train(
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
-            raise typer.Exit(code=1)
+            _fail(
+                json_output,
+                "unsupported_input_format",
+                f"Unsupported file format: {data_path.suffix}",
+            )
+    except _CommandError:
+        raise
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading data: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "input_read_failed", f"Error loading data: {e}")
 
     # Check target column exists
     if target not in df.columns:
         console.print(f"[red]✗[/red] Target column '{target}' not found in data")
         console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
-        raise typer.Exit(code=1)
+        _fail(json_output, "target_not_found", f"Target column {target!r} not found in data")
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows, {len(df.columns)} columns")
 
@@ -154,7 +228,11 @@ def train(
         console.print(
             f"Available columns: {', '.join(map(str, X.columns))}", style="dim", markup=False
         )
-        raise typer.Exit(code=1)
+        _fail(
+            json_output,
+            "time_column_not_found",
+            f"Time column {time_column!r} not found in features",
+        )
 
     # Initialize trainer
     console.print(
@@ -188,7 +266,7 @@ def train(
         trainer.fit(X, y, test_size=test_size)
     except Exception as e:
         console.print(f"\n[red]✗[/red] Error during training: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "training_failed", f"Error during training: {e}")
 
     console.print("\n[green]✓[/green] Training complete!")
     console.print(f"[dim]Detected task: {trainer.task}[/dim]")
@@ -253,6 +331,7 @@ def train(
     console.print(f"\n[green]✓[/green] Model saved to: {model_path}")
 
     # Generate evaluation report
+    report_path: Path | None = None
     if trainer.training_metrics:
         evaluator = ModelEvaluator(task=trainer.task)
         evaluator.metrics = trainer.training_metrics
@@ -266,8 +345,21 @@ def train(
 
     console.print("\n[bold green]✨ Training pipeline completed successfully![/bold green]")
 
+    if json_output:
+        return {
+            "task": trainer.task,
+            "validation": info,
+            "metrics": trainer.training_metrics,
+            "walk_forward": wf,
+            "walk_forward_role": "tuning" if wf else None,
+            "model_path": str(model_path),
+            "report_path": str(report_path) if report_path is not None else None,
+        }
+    return None
 
-@app.command()
+
+@app.command(cls=_JsonUsageCommand)
+@_json_command
 def validate(
     data_path: Path = typer.Argument(..., help="Path to validation data (CSV/Parquet)"),
     model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
@@ -281,7 +373,8 @@ def validate(
     allow_unsigned: bool = typer.Option(
         False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
     ),
-) -> None:
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
     """
     Validate a trained model on new data.
 
@@ -300,11 +393,11 @@ def validate(
     # Check files exist
     if not data_path.exists():
         console.print(f"\n[red]✗[/red] Data file not found: {data_path}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "input_not_found", f"Data file not found: {data_path}")
 
     if not model_path.exists():
         console.print(f"\n[red]✗[/red] Model file not found: {model_path}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "model_not_found", f"Model file not found: {model_path}")
 
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
@@ -315,14 +408,20 @@ def validate(
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
-            raise typer.Exit(code=1)
+            _fail(
+                json_output,
+                "unsupported_input_format",
+                f"Unsupported file format: {data_path.suffix}",
+            )
+    except _CommandError:
+        raise
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading data: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "input_read_failed", f"Error loading data: {e}")
 
     if target not in df.columns:
         console.print(f"[red]✗[/red] Target column '{target}' not found")
-        raise typer.Exit(code=1)
+        _fail(json_output, "target_not_found", f"Target column {target!r} not found")
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows")
 
@@ -332,7 +431,7 @@ def validate(
         trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading model: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "model_load_failed", f"Error loading model: {e}")
 
     console.print(f"[green]✓[/green] Model loaded (task: {trainer.task})")
 
@@ -383,6 +482,15 @@ def validate(
     console.print(f"[green]✓[/green] Predictions saved to: {predictions_path}")
 
     console.print("\n[bold green]✨ Validation completed successfully![/bold green]")
+
+    if json_output:
+        return {
+            "task": trainer.task,
+            "metrics": metrics,
+            "report_path": str(report_path),
+            "predictions_path": str(predictions_path),
+        }
+    return None
 
 
 @app.command()
@@ -616,7 +724,8 @@ def serve(
         raise typer.Exit(code=1)
 
 
-@app.command()
+@app.command(cls=_JsonUsageCommand)
+@_json_command
 def forecast(
     data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
     timestamp_col: str = typer.Argument(..., help="Timestamp column name"),
@@ -627,7 +736,8 @@ def forecast(
     ),
     steps: int = typer.Option(None, help="Number of steps to forecast (default: same as horizon)"),
     output_dir: Path = typer.Option(Path("./forecasts"), help="Output directory for forecasts"),
-) -> None:
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
     """Generate time-series forecasts with automatic lag/seasonal features.
 
     Example:
@@ -653,21 +763,27 @@ def forecast(
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
-            raise typer.Exit(code=1)
+            _fail(
+                json_output,
+                "unsupported_input_format",
+                f"Unsupported file format: {data_path.suffix}",
+            )
+    except _CommandError:
+        raise
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading data: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "input_read_failed", f"Error loading data: {e}")
 
     # Validate columns
     if timestamp_col not in df.columns:
         console.print(f"[red]✗[/red] Timestamp column '{timestamp_col}' not found")
         console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
-        raise typer.Exit(code=1)
+        _fail(json_output, "time_column_not_found", f"Timestamp column {timestamp_col!r} not found")
 
     if target not in df.columns:
         console.print(f"[red]✗[/red] Target column '{target}' not found")
         console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
-        raise typer.Exit(code=1)
+        _fail(json_output, "target_not_found", f"Target column {target!r} not found")
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows")
 
@@ -694,7 +810,7 @@ def forecast(
         )
     except Exception as e:
         console.print(f"\n[red]✗[/red] Error during training: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "training_failed", f"Error during training: {e}")
 
     console.print("\n[green]✓[/green] Training complete!")
 
@@ -730,7 +846,7 @@ def forecast(
         forecast = trainer.predict_temporal(steps=forecast_steps, return_intervals=True)
     except Exception as e:
         console.print(f"\n[red]✗[/red] Error generating forecast: {e}")
-        raise typer.Exit(code=1)
+        _fail(json_output, "forecast_failed", f"Error generating forecast: {e}")
 
     # Save results
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -754,6 +870,22 @@ def forecast(
     console.print(f"  Max forecast:  {forecast['point_forecast'].max():.2f}")
 
     console.print("\n[bold green]✨ Forecasting completed successfully![/bold green]")
+
+    if json_output:
+        return {
+            "task": trainer.task,
+            "horizon": horizon,
+            "frequency": frequency,
+            "steps": forecast_steps,
+            "walk_forward": wf,
+            "forecast_path": str(output_file),
+            "summary": {
+                "mean": forecast["point_forecast"].mean(),
+                "min": forecast["point_forecast"].min(),
+                "max": forecast["point_forecast"].max(),
+            },
+        }
+    return None
 
 
 @app.command()

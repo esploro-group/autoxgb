@@ -16,6 +16,26 @@ autoxgb [--version] COMMAND [ARGS]...
 Run `autoxgb COMMAND --help` for the authoritative option list. The tables
 below match `--help` for version 0.5.0.
 
+## Machine-readable results
+
+Add `--json` to `train`, `validate` or `forecast` to write exactly one JSON
+object to stdout. Progress and warnings go to stderr. Without the flag,
+the normal terminal output and generated files are unchanged.
+
+| Command | Success fields |
+| --- | --- |
+| `train` | `task`, `validation` (including the description, holdout label and any period), `metrics` for the holdout, `walk_forward` (fold scores, mean and standard deviation; boundaries are in `validation.folds`), `walk_forward_role` (`tuning` when present), `model_path` and `report_path` |
+| `validate` | `task`, `metrics`, `report_path` and `predictions_path` |
+| `forecast` | `task`, `horizon`, `frequency`, `steps`, `walk_forward`, `forecast_path` and `summary` (mean, min and max) |
+
+`train` uses the same names for `task`, `validation`, `metrics` and
+`walk_forward` as the MCP result. Non-finite metrics are JSON `null`.
+The command exits 0 on success or 1 on a handled failure, with an object
+such as `{"error":{"code":"input_not_found","message":"Data file not found: input.csv"}}`.
+Usage errors on a supported subcommand exit 2 with code `usage_error`
+and diagnostics on stderr when `--json` is supplied. Errors before
+a supported subcommand is identified still use Typer’s normal output.
+
 ## `autoxgb train DATA_PATH TARGET`
 
 | Option | Default | Meaning |

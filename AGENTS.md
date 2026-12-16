@@ -31,6 +31,9 @@ uv run autoxgb --version
 uv run autoxgb train examples/sample_classification.csv target --n-trials 2 --output /tmp/smoke
 ```
 
+Use `--json` with `train`, `validate` or `forecast` for one strict JSON object on
+stdout. Check the exit code and keep stderr separate. See [CLI reference](docs/cli-reference.md#machine-readable-results).
+
 Studio UI (Node 22, in `studio-ui/dashboard`):
 
 ```sh
