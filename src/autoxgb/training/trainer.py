@@ -200,6 +200,7 @@ class AutoXGBTrainer:
         self.classes_: Optional[np.ndarray] = None
         self.walk_forward_results: Optional[Dict[str, Any]] = None
         self.validation_info: Dict[str, Any] = {}
+        self.holdout_intervals_: dict | None = None
         self.optimisation_metric: Optional[str] = None
         # Held-out rows (raw features) kept in memory only, for SHAP after fit.
         self.holdout_group_report_: str | None = None  # Aggregate card text, never serialised.
@@ -276,7 +277,15 @@ class AutoXGBTrainer:
         return XGBRegressor(**params)
 
     def _evaluate(
-        self, task: str, model, X_enc: pd.DataFrame, y_enc: np.ndarray
+        self,
+        task: str,
+        model,
+        X_enc: pd.DataFrame,
+        y_enc: np.ndarray,
+        *,
+        model_card_intervals: bool = False,
+        periods: np.ndarray | None = None,
+        unavailable_reason: str | None = None,
     ) -> Dict[str, float]:
         evaluator = ModelEvaluator(task=task)
         y_pred = model.predict(X_enc)
@@ -301,6 +310,28 @@ class AutoXGBTrainer:
                 metrics["brier_score"] = report.get("calibrated", report["raw"])["brier_score"]
                 metrics["classification_threshold"] = 0.5
                 metrics.update(alert_budget_metrics(y_enc, scores))
+                if model_card_intervals:
+                    from autoxgb.validation.holdout_intervals import bootstrap_holdout_intervals
+
+                    if unavailable_reason is not None:
+                        self.holdout_intervals_ = {
+                            "periods": None,
+                            "reason": unavailable_reason,
+                            "intervals": {},
+                        }
+                    else:
+                        reason = (
+                            "The holdout was also used to choose hyperparameters."
+                            if self.validation_info.get("tuning") == "holdout"
+                            else None
+                        )
+                        self.holdout_intervals_ = bootstrap_holdout_intervals(
+                            y_enc,
+                            scores,
+                            periods=periods,
+                            seed=self.random_seed,
+                            unavailable_reason=reason,
+                        )
                 if point := self.validation_info.get("operating_point"):
                     point["holdout_alert_rate"] = float((scores >= point["threshold"]).mean())
             try:
@@ -330,6 +361,8 @@ class AutoXGBTrainer:
         alert_budget: Optional[float] = None,
         evaluation_only: pd.DataFrame | None = None,
         min_group_size: int = 30,
+        *,
+        model_card_intervals: bool = False,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
@@ -346,6 +379,7 @@ class AutoXGBTrainer:
             evaluation_only: Group columns kept outside X, with the same index and row order.
                 Only supported with an internal binary classification holdout.
             min_group_size: Minimum holdout rows per group for display and comparison.
+            model_card_intervals: Compute aggregate intervals for a workspace model card.
             alert_budget: For binary classification, estimate a score cutoff from
                 out-of-fold predictions on the training window only.
 
@@ -861,7 +895,27 @@ class AutoXGBTrainer:
         self.model = self._make_model(task, self.best_params, n_classes)
         self.model.fit(X_train_encoded, y_train)
         self.holdout_gains_ = None
-        self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
+        self.holdout_intervals_ = None
+        periods = None
+        reason = None
+        if model_card_intervals and time_aware:
+            held_times = times.iloc[X_val.index]
+            if held_times.isna().any():
+                reason = "Some holdout rows have no period identifier."
+            else:
+                periods = held_times.to_numpy()
+        if model_card_intervals:
+            self.training_metrics = self._evaluate(
+                task,
+                self.model,
+                X_val_encoded,
+                y_val.values,
+                model_card_intervals=model_card_intervals,
+                periods=periods,
+                unavailable_reason=reason,
+            )
+        else:
+            self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
 
         if evaluation_only is not None:
