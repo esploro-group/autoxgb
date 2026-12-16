@@ -6,6 +6,7 @@ with one sub-directory per trained model::
 
     <root>/models/<model_id>/model.pkl      # pickled AutoXGBTrainer
     <root>/models/<model_id>/meta.json      # metrics, walk-forward folds, SHAP
+    <root>/models/<model_id>/model_card.intervals.json  # optional aggregate holdout intervals
     <root>/models/<model_id>/monitoring.json  # latest PSI aggregates
     <root>/models/<model_id>/comparison-<challenger>.json  # latest paired results
     <root>/models/<model_id>/model_card.groups.md  # optional aggregate holdout section
@@ -249,6 +250,7 @@ class Workspace:
             evaluation_only=groups,
             min_group_size=min_group_size,
             alert_budget=alert_budget,
+            model_card_intervals=True,
         )
         duration = time.time() - started
 
@@ -256,6 +258,11 @@ class Workspace:
         model_dir = self.models_dir / model_id
         model_dir.mkdir(parents=True)
         trainer.save(model_dir / "model.pkl")
+
+        if trainer.holdout_intervals_ is not None:
+            (model_dir / "model_card.intervals.json").write_text(
+                json.dumps(trainer.holdout_intervals_, allow_nan=False), encoding="utf-8"
+            )
 
         if trainer.holdout_group_report_ is not None:
             # Keep only the aggregate card section, separate from the model and metadata.
@@ -649,6 +656,9 @@ class Workspace:
         groups = self._model_dir(model_id) / "model_card.groups.md"
         if groups.exists():
             card.add_bias_metrics({"summary": groups.read_text(encoding="utf-8")})
+        intervals = self._model_dir(model_id) / "model_card.intervals.json"
+        if intervals.exists():
+            card.holdout_intervals = json.loads(intervals.read_text(encoding="utf-8"))
 
         def render() -> str:
             text = card.generate()
