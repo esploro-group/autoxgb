@@ -443,3 +443,35 @@ def test_holdout_group_section_states_scope_and_suppression():
     assert "fewer than 3" in card
     assert "proxies" in card and "do not explain" in card
     assert "Good fairness" not in card and "overall_fairness_score" not in card
+
+
+@pytest.mark.parametrize("periods", [9, 10])
+def test_workspace_model_card_holdout_intervals_respect_period_boundary(tmp_path, periods):
+    x = np.arange(periods * 5 * 4)
+    frame = pd.DataFrame({"day": x // 4, "x": x % 5, "y": x % 2})
+    data = tmp_path / "panel.csv"
+    frame.sample(frac=1, random_state=7).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(
+        data,
+        "y",
+        time_column="day",
+        split_by="period",
+        n_trials=1,
+        n_splits=2,
+        random_seed=7,
+        task="classification",
+    )
+    assert int(meta["validation"]["train_period"][-1]) < int(
+        meta["validation"]["holdout_period"][0]
+    )
+    assert "holdout_intervals" not in meta["validation"]
+    card = ws.model_card(meta["model_id"])["markdown"]
+    assert f"**Holdout periods:** {periods}" in card
+    assert "499/499 valid resamples; seed 7." in card if periods == 10 else "0/499" in card
+    if periods == 9:
+        assert "Intervals omitted:** Fewer than 10 distinct holdout periods." in card
+        assert "(90% interval:" not in card
+    else:
+        assert card.count("(90% interval:") == 8
+        assert "recalculated at 1%, 2% and 5%" in card
