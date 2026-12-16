@@ -62,6 +62,7 @@ class ModelCardGenerator:
         self.development_note: Optional[str] = None
 
         self.training_details: Dict[str, Any] = {}
+        self.holdout_intervals: dict[str, Any] | None = None
         self.performance_metrics: Dict[str, Dict[str, float]] = {}
         self.gains_table: List[Dict[str, Any]] = []
         self.positive_class: Any = None
@@ -463,6 +464,7 @@ class ModelCardGenerator:
             )
         tuned_on_folds = info.get("strategy") in ("walk_forward", "purged_kfold")
         for dataset, metrics in self.performance_metrics.items():
+            is_holdout = dataset.lower() == str(info.get("holdout_label", "holdout")).lower()
             title = dataset[:1].upper() + dataset[1:]
             if dataset.lower() in ("validation", "train", "training", "test", "holdout"):
                 title += " Set"
@@ -472,8 +474,15 @@ class ModelCardGenerator:
             if tuned_on_folds and dataset in ("walk-forward", "purged k-fold"):
                 sections.append(f"{FOLD_TUNING_NOTE}\n")
             for metric, value in metrics.items():
+                intervals = (self.holdout_intervals or {}).get("intervals", {})
+                interval = intervals.get(metric) if is_holdout else None
                 is_count = metric in _COUNT_METRICS or metric.endswith("_count")
-                if (
+                if interval is not None and isinstance(value, (int, float)):
+                    sections.append(
+                        f"- **{metric}:** {value:.4f} "
+                        f"(90% interval: {interval[0]:.4f} to {interval[1]:.4f})"
+                    )
+                elif (
                     isinstance(value, float)
                     and value.is_integer()
                     and (is_count or abs(value) >= 1)
@@ -483,6 +492,24 @@ class ModelCardGenerator:
                     sections.append(f"- **{metric}:** {value:.4f}")
                 else:
                     sections.append(f"- **{metric}:** {value}")
+            if is_holdout and self.holdout_intervals is not None:
+                result = self.holdout_intervals
+                if (periods := result.get("periods")) is not None:
+                    sections.append(f"- **Holdout periods:** {periods}")
+                if "method" in result:
+                    sections.append(
+                        f"- **90% percentile bootstrap:** {result['method']}; "
+                        f"{result['n_valid']}/{result['n_resamples']} valid resamples; "
+                        f"seed {result['seed']}."
+                    )
+                if reason := result["reason"]:
+                    sections.append(f"- **Intervals omitted:** {reason}")
+                else:
+                    sections.append(
+                        "- Alert cutoffs are recalculated at 1%, 2% and 5% in each resample; "
+                        "ties may raise the actual alert rate. These are not intervals at a "
+                        "fixed deployment threshold. The model was not refit."
+                    )
             sections.append("")  # blank line so the next heading renders
 
         return "\n".join(sections)
