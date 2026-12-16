@@ -17,6 +17,13 @@ Coordinated disclosure is preferred; we will credit you unless you ask us not to
 
 AutoXGBoost is pre-1.0. Security fixes land on `main` and in the next release.
 
+| Version | Supported |
+| --- | --- |
+| Latest 0.x minor | Yes |
+| Older 0.x minors | No backports |
+
+See the [versioning policy](docs/versioning.md) for compatibility and deprecations.
+
 ## Checking a saved model
 
 Only load models from sources you trust. Keep the companion files beside the

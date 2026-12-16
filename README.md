@@ -356,6 +356,7 @@ See [docs/architecture.md](docs/architecture.md).
 - [MCP server](docs/mcp.md)
 - [Integrations](docs/integrations.md)
 - [Data handling](docs/data-handling.md)
+- [Versioning and compatibility](docs/versioning.md)
 - [Studio guide](docs/studio-guide.md)
 - [Architecture](docs/architecture.md)
 - [Examples](examples/README.md)

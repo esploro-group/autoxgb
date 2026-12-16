@@ -69,6 +69,12 @@ most findings. The pre-commit hooks run the same tools.
 
 ## Releases
 
+See the [versioning and compatibility policy](docs/versioning.md) before
+changing public interfaces. Pull requests that change files under `src/`
+must add or update an entry under `[Unreleased]` in `CHANGELOG.md` unless they
+carry the `skip-changelog` label. Changing the label reruns just the
+changelog workflow.
+
 Maintainers bump `__version__` in `src/autoxgb/__init__.py` and the versions in
 `mcp/server.json`, move the `[Unreleased]` changelog entries under the new
 version, and push a `vX.Y.Z` tag. `.github/workflows/release.yml` checks that

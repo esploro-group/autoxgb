@@ -16,6 +16,8 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Document the supported versions, public interfaces and deprecation policy.
+- Check that source changes have an Unreleased entry unless labelled `skip-changelog`.
 - Include limitations on standalone model cards, flag reused tuning data and link
   [model review and reproducibility](docs/model-risk.md) from generated cards.
 - Add an offline scikit-learn Pipeline example with chronological validation
