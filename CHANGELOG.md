@@ -52,6 +52,10 @@ package and the command stay `autoxgb`.
   See the [Studio guide](docs/studio-guide.md) and [MCP tools](docs/mcp.md).
 - Compare two binary classifiers on one holdout with paired intervals, realised alert budgets and an optional logistic benchmark in the CLI, workspace and MCP.
 
+- Show reproducible 90% percentile bootstrap intervals for binary holdout
+  metrics on workspace model cards. Time-based holdouts resample whole periods;
+  alert cutoffs are recomputed per resample and sparse holdouts explain omissions.
+
 - Report binary holdout metrics by group on model cards and in the training
   report. Evaluation-only columns stay out of the features, and small groups
   are excluded from both the tables and comparisons.
