@@ -34,6 +34,8 @@ and warns if it is missing. A digest alone cannot establish who wrote the file.
 
 ## Things to know when deploying
 
+See [data handling](docs/data-handling.md) for storage, deletion and optional network integrations.
+
 | Area | What to know |
 | --- | --- |
 | **Model files are pickles** | `AutoXGBTrainer.load()` and the Studio API unpickle model files, and unpickling can execute code. Only load models you trained yourself or got from a trusted source. The MCP server loads models only by id from its own workspace directory, never from a path supplied by the client. |
