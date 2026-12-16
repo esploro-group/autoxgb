@@ -7,6 +7,7 @@ autoxgb [--version] COMMAND [ARGS]...
 | Command | What it does |
 | --- | --- |
 | `train` | Preprocess, tune with Optuna, fit XGBoost and save the model and a report |
+| `inventory` | Export saved model evidence and identify fields the institution must supply |
 | `compare` | Compare two binary classifiers on the same labelled holdout |
 | `monitor` | Compare scores and numeric features with their training distributions |
 | `validate` | Score a saved model on new labelled data |
@@ -20,12 +21,13 @@ below match `--help` for version 0.5.0.
 
 ## Machine-readable results
 
-Add `--json` to `compare`, `train`, `validate` or `forecast` to write exactly one JSON
+Add `--json` to `inventory`, `compare`, `train`, `validate` or `forecast` to write exactly one JSON
 object to stdout. Progress and warnings go to stderr. Without the flag,
 the normal terminal output and generated files are unchanged.
 
 | Command | Success fields |
 | --- | --- |
+| `inventory` | [Model inventory](schemas/inventory.schema.json), including `missing`, `requires_institution_input` and `unavailable` |
 | `train` | `task`, `validation` (including the description, holdout label and any period), `metrics` for the holdout, `walk_forward` (fold scores, mean and standard deviation; boundaries are in `validation.folds`), `walk_forward_role` (`tuning` when present), `model_path` and `report_path` |
 | `compare` | Row and class counts, `models`, `difference`, `common_counts`, training-window check and Markdown |
 | `validate` | `task`, `metrics`, `report_path` and `predictions_path` |
@@ -122,6 +124,24 @@ Use the same key in both environments. A missing signature then stops the
 command unless you pass `--allow-unsigned` for a trusted legacy model.
 Without a key, a missing digest produces a warning. A mismatch always stops
 the command. See [model file checks](../SECURITY.md#checking-a-saved-model).
+
+## `autoxgb inventory MODEL_ID`
+
+```sh
+autoxgb inventory "$MODEL_ID" --json > inventory.json
+```
+
+Use the ID from `Workspace.train` or MCP `list_models` in the same workspace
+(`AUTOXGB_HOME`, default `~/.autoxgb`). The command reads metadata and aggregate
+reports only. Standalone `.pkl` files have no workspace ID. Without `--json`
+the command prints the same record with indentation. An unknown ID exits 1
+with error code `inventory_failed` in JSON mode.
+
+`Workspace.inventory(model_id)` and the MCP tool `inventory` return the same
+[record](model-risk.md#model-inventory). Workspace monitoring saves the latest
+PSI report. Comparing workspace IDs saves the latest results per challenger
+under the champion. These operations need write access to the model directory.
+Standalone file commands do not update the workspace.
 
 ## `autoxgb compare CHAMPION CHALLENGER DATA`
 

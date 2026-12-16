@@ -397,6 +397,28 @@ def train(
 
 @app.command(cls=_JsonUsageCommand)
 @_json_command
+def inventory(
+    model_id: str = typer.Argument(..., help="Workspace model ID"),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
+    """Show a workspace model's inventory and outstanding institution inputs."""
+    from autoxgb.workspace import Workspace
+
+    try:
+        record = Workspace().inventory(model_id)
+    except (OSError, ValueError, KeyError) as exc:
+        if json_output:
+            raise _CommandError("inventory_failed", str(exc)) from exc
+        typer.echo(f"Cannot read model inventory: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        return record
+    typer.echo(json.dumps(record, indent=2))
+    return None
+
+
+@app.command(cls=_JsonUsageCommand)
+@_json_command
 def compare(
     champion: str = typer.Argument(..., help="Workspace model ID or trusted .pkl file"),
     challenger: str = typer.Argument(..., help="Workspace model ID or trusted .pkl file"),

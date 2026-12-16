@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AutoXGBoost model inventory",
+  "$defs": {
+    "period": {
+      "anyOf": [
+        {"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},
+        {"type":["array","null"],"items":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:?[0-5][0-9])?)?$"},"minItems":2,"maxItems":2}
+      ]
+    },
+    "reliability": {
+      "type": ["object","null"],
+      "properties": {
+        "brier_score": {"type":["number","null"],"minimum":0,"maximum":1},
+        "bands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "count": {"type":["integer","null"],"minimum":0},
+              "expected": {"type":["number","null"],"minimum":0,"maximum":1},
+              "observed": {"type":["number","null"],"minimum":0,"maximum":1}
+            },
+            "required": ["count","expected","observed"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["brier_score","bands"],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "model_id": {"type":["string","null"]},
+    "technology": {"const":"XGBoost"},
+    "task": {"type":["string","null"],"pattern":"^[A-Za-z_][A-Za-z0-9_]*$"},
+    "training_window": {"$ref":"#/$defs/period"},
+    "source_sha256": {"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},
+    "training_rows": {"type":["integer","null"],"minimum":0},
+    "features": {"type":"array","items":{"type":["string","null"]}},
+    "validation": {
+      "type": "object",
+      "properties": {
+        "strategy": {"type":["string","null"],"pattern":"^[A-Za-z_][A-Za-z0-9_]*$"},
+        "holdout_period": {"$ref":"#/$defs/period"},
+        "metrics": {"type":["object","null"],"additionalProperties":{"type":["number","null"]}},
+        "intervals": {"type":"null"},
+        "tuning": {
+          "type": ["object","null"],
+          "properties": {
+            "n_splits": {"type":"integer","minimum":0},
+            "mean": {"type":"object","additionalProperties":{"type":["number","null"]}},
+            "std": {"type":"object","additionalProperties":{"type":["number","null"]}}
+          },
+          "required": ["n_splits","mean","std"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["strategy","holdout_period","metrics","intervals","tuning"],
+      "additionalProperties": false
+    },
+    "calibration": {
+      "type": ["object","null"],
+      "properties": {
+        "method": {"type":["string","null"],"pattern":"^[A-Za-z_][A-Za-z0-9_]*$"},
+        "rows": {"type":["integer","null"],"minimum":0},
+        "raw": {"$ref":"#/$defs/reliability"},
+        "calibrated": {"$ref":"#/$defs/reliability"}
+      },
+      "required": ["method","rows","raw","calibrated"],
+      "additionalProperties": false
+    },
+    "monitoring": {
+      "type": ["object","null"],
+      "properties": {
+        "development_rows": {"type":"integer","minimum":0},
+        "current_rows": {"type":"integer","minimum":0},
+        "score_psi": {"type":"array","items":{"type":"number"},"maxItems":100},
+        "feature_psi": {"type":"object","additionalProperties":{"type":"number"}},
+        "thresholds": {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},
+        "drift_status": {"enum":["low","moderate","high"]}
+      },
+      "required": ["development_rows","current_rows","score_psi","feature_psi","thresholds","drift_status"],
+      "additionalProperties": false
+    },
+    "challenger_comparisons": {
+      "type": ["array","null"],
+      "items": {
+        "type": "object",
+        "properties": {
+          "challenger": {"type":["string","null"]},
+          "rows": {"type":["integer","null"],"minimum":0},
+          "models": {
+            "type": "object",
+            "required": ["Champion","Challenger"],
+            "additionalProperties": {
+              "type": "object",
+              "properties": {"auc":{"type":["number","null"]},"brier":{"type":["number","null"]}},
+              "required": ["auc","brier"],
+              "additionalProperties": false
+            }
+          },
+          "difference": {
+            "type": "object",
+            "required": ["method","auc","brier","auc_ci95","brier_ci95"],
+            "properties": {
+              "method": {"type":["string","null"]},
+              "auc": {"type":["number","null"]},
+              "brier": {"type":["number","null"]},
+              "auc_ci95": {"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},
+              "brier_ci95": {"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2}
+            },
+            "additionalProperties": {"type":"integer","minimum":0}
+          }
+        },
+        "required": ["challenger","rows","models","difference"],
+        "additionalProperties": false
+      }
+    },
+    "version_history": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {"type":["string","null"]},
+          "created_at": {"type":["string","null"],"pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:?[0-5][0-9])?)?$"},
+          "autoxgb": {"type":["string","null"],"pattern":"^v?[0-9]{1,6}(?:[.][0-9]{1,6}){1,3}(?:(?:a|b|rc|[.]post|[.]dev)[0-9]{1,6})?$"},
+          "xgboost": {"type":["string","null"],"pattern":"^v?[0-9]{1,6}(?:[.][0-9]{1,6}){1,3}(?:(?:a|b|rc|[.]post|[.]dev)[0-9]{1,6})?$"},
+          "git_commit": {"type":["string","null"],"pattern":"^(?:[a-fA-F0-9]{7,40}|[a-fA-F0-9]{64})$"}
+        },
+        "required": ["model_id","created_at","autoxgb","xgboost","git_commit"],
+        "additionalProperties": false
+      }
+    },
+    "unavailable": {"type":"array","items":{"type":"string"}},
+    "intended_use": {"type":"null"},
+    "accountable_owner": {"type":"null"},
+    "approver": {"type":"null"},
+    "risk_tier": {"type":"null"},
+    "autonomy": {"type":"null"},
+    "human_involvement": {"type":"null"},
+    "missing": {
+      "const": ["intended_use","accountable_owner","approver","risk_tier","autonomy","human_involvement"]
+    },
+    "requires_institution_input": {
+      "const": ["intended_use","accountable_owner","approver","risk_tier","autonomy","human_involvement"]
+    }
+  },
+  "required": [
+    "model_id",
+    "technology",
+    "task",
+    "training_window",
+    "source_sha256",
+    "training_rows",
+    "features",
+    "validation",
+    "calibration",
+    "monitoring",
+    "challenger_comparisons",
+    "version_history",
+    "unavailable",
+    "intended_use",
+    "accountable_owner",
+    "approver",
+    "risk_tier",
+    "autonomy",
+    "human_involvement",
+    "missing",
+    "requires_institution_input"
+  ],
+  "additionalProperties": false
+}

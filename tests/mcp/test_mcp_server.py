@@ -26,6 +26,7 @@ EXPECTED_TOOLS = {
     "list_jobs",
     "list_models",
     "get_model",
+    "inventory",
     "predict",
     "explain_model",
     "check_stability",
@@ -133,6 +134,8 @@ def test_full_tool_flow(tmp_path, credit_csv):
             saved = _payload(await c.call_tool("get_model", {"model_id": model_id}))
             manifest = job["result"]["manifest"]
             assert models[0]["manifest"] == saved["manifest"] == manifest
+            record = _payload(await c.call_tool("inventory", {"model_id": model_id}))
+            assert record == Workspace(tmp_path / "ws").inventory(model_id)
 
             pred = _payload(
                 await c.call_tool(

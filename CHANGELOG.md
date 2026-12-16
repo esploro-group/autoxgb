@@ -17,6 +17,14 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Export a workspace model inventory with `autoxgb inventory MODEL_ID --json`,
+  `Workspace.inventory` or the `inventory` MCP tool. Workspace monitoring and
+  comparisons now save aggregate evidence for the inventory (#122). The export
+  filters credential-like names and non-numeric metrics, and uses null for
+  invalid metadata, time windows, calibration values, monitoring reports and
+  comparison fields. It also filters camelCase credential names and provider
+  keys, checks calibration ranges and interval ordering, and omits monitoring
+  evidence with more than 100 score PSI values.
 - Compare two binary classifiers on one holdout with paired intervals, realised alert budgets and an optional logistic benchmark in the CLI, workspace and MCP.
 
 - Report binary holdout metrics by group on model cards and in the training

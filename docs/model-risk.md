@@ -181,6 +181,36 @@ Markdown path printed by [the synthetic example](../examples/credit_scoring.py).
 Locate the fold mean, the out-of-time result and the training fingerprint.
 This run is below the reporting threshold for the overfitting estimate.
 
+## Model inventory
+
+Use [`autoxgb inventory MODEL_ID --json`](cli-reference.md#autoxgb-inventory-model_id)
+to export a [JSON Schema](schemas/inventory.schema.json) record for review.
+The following mapping organises evidence for **RBI RAAI 2026, paragraph 107**
+and the **RBI MRM 2026 model inventory** as scoped in
+[#122](https://github.com/esploro-group/autoxgb/issues/122).
+The field names and availability markers are AutoXGBoost conventions.
+
+| Inventory item | Record fields and evidence |
+| --- | --- |
+| Model and technology | `model_id` identifies the workspace fit. `technology` and `task` identify XGBoost and the fitted task. |
+| Development sample and provenance | `training_window`, `training_rows` and `source_sha256` describe the final training sample. The [fingerprint](#reproducing-a-run) covers the ordered schema, features and labels before encoding and excludes the holdout. It differs from a source file checksum. |
+| Inputs | `features` lists input columns before template engineering and encoding, excluding the target, time, entity and evaluation-only columns. Path-like or unsupported names appear as null. |
+| Validation and uncertainty | `validation.strategy`, `holdout_period` and `metrics` describe the evaluation. `tuning` gives fold count, mean and standard deviation. Standalone holdout `intervals` are unavailable. Paired intervals belong to comparisons. |
+| Probability calibration | `calibration` records the fitted method, pooled row count and raw and calibrated holdout Brier scores and reliability bands where available. A null method means no mapping was fitted. |
+| Ongoing monitoring | `monitoring` contains development and current row counts, score PSI in trainer order, numeric feature PSI, thresholds and drift status. The maximum PSI determines the descriptive band, low below 0.10, moderate from 0.10 to below 0.25 and high from 0.25. These conventions do not determine approval. |
+| Challenger assessment | `challenger_comparisons` gives each challenger ID, row count, model AUC and Brier scores, paired differences, method and 95% intervals when estimable. See [comparison methods](#comparing-two-binary-models). |
+| Version history | `version_history` records this fit's ID, creation time, AutoXGBoost and XGBoost versions and Git commit when known. The workspace has no parent version links. |
+| Purpose | The institution supplies `intended_use`. |
+| Accountability and approval | The institution supplies `accountable_owner` and `approver`. |
+| Risk classification | The institution supplies `risk_tier`. |
+| Autonomy and oversight | The institution supplies `autonomy` and `human_involvement`. |
+| Completeness | `missing` and `requires_institution_input` list the same six institution fields, all exported as null. `unavailable` lists null top-level evidence and validation fields separately. |
+
+The workspace keeps the latest monitoring aggregates and the champion's latest
+comparison per challenger. Runs made before these reports were saved cannot
+be recovered from the training record. A null monitoring report says nothing
+about whether the population has drifted.
+
 ## Governance, policies, and controls
 
 The adopting team owns the following work.

@@ -309,6 +309,12 @@ def create_server(
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
+    def inventory(model_id: str) -> dict[str, Any]:
+        """Return saved model evidence and fields requiring institution input."""
+        return ws.inventory(model_id)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def predict(
         model_id: str,
         path: str | None = None,
@@ -320,7 +326,7 @@ def create_server(
         probabilities. At most max_rows predictions are returned."""
         return ws.predict(model_id, data_path=path, records=records, max_rows=max_rows)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def compare_models(
         champion: str,
@@ -331,6 +337,7 @@ def create_server(
         benchmark_train: str | None = None,
     ) -> dict[str, Any]:
         """Compare two workspace model IDs on one labelled CSV or Parquet holdout.
+        Save the latest paired results for the champion's inventory.
         Optionally fit a logistic benchmark on a separate earlier file."""
         return ws.compare(
             champion,
@@ -341,11 +348,12 @@ def create_server(
             benchmark_train=benchmark_train,
         )
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def check_stability(model_id: str, path: str) -> dict[str, Any]:
         """Compare score and numeric feature distributions with the training sample.
-        Returns PSI values and a Markdown report. No outcome column is required."""
+        Save the latest PSI for inventory and return PSI values and a Markdown report.
+        No outcome column is required."""
         return ws.monitor(model_id, path)
 
     @mcp.tool(annotations=READ_ONLY)

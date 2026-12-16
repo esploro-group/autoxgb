@@ -6,6 +6,8 @@ with one sub-directory per trained model::
 
     <root>/models/<model_id>/model.pkl      # pickled AutoXGBTrainer
     <root>/models/<model_id>/meta.json      # metrics, walk-forward folds, SHAP
+    <root>/models/<model_id>/monitoring.json  # latest PSI aggregates
+    <root>/models/<model_id>/comparison-<challenger>.json  # latest paired results
     <root>/models/<model_id>/model_card.groups.md  # optional aggregate holdout section
     <root>/models/<model_id>/model_card.md  # written by ``model_card()``
 
@@ -326,6 +328,29 @@ class Workspace:
     def get_model(self, model_id: str) -> dict[str, Any]:
         return json.loads((self._model_dir(model_id) / "meta.json").read_text())
 
+    def inventory(self, model_id: str) -> dict[str, Any]:
+        """Build an inventory from saved evidence without loading a pickle or dataset."""
+        from autoxgb.reporting.inventory import build_inventory
+
+        meta = self.get_model(model_id)
+        folder = self._model_dir(model_id)
+        monitoring = folder / "monitoring.json"
+        return build_inventory(
+            meta,
+            json.loads(monitoring.read_text()) if monitoring.exists() else None,
+            [json.loads(p.read_text()) for p in sorted(folder.glob("comparison-*.json"))],
+        )
+
+    def _save_evidence(self, model_id: str, filename: str, data: dict[str, Any]) -> None:
+        """Replace one aggregate report atomically so readers never see partial JSON."""
+        folder = self._model_dir(model_id)
+        temp = folder / f".{uuid.uuid4().hex}.tmp"
+        try:
+            temp.write_text(json.dumps(_jsonable(data), allow_nan=False))
+            temp.replace(folder / filename)
+        finally:
+            temp.unlink(missing_ok=True)
+
     def load_trainer(self, model_id: str) -> AutoXGBTrainer:
         return AutoXGBTrainer.load(self._model_dir(model_id) / "model.pkl")
 
@@ -362,6 +387,7 @@ class Workspace:
         """Compare two workspace classifiers on the same labelled holdout."""
         from functools import partial
 
+        from autoxgb.reporting.inventory import comparison_summary
         from autoxgb.validation.comparison import Classifier, compare_models
 
         def classifier(model_id: str) -> Classifier:
@@ -370,7 +396,7 @@ class Workspace:
                 raise WorkspaceError(f"Expected a model trained on target {target!r}")
             return Classifier(self.load_trainer(model_id), partial(self._features_for, meta))
 
-        return compare_models(
+        report = compare_models(
             classifier(champion),
             classifier(challenger),
             self.load_data(path),
@@ -380,12 +406,31 @@ class Workspace:
                 self.load_data(benchmark_train) if benchmark_train is not None else None
             ),
         )
+        self._save_evidence(
+            champion,
+            f"comparison-{challenger}.json",
+            comparison_summary(challenger, report),
+        )
+        return report
 
     def monitor(self, model_id: str, path: str | Path) -> dict[str, Any]:
         """Compare a full batch with the development sample, without requiring outcomes."""
         meta = self.get_model(model_id)
         X = self._features_for(meta, self.load_data(path))
-        return self.load_trainer(model_id).monitor(X)
+        report = self.load_trainer(model_id).monitor(X)
+        self._save_evidence(
+            model_id,
+            "monitoring.json",
+            {
+                "development_rows": report["development_rows"],
+                "current_rows": report["current_rows"],
+                # Score names can contain class labels. Retain only the ordered PSI values.
+                "scores": list(report["scores"].values()),
+                "features": report["features"],
+                "thresholds": report["thresholds"],
+            },
+        )
+        return report
 
     def predict(
         self,
