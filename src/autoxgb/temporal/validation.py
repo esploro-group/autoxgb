@@ -19,6 +19,7 @@ class WalkForwardValidator:
         step_size: Number of steps to move forward each iteration
         window_type: 'expanding' or 'sliding'
         max_folds: Maximum number of validation folds
+        keep: Keep the 'first' (default) or 'last' folds when limited by max_folds
 
     Example:
         >>> validator = WalkForwardValidator(
@@ -36,15 +37,19 @@ class WalkForwardValidator:
         step_size: int = 1,
         window_type: str = "expanding",
         max_folds: Optional[int] = None,
+        keep: str = "first",
     ):
         self.initial_train_size = initial_train_size
         self.horizon = horizon
         self.step_size = step_size
         self.window_type = window_type
         self.max_folds = max_folds
+        self.keep = keep
 
         if window_type not in ["expanding", "sliding"]:
             raise ValueError("window_type must be 'expanding' or 'sliding'")
+        if keep not in ["first", "last"]:
+            raise ValueError("keep must be 'first' or 'last'")
 
     def split(
         self,
@@ -62,6 +67,11 @@ class WalkForwardValidator:
         splits = []
 
         train_end = self.initial_train_size
+        if self.keep == "last" and self.max_folds is not None:
+            total_folds = (n - train_end - self.horizon) // self.step_size + 1
+            skipped_folds = max(0, total_folds - self.max_folds)
+            train_end += skipped_folds * self.step_size
+
         fold_count = 0
 
         while train_end + self.horizon <= n:

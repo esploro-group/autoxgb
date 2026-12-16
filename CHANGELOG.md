@@ -139,6 +139,8 @@ package and the command stay `autoxgb`.
   It now compares unequal sample sizes instead of silently reporting no drift.
 
 ### Changed
+- `fit_temporal` now scores the most recent walk-forward folds, so reported
+  metrics may change when `n_splits` limits the number of folds (#90).
 - The distribution is renamed `autoxgboost` (an `autoxgboost` console script is added).
   The PyPI name `autoxgb` belongs to an unrelated project that also installs a top-level
   `autoxgb` package, so do not install both.

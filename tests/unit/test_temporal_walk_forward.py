@@ -37,6 +37,22 @@ def test_fit_temporal_runs_walk_forward_folds():
     assert trainer.training_metrics == wf["mean"]
 
 
+def test_fit_temporal_scores_most_recent_folds():
+    trainer = AutoXGBTrainer(task="forecasting", n_estimators=10)
+    trainer.fit_temporal(
+        data=_series(),
+        timestamp_col="date",
+        target_col="sales",
+        horizon=7,
+        frequency="D",
+        initial_train_size=70,
+    )
+
+    wf = trainer.walk_forward_results
+    assert wf["n_splits"] == len(wf["folds"]) == 5
+    assert wf["folds"][-1]["test_end"] == 119
+
+
 def test_fit_temporal_without_walk_forward_skips_folds():
     trainer = AutoXGBTrainer(task="forecasting", n_estimators=10)
     trainer.fit_temporal(

@@ -868,11 +868,19 @@ class AutoXGBTrainer:
                 # Default to 70% of data for initial training
                 initial_train_size = int(len(data) * 0.7)
 
+            # Score the most recent regime with the most training history.
+            # Align capped folds to the final row without changing their spacing.
+            step_size = max(1, horizon // 3)
+            remaining = len(data) - initial_train_size - horizon
+            if remaining >= self.n_splits * step_size:
+                initial_train_size += remaining % step_size
+
             validator = WalkForwardValidator(
                 initial_train_size=initial_train_size,
                 horizon=horizon,
-                step_size=max(1, horizon // 3),  # Step by ~1/3 of horizon
+                step_size=step_size,
                 max_folds=self.n_splits,
+                keep="last",
             )
             self.validator = validator
 

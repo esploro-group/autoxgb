@@ -120,8 +120,21 @@ class TestWalkForwardValidator:
 
         splits = validator.split(simple_timeseries_data)
 
-        # Should have at most 3 folds
-        assert len(splits) <= 3
+        assert [test[0] for _, test in splits] == [20, 25, 30]
+
+    def test_split_keeps_last_folds(self, simple_timeseries_data):
+        validator = WalkForwardValidator(
+            initial_train_size=20, horizon=5, step_size=5, max_folds=3, keep="last"
+        )
+
+        splits = validator.split(simple_timeseries_data)
+
+        assert [test[0] for _, test in splits] == [85, 90, 95]
+        assert splits[-1][1][-1] == len(simple_timeseries_data) - 1
+
+    def test_invalid_keep_raises_error(self):
+        with pytest.raises(ValueError, match="keep must be"):
+            WalkForwardValidator(initial_train_size=50, keep="invalid")
 
     def test_split_indices_are_sequential(self, simple_timeseries_data):
         """Test that split indices are sequential (no gaps)."""
