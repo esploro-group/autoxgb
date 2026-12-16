@@ -42,14 +42,10 @@ def test_llms_txt_links_exist():
 
         target = (repo_root / target_path).resolve()
 
-        assert target.is_relative_to(repo_root), (
-            f"Link points outside the repository: {link}"
-        )
+        assert target.is_relative_to(repo_root), f"Link points outside the repository: {link}"
 
         if expected_type == "tree":
-            assert target.is_dir(), (
-                f"Broken directory link in llms.txt: {link}"
-            )
+            assert target.is_dir(), f"Broken directory link in llms.txt: {link}"
         else:
             assert target.is_file(), f"Broken file link in llms.txt: {link}"
 
