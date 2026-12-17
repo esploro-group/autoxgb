@@ -2,7 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from contextvars import copy_context
 from datetime import datetime, timezone
 import json
@@ -155,7 +155,37 @@ class JobRunner:
         with _db(path) as db:
             db.execute("PRAGMA journal_mode=WAL")
             create_job_table(db)
+            self._prune_terminal_locks(db)
         self.recover()
+
+    def _prune_terminal_locks(self, db: sqlite3.Connection) -> None:
+        # Check leftovers once at startup, not on every job-status poll.
+        prefix = self.path.name + "."
+        for path in self.path.parent.glob("*.lock"):
+            if not path.name.startswith(prefix) or path.is_symlink() or not path.is_file():
+                continue
+            key = path.name[len(prefix) : -len(".lock")]
+            if not db.execute(
+                """SELECT 1 FROM training_jobs WHERE job_id=?
+                   AND status IN ('completed','failed','cancelled','interrupted')""",
+                (key,),
+            ).fetchone():
+                continue
+            # The worker may have committed its result before its watcher exits.
+            lock = self._lock(key)
+            try:
+                lock.acquire(timeout=0)
+            except (Timeout, OSError):
+                continue
+            lock.release()
+            self._remove_lock_file(lock)
+
+    @staticmethod
+    def _remove_lock_file(lock: FileLock) -> None:
+        # Job IDs are never replayed. Only discard a terminal job's file, after
+        # releasing the OS lock. A failed unlink can be retried on next startup.
+        with suppress(OSError):
+            Path(lock.lock_file).unlink(missing_ok=True)
 
     def recover(self) -> None:
         """A different server may have stopped since this one started."""
@@ -169,10 +199,12 @@ class JobRunner:
             # A second client can open the same workspace while the first is
             # alive. An OS lock goes away on process death, unlike a saved PID.
             try:
-                with self._lock(row[0]).acquire(timeout=0):
+                lock = self._lock(row[0])
+                with lock.acquire(timeout=0):
                     self._reap(row[0])
             except Timeout:
                 continue
+            self._remove_lock_file(lock)
 
     def _lock(self, job_id: str) -> FileLock:
         return FileLock(f"{self.path}.{job_id}.lock", thread_local=False)
@@ -222,6 +254,12 @@ class JobRunner:
             self._dispatch()
             return key
 
+    def _release(self, key: str, *, terminal: bool = True) -> None:
+        lock = self._locks.pop(key)
+        lock.release()
+        if terminal:
+            self._remove_lock_file(lock)
+
     def _signal(self, job_id: str, status: str) -> None:
         with _db(self.path) as db:
             row = db.execute(
@@ -245,7 +283,7 @@ class JobRunner:
                 reader.close()
                 with _db(self.path) as db:
                     _terminal(db, key, "failed", str(exc))
-                self._locks.pop(key).release()
+                self._release(key)
                 context.run(self._signal, key, "failed")
                 continue
             finally:
@@ -269,6 +307,7 @@ class JobRunner:
                 pass
         proc.join()
         with self._mutex:
+            status = None
             try:
                 status = self._reap(key)
                 if status != "deleted":
@@ -276,7 +315,7 @@ class JobRunner:
             finally:
                 del self._processes[key]
                 del self._watchers[key]
-                self._locks.pop(key).release()
+                self._release(key, terminal=status is not None)
                 self._dispatch()
 
     def cancel(self, key: str) -> str:
@@ -299,7 +338,7 @@ class JobRunner:
             if key in self._locks and key not in self._processes:
                 self._queued = deque(item for item in self._queued if item[0] != key)
                 status = self._reap(key)
-                self._locks.pop(key).release()
+                self._release(key)
                 return status
             return "cancelling"
 
@@ -327,7 +366,7 @@ class JobRunner:
             while self._queued:
                 key, _, _ = self._queued.popleft()
                 self._reap(key)
-                self._locks.pop(key).release()
+                self._release(key)
             watchers = list(self._watchers.values())
             for proc in self._processes.values():
                 if proc.is_alive():

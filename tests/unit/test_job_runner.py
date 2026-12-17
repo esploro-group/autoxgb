@@ -60,6 +60,7 @@ def test_cancel_precedes_publication(tmp_path):
     finally:
         resume.set()
         runner.close()
+    assert not list(tmp_path.glob("jobs.db.*.lock"))
 
 
 def test_reap_dead_worker(tmp_path):
@@ -69,6 +70,7 @@ def test_reap_dead_worker(tmp_path):
         assert _wait(runner, key, "interrupted")["progress"] == {"trial": 1}
     finally:
         runner.close()
+    assert not list(tmp_path.glob("jobs.db.*.lock"))
 
 
 @pytest.mark.parametrize(
@@ -87,10 +89,56 @@ def test_recover_after_another_owner_disappears(tmp_path: Path, initial, expecte
             )
         assert reader.records("old")[0]["status"] == initial
     assert reader.records("old")[0]["status"] == expected
+    assert not (tmp_path / "jobs.db.old.lock").exists()
     reader.close()
     restarted = JobRunner(path, logging.getLogger(__name__))
     assert restarted.records("old")[0]["status"] == expected
     restarted.close()
+
+
+def _complete(job: Worker):
+    job.finish(lambda db: None)
+
+
+def _fail(job: Worker):
+    raise RuntimeError("training failed")
+
+
+@pytest.mark.parametrize("train, status", [(_complete, "completed"), (_fail, "failed")])
+def test_terminal_jobs_release_lock_files(tmp_path, train, status):
+    runner = JobRunner(tmp_path / "jobs.db", logging.getLogger(__name__))
+    try:
+        key = runner.submit(train, {})
+        _wait(runner, key, status)
+    finally:
+        runner.close()
+    assert not list(tmp_path.glob("jobs.db.*.lock"))
+
+
+def test_restart_prunes_only_released_terminal_locks(tmp_path):
+    path = tmp_path / "jobs.db"
+    owner = JobRunner(path, logging.getLogger(__name__))
+    terminal = ["completed", "failed", "cancelled", "interrupted"]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executemany(
+            "INSERT INTO training_jobs(job_id, status, params, created_at) VALUES (?, ?, '{}', 'now')",
+            [(status, status) for status in terminal]
+            + [("live", "running"), ("finishing", "completed")],
+        )
+    # Unix filelock versions can leave an empty file after releasing the OS lock.
+    for key in [*terminal, "unrelated"]:
+        (tmp_path / f"jobs.db.{key}.lock").touch()
+    with owner._lock("live"), owner._lock("finishing"):
+        reader = JobRunner(path, logging.getLogger(__name__))
+        try:
+            assert reader.records("live")[0]["status"] == "running"
+            for key in ("live", "finishing", "unrelated"):
+                assert (tmp_path / f"jobs.db.{key}.lock").exists()
+            for key in terminal:
+                assert not (tmp_path / f"jobs.db.{key}.lock").exists()
+        finally:
+            reader.close()
+    owner.close()
 
 
 def _report_trial(job: Worker):
