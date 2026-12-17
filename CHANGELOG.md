@@ -143,6 +143,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- FastWorker's `train_model_task` uses `horizon` and `frequency` for forecasting
+  and rejects these options for other tasks (#24).
 - `missingness_proxy` and `target_proxy` leakage findings now use
   severity-appropriate wording: warnings say the column "strongly separates
   the target" instead of "separates the target almost perfectly", which is

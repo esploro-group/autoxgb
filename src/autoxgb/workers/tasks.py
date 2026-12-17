@@ -35,11 +35,11 @@ def train_model_task(
         dataset_path: Path to the dataset file
         target_column: Name of the target column
         task_type: Task type (auto, classification, regression, forecasting)
-        timestamp_column: For time series tasks
-        n_trials: Number of Optuna trials
-        test_size: Train/test split ratio
-        horizon: Forecast horizon for time series
-        frequency: Time series frequency
+        timestamp_column: Required for forecasting, otherwise enables walk-forward validation
+        n_trials: Number of Optuna trials for classification or regression
+        test_size: Holdout fraction for classification or regression
+        horizon: Steps ahead for forecasting (default 7)
+        frequency: Data frequency for forecasting (default "D" for daily)
         output_dir: Where to save the model
 
     Returns:
@@ -53,8 +53,6 @@ def train_model_task(
     else:
         raise ValueError(f"Unsupported file format: {dataset_path}")
 
-    # Prepare features and target
-    X = df.drop(columns=[target_column])
     y = df[target_column]
 
     # Determine task if auto
@@ -64,12 +62,28 @@ def train_model_task(
         else:
             task_type = "regression"
 
-    # Initialize trainer
-    # A timestamp column, when given, switches on walk-forward validation.
     trainer = AutoXGBTrainer(task=task_type, n_trials=n_trials, time_column=timestamp_column)
-
-    # Train model (test_size is a fit() argument, not a constructor one)
-    trainer.fit(X, y, test_size=test_size)
+    if task_type == "forecasting":
+        if timestamp_column is None or timestamp_column == target_column:
+            raise ValueError("Forecasting requires a timestamp_column distinct from target_column")
+        if timestamp_column not in df.columns:
+            raise ValueError(
+                f"timestamp_column {timestamp_column!r} not found. Available columns: {list(df.columns)}"
+            )
+        if horizon is not None and horizon < 1:
+            raise ValueError("horizon must be positive")
+        trainer.fit_temporal(
+            data=df,
+            timestamp_col=timestamp_column,
+            target_col=target_column,
+            horizon=7 if horizon is None else horizon,
+            frequency="D" if frequency is None else frequency,
+        )
+    else:
+        if horizon is not None or frequency is not None:
+            raise ValueError("horizon and frequency require task_type='forecasting'")
+        X = df.drop(columns=[target_column])
+        trainer.fit(X, y, test_size=test_size)
 
     # Get metrics
     metrics = trainer.training_metrics
