@@ -275,7 +275,7 @@ class HolidayCalendar:
                 date = date.to_timestamp()
 
             # Find last holiday
-            max_days = 0
+            closest_days = None
             current_date = date.date() if isinstance(date, (datetime, pd.Timestamp)) else date
 
             for holiday_date in self._holiday_dates:
@@ -286,10 +286,10 @@ class HolidayCalendar:
                 )
                 if hol_date < current_date:
                     days = (current_date - hol_date).days
-                    if days > max_days:
-                        max_days = days
+                    if closest_days is None or days < closest_days:
+                        closest_days = days
 
-            days_since[i] = max_days
+            days_since[i] = closest_days if closest_days is not None else 0
 
         return days_since
 
