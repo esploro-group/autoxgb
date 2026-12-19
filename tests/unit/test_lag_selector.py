@@ -200,6 +200,33 @@ class TestAutoLagSelector:
         # Should have at least min_lags selected
         assert len(selector.selected_lags_) >= 2
 
+    def test_min_lags_preserves_selected_lags(self):
+        data = np.random.default_rng(42).normal(size=100)
+        original = AutoLagSelector(seasonal_period=10).fit(data).selected_lags_
+        minimum = len(original) + 2
+        selector = AutoLagSelector(seasonal_period=10, min_lags=minimum).fit(data)
+
+        assert {10, 20, 30}.issubset(original)
+        assert len(selector.selected_lags_) == minimum
+        assert set(original).issubset(selector.selected_lags_)
+        missing = [lag for lag in range(1, minimum + 1) if lag not in original]
+        assert selector.selected_lags_ == sorted(original + missing[:2])
+
+    @pytest.mark.parametrize(
+        "options, expected",
+        [
+            ({}, [1, 2]),
+            ({"seasonal_period": 5}, [1, 2, 5]),
+            ({"seasonal_period": 5, "max_lags": 1}, [1]),
+            ({"seasonal_period": 5, "max_lags": 4}, [1, 2]),
+            ({"seasonal_period": 5, "min_lags": 4}, [1, 2, 3, 5]),
+            ({"seasonal_period": 5, "max_lags": 3, "min_lags": 4}, [1, 2, 3]),
+        ],
+    )
+    def test_short_series_lag_selection(self, options, expected):
+        selector = AutoLagSelector(**options).fit(np.arange(10.0))
+        assert selector.selected_lags_ == expected
+
     def test_numpy_array_input(self):
         """Test fitting with numpy array."""
         np.random.seed(42)

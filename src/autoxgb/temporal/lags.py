@@ -74,11 +74,17 @@ class AutoLagSelector:
 
         if len(data) < 15:  # Need at least 15 points for reliable ACF/PACF
             # For very short series, use simple default lags
-            self.selected_lags_ = [1]
-            if len(data) > 2:
-                self.selected_lags_.append(2)
-            if len(data) > 4 and self.seasonal_period and self.seasonal_period < len(data):
-                self.selected_lags_.append(self.seasonal_period)
+            defaults = [1]
+            if len(data) > 2 and self.max_lags >= 2:
+                defaults.append(2)
+            if (
+                len(data) > 4
+                and self.seasonal_period
+                and self.seasonal_period < len(data)
+                and self.seasonal_period <= self.max_lags
+            ):
+                defaults.append(self.seasonal_period)
+            self.selected_lags_ = self._ensure_min_lags(defaults)
             self.is_fitted_ = True
             return self
 
@@ -98,12 +104,19 @@ class AutoLagSelector:
             pacf_lags = self._select_from_pacf()
             self.selected_lags_ = sorted(list(set(acf_lags + pacf_lags)))
 
-        # Ensure minimum lags
-        if len(self.selected_lags_) < self.min_lags:
-            self.selected_lags_ = list(range(1, self.min_lags + 1))
-
+        self.selected_lags_ = self._ensure_min_lags(self.selected_lags_)
         self.is_fitted_ = True
         return self
+
+    def _ensure_min_lags(self, lags: List[int]) -> List[int]:
+        """Keep selected lags and fill any shortfall with the smallest missing lags."""
+        selected = set(lags)
+        minimum = min(self.min_lags, self.max_lags)
+        for lag in range(1, minimum + 1):
+            if len(selected) >= minimum:
+                break
+            selected.add(lag)
+        return sorted(selected)
 
     def _auto_select_lags(self) -> List[int]:
         """Automatically select lags using combined ACF/PACF strategy."""
