@@ -425,3 +425,77 @@ class TestTemporalMetrics:
         assert "r2" in result
         # R² should be between -inf and 1 (can be negative for poor models)
         assert result["r2"] <= 1.0
+
+
+class TestTemporalMetricsListInputs:
+    """List inputs give the same results as array and Series inputs."""
+
+    y_true = [100.0, 200.0, 400.0]
+    y_pred = [110.0, 200.0, 400.0]
+    y_train = [80.0, 90.0, 100.0, 110.0]
+
+    def test_mape_list_input(self):
+        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(
+            100 * (0.1 / 3)
+        )
+
+    @pytest.mark.parametrize(
+        "metric",
+        ["smape", "mape", "forecast_bias"],
+    )
+    def test_pair_metrics_agree_across_input_types(self, metric):
+        func = getattr(TemporalMetrics, metric)
+        expected = func(np.array(self.y_true), np.array(self.y_pred))
+        assert func(self.y_true, self.y_pred) == pytest.approx(expected)
+        assert func(pd.Series(self.y_true), pd.Series(self.y_pred)) == pytest.approx(
+            expected
+        )
+
+    @pytest.mark.parametrize("metric", ["mase", "rmsse"])
+    def test_scaled_metrics_agree_across_input_types(self, metric):
+        func = getattr(TemporalMetrics, metric)
+        expected = func(
+            np.array(self.y_true), np.array(self.y_pred), np.array(self.y_train)
+        )
+        assert func(self.y_true, self.y_pred, self.y_train) == pytest.approx(expected)
+        assert func(
+            pd.Series(self.y_true), pd.Series(self.y_pred), pd.Series(self.y_train)
+        ) == pytest.approx(expected)
+
+    def test_prediction_interval_coverage_list_input(self):
+        coverage = TemporalMetrics.prediction_interval_coverage(
+            self.y_true, [90.0, 190.0, 390.0], [120.0, 210.0, 410.0]
+        )
+        assert coverage == 100.0
+
+    def test_calculate_all_list_input(self):
+        result = TemporalMetrics().calculate_all(
+            self.y_true,
+            self.y_pred,
+            y_train=self.y_train,
+            lower_bound=[90.0, 190.0, 390.0],
+            upper_bound=[120.0, 210.0, 410.0],
+        )
+        assert result["mape"] == pytest.approx(100 * (0.1 / 3))
+        assert result["interval_coverage"] == 100.0
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda: TemporalMetrics.smape([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.mape([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.forecast_bias([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.mase([1.0, 2.0], [1.0], [1.0, 2.0]),
+            lambda: TemporalMetrics.rmsse([1.0, 2.0], [1.0], [1.0, 2.0]),
+            lambda: TemporalMetrics().calculate_all([1.0, 2.0], [1.0]),
+        ],
+    )
+    def test_mismatched_lengths_raise(self, call):
+        with pytest.raises(ValueError, match="different lengths"):
+            call()
+
+    def test_mismatched_interval_lengths_raise(self):
+        with pytest.raises(ValueError, match="different lengths"):
+            TemporalMetrics.prediction_interval_coverage(
+                [1.0, 2.0], [0.0, 1.0], [2.0]
+            )
