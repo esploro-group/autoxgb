@@ -159,6 +159,8 @@ package and the command stay `autoxgb`.
   (all integer and float widths, including nullable `Int*`/`Float*`), not only
   `int64`, `int32`, `float64` and `float32`, so encoding no longer depends on how a
   column was stored (#192).
+- `AutoEncoder.transform`, `predict` and `predict_proba` now list all missing input
+  columns before scoring, matching `monitor`. Extra columns are still ignored (#190).
 - `AutoXGBTrainer` now rejects invalid `task`, `n_trials` and `test_size` values before
   training. A non-positive test fraction no longer creates a one-row or one-period
   holdout on time-ordered data (#188).
@@ -181,6 +183,8 @@ package and the command stay `autoxgb`.
 - `TemporalMetrics` converts list inputs to arrays like array and Series inputs,
   so `mape` no longer returns a wrong value and the other metrics no longer
   crash on lists; mismatched `y_true`/`y_pred` lengths raise `ValueError` (#178).
+- `AutoLagSelector` preserves selected lags when filling `min_lags` and respects `max_lags`
+  on short series (#180).
 - `HolidayCalendar` raises `ValueError` naming the country for an unsupported country
   code instead of silently using US holidays. Without the `holidays` package only `"US"`
   falls back to the built-in US holidays; other countries raise an error saying to

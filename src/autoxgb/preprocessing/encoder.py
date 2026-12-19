@@ -181,24 +181,29 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
 
         Returns:
             X_transformed: Encoded features
+
+        Raises:
+            ValueError: If the encoder is unfitted or any fitted columns are absent.
         """
         if not self.encoders_ and not self.scalers_:
             raise ValueError("Encoder not fitted. Call fit() first.")
+
+        required = self.numerical_cols_ + self.categorical_cols_
+        missing = [col for col in required if col not in X.columns]
+        if missing:
+            raise ValueError(f"Missing model inputs: {missing}")
 
         X = X.copy()
         result_parts = []
 
         # Handle missing values
         if self.handle_missing:
-            for col in self.categorical_cols_ + self.numerical_cols_:
-                if col in self.imputers_ and col in X.columns:
+            for col in required:
+                if col in self.imputers_:
                     X[col] = np.asarray(self.imputers_[col].transform(X[[col]])).ravel()
 
         # Transform categorical columns
         for col in self.categorical_cols_:
-            if col not in X.columns:
-                continue
-
             encoder_info = self.encoders_.get(col)
             if not encoder_info:
                 continue
@@ -221,9 +226,6 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
 
         # Transform numerical columns
         for col in self.numerical_cols_:
-            if col not in X.columns:
-                continue
-
             scaler = self.scalers_.get(col)
             if scaler:
                 scaled = scaler.transform(X[[col]])

@@ -181,6 +181,23 @@ def test_autoencoder_transform_unseen_data():
     assert len(X_test_encoded) == len(df_test)
 
 
+def test_transform_lists_all_missing_inputs():
+    frame = pd.DataFrame({"city": ["A", "B"], "age": [20, 30], "amount": [1.0, 2.0]})
+    encoder = AutoEncoder().fit(frame)
+
+    with pytest.raises(ValueError) as exc:
+        encoder.transform(frame[["amount"]])
+    assert str(exc.value) == "Missing model inputs: ['age', 'city']"
+
+
+def test_transform_ignores_extra_columns():
+    frame = pd.DataFrame({"city": ["A", "B"], "age": [20, 30]})
+    encoder = AutoEncoder().fit(frame)
+
+    expected = encoder.transform(frame)
+    pd.testing.assert_frame_equal(encoder.transform(frame.assign(extra=1)), expected)
+
+
 def test_autoencoder_scaling_strategies():
     """Test different numerical scaling strategies."""
     df = pd.DataFrame(

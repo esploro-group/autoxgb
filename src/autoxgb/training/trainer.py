@@ -1101,11 +1101,6 @@ class AutoXGBTrainer:
             raise ValueError("No stability reference saved. Please retrain the tabular model.")
         if X.empty:
             raise ValueError("Cannot monitor an empty sample")
-        if self.preprocessor is not None:
-            required = self.preprocessor.numerical_cols_ + self.preprocessor.categorical_cols_
-            missing = [col for col in required if col not in X]
-            if missing:
-                raise ValueError(f"Missing model inputs: {missing}")
         scores = self._stability_scores(self._encode(X))
         return stability_report(self.stability_reference, X, scores)
 
