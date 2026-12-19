@@ -155,6 +155,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `ModelRegistry.compare_models` computes a metric difference when either version's
+  value is zero, and returns `None` only for missing or non-numeric values; the
+  percentage change stays `None` when the first value is zero (#198).
 - `AutoEncoder` applies its low-cardinality categorical rule to every numeric dtype
   (all integer and float widths, including nullable `Int*`/`Float*`), not only
   `int64`, `int32`, `float64` and `float32`, so encoding no longer depends on how a
