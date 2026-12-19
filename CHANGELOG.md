@@ -19,6 +19,7 @@ package and the command stay `autoxgb`.
   experiments as interrupted. Stop the old server before upgrading.
 
 ### Added
+- Flag experiments whose ledger hash chain is broken in `list_experiments(include_status=True)` and `list_governed_experiments` (#155).
 - `profile_dataset` reports date ranges, unparseable counts and 75th/80th percentile
   timestamps for likely time columns (#144).
 - The governed MCP tool `list_governed_experiments` now shows each experiment's
