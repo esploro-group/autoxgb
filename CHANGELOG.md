@@ -19,6 +19,8 @@ package and the command stay `autoxgb`.
   experiments as interrupted. Stop the old server before upgrading.
 
 ### Added
+- Governed experiment ledgers record each Optuna trial's sampled parameters, objective
+  value and state; experiment reports include finite completed trial score summaries (#128).
 - `profile_dataset` reports date ranges, unparseable counts and 75th/80th percentile
   timestamps for likely time columns (#144).
 - The governed MCP tool `list_governed_experiments` now shows each experiment's
@@ -156,6 +158,20 @@ package and the command stay `autoxgb`.
 - `TemporalMetrics` converts list inputs to arrays like array and Series inputs,
   so `mape` no longer returns a wrong value and the other metrics no longer
   crash on lists; mismatched `y_true`/`y_pred` lengths raise `ValueError` (#178).
+- `AutoEncoder` now fills categorical `None` and `NaN` with the training mode before
+  fitting and applying encoders, avoiding unused one-hot columns (#186).
+- **Domain templates advertised settings that training never used** (#12). Templates no
+  longer declare hyperparameters or compliance checks: `scale_pos_weight` and the other
+  "recommended" values never reached XGBoost, and most checks reported a pass without
+  testing anything. `get_hyperparameters()` and `check_compliance()` now raise
+  `NotImplementedError`, and a custom template that sets `recommended_hyperparameters`
+  or `compliance_checks` raises `ValueError`. The column-name checks that did read the
+  data (protected attributes for credit scoring, direct identifiers for healthcare and
+  retail churn) are now `sensitive_columns` warnings in `validate_data`, which training
+  records in `template_validation`. `evaluation_metrics` lists only metrics training
+  reports (unknown names raise `ValueError`); `Workspace.train` copies them from the
+  holdout metrics into `template_metrics` in `meta.json`, and the model card shows them.
+  Template descriptions no longer claim regulatory or HIPAA compliance.
 - Multiplicative STL decomposition fits on the log scale and returns positive
   seasonal factors instead of additive components; non-positive data is rejected (#176).
 - `HolidayCalendar` raises `ValueError` naming the country for an unsupported country
