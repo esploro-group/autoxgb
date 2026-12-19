@@ -193,8 +193,10 @@ def create_server(
     @_log_tool
     def list_domain_templates() -> list[dict[str, Any]]:
         """List domain templates (e.g. finance_credit_scoring, finance_fraud_detection)
-        with their required/optional feature names. Pass a template name to train_model
-        to apply its feature engineering."""
+        with their required/optional feature names, the column names they flag as
+        sensitive, their headline metrics and any alert budget. Pass a template name to
+        train_model to check the data and apply its feature engineering; templates do
+        not set hyperparameters."""
         return list_templates()
 
     @mcp.tool(annotations=WRITES)

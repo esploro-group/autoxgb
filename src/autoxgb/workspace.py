@@ -209,10 +209,12 @@ class Workspace:
             raise WorkspaceError(f"Entity column {entity_column!r} not found")
 
         template_report = None
+        template_metric_names: list[str] = []
         alert_budget = None
         if template:
             tpl = _get_template(template)
             alert_budget = getattr(tpl, "alert_budget", None)
+            template_metric_names = list(getattr(tpl, "evaluation_metrics", []))
             # Keep IDs out of derived features as well as the encoder.
             ids = X.pop(entity_column) if entity_column is not None else None
             template_report = tpl.validate_data(X)
@@ -271,6 +273,7 @@ class Workspace:
             )
 
         shap_top = self._shap_importance(trainer, X, top_k=20)
+        metrics = trainer.training_metrics or {}
 
         meta = {
             "model_id": model_id,
@@ -294,6 +297,12 @@ class Workspace:
             "optimisation_metric": trainer.optimisation_metric,
             "validation": trainer.validation_summary(),
             "metrics": trainer.training_metrics,
+            # The template's headline metrics, copied from the holdout metrics above.
+            "template_metrics": (
+                {name: metrics[name] for name in template_metric_names if name in metrics}
+                if template
+                else None
+            ),
             "walk_forward": trainer.walk_forward_results,
             "best_params": trainer.best_params,
             "shap_importance": shap_top,
@@ -597,6 +606,14 @@ class Workspace:
         card.add_performance_metrics(
             meta.get("metrics") or {}, dataset=val.get("holdout_label", "holdout")
         )
+        if meta.get("template_metrics"):
+            card.add_performance_metrics(
+                meta["template_metrics"],
+                dataset=(
+                    f"{val.get('holdout_label', 'holdout')}, "
+                    f"headline metrics of template `{meta['template']}`"
+                ),
+            )
         wf = meta.get("walk_forward")
         if wf:
             card.add_performance_metrics(
@@ -702,6 +719,9 @@ def list_templates() -> list[dict[str, Any]]:
                 "description": t.description,
                 "required_features": t.required_features,
                 "optional_features": t.optional_features,
+                "sensitive_columns": t.sensitive_columns,
+                "evaluation_metrics": t.evaluation_metrics,
+                "alert_budget": t.alert_budget,
             }
         )
     return out

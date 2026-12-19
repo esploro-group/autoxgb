@@ -2,20 +2,64 @@
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Union
+from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
+
+
+# Metric names a template may list in ``evaluation_metrics``: keys that
+# ``AutoXGBTrainer`` reports in ``training_metrics``. Binary classification adds
+# the ranking metrics (Gini, KS, Brier, alert budgets); regression the error metrics.
+REPORTED_METRICS = frozenset(
+    {
+        "accuracy",
+        "precision",
+        "recall",
+        "f1_score",
+        "roc_auc",
+        "log_loss",
+        "gini_coefficient",
+        "ks_statistic",
+        "brier_score",
+        *(f"{kind}_at_{pct}pct" for kind in ("precision", "recall") for pct in (1, 2, 5)),
+        "mae",
+        "mse",
+        "rmse",
+        "r2_score",
+        "mape",
+    }
+)
+
+# Settings older templates declared but training never applied (#12).
+_UNAPPLIED = {
+    "recommended_hyperparameters": (
+        "training does not apply template hyperparameters; Optuna searches them"
+    ),
+    "compliance_checks": (
+        "templates do not run compliance checks; list sensitive column names in "
+        "`sensitive_columns` to have them flagged by validate_data"
+    ),
+}
 
 
 class DomainTemplate(ABC):
     """Base class for domain-specific ML templates.
 
-    Templates provide:
-    - Feature engineering pipelines
-    - Domain-specific metrics
-    - Compliance checks
-    - Recommended hyperparameters
+    When ``Workspace.train`` is given a template, the template:
+
+    - checks the data for its required and optional columns (``validate_data``);
+    - flags columns named in ``sensitive_columns`` (for example protected
+      attributes or direct identifiers) as warnings in that validation;
+    - adds domain features (``engineer_features``), at training and prediction time;
+    - names the headline metrics (``evaluation_metrics``) copied from the
+      holdout metrics into ``template_metrics`` in the model metadata;
+    - optionally sets ``alert_budget``, the share of training rows used to pick a
+      binary operating threshold.
+
+    Templates do not set hyperparameters or run compliance checks.
     """
+
+    alert_budget: Optional[float] = None
 
     def __init__(
         self,
@@ -31,6 +75,11 @@ class DomainTemplate(ABC):
             domain: Industry domain (e.g., 'finance', 'retail')
             use_case: Specific use case (e.g., 'credit_scoring')
             description: Template description
+
+        Raises:
+            ValueError: If ``evaluation_metrics`` names a metric that training
+                does not report, or the template sets a field that training
+                would ignore (``recommended_hyperparameters``, ``compliance_checks``).
         """
         self.template_name = template_name
         self.domain = domain
@@ -38,27 +87,36 @@ class DomainTemplate(ABC):
         self.description = description
 
         # Template configuration
-        self.feature_engineering_steps: List[Callable] = []
-        self.recommended_hyperparameters: Dict[str, Any] = {}
         self.evaluation_metrics: List[str] = []
-        self.compliance_checks: List[str] = []
         self.required_features: List[str] = []
         self.optional_features: List[str] = []
+        self.sensitive_columns: List[str] = []
 
         # Initialize template-specific settings
         self._configure()
+        self._check_configuration()
+
+    def _check_configuration(self) -> None:
+        """Reject settings that training would silently ignore."""
+        for attr, reason in _UNAPPLIED.items():
+            if getattr(self, attr, None):
+                raise ValueError(f"Template {self.template_name!r} sets {attr}, but {reason}.")
+        unknown = [m for m in self.evaluation_metrics if m not in REPORTED_METRICS]
+        if unknown:
+            raise ValueError(
+                f"Template {self.template_name!r} lists evaluation metrics that training does "
+                f"not report: {', '.join(unknown)}. Use names from REPORTED_METRICS."
+            )
 
     @abstractmethod
     def _configure(self) -> None:
         """Configure template-specific settings.
 
         This method should set:
-        - feature_engineering_steps
-        - recommended_hyperparameters
-        - evaluation_metrics
-        - compliance_checks
         - required_features
         - optional_features
+        - evaluation_metrics (names from ``REPORTED_METRICS``)
+        - sensitive_columns (optional)
         """
         pass
 
@@ -89,6 +147,7 @@ class DomainTemplate(ABC):
             "warnings": [],
             "missing_required": [],
             "missing_optional": [],
+            "sensitive_columns": [],
         }
 
         # Check required features
@@ -104,76 +163,46 @@ class DomainTemplate(ABC):
             results["warnings"].append(f"Missing optional features: {', '.join(missing_optional)}")
             results["missing_optional"] = list(missing_optional)
 
+        sensitive = [col for col in self.sensitive_columns if col in data.columns]
+        if sensitive:
+            results["warnings"].append(
+                f"Columns this template flags as sensitive: {', '.join(sensitive)}. "
+                "They are used as features unless you drop them; review before use."
+            )
+            results["sensitive_columns"] = sensitive
+
         return results
 
     def get_hyperparameters(self) -> Dict[str, Any]:
-        """Get recommended hyperparameters for this domain.
+        """Removed: templates do not set hyperparameters.
 
-        Returns:
-            Dictionary of hyperparameter recommendations
+        Raises:
+            NotImplementedError: Always. Training searches hyperparameters with Optuna.
         """
-        return self.recommended_hyperparameters.copy()
+        raise NotImplementedError(
+            "Domain templates do not set hyperparameters; training searches them with "
+            "Optuna and records the chosen values in best_params."
+        )
 
     def get_evaluation_metrics(self) -> List[str]:
-        """Get domain-specific evaluation metrics.
+        """Get the headline metrics for this domain.
 
         Returns:
-            List of metric names
+            Names of metrics that training reports (see ``REPORTED_METRICS``)
         """
         return self.evaluation_metrics.copy()
 
     def check_compliance(self, model: Any, data: pd.DataFrame) -> Dict[str, Any]:
-        """Run domain-specific compliance checks.
+        """Removed: templates do not run compliance checks.
 
-        Args:
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Compliance check results
+        Raises:
+            NotImplementedError: Always. Use ``validate_data`` for the sensitive-column
+                flags, and ``autoxgb.reporting.BiasAnalyzer`` for group metrics.
         """
-        results: Dict[str, Any] = {
-            "compliant": True,
-            "checks": [],
-            "violations": [],
-            "warnings": [],
-        }
-
-        for check in self.compliance_checks:
-            check_result = self._run_compliance_check(check, model, data)
-            results["checks"].append(check_result)
-
-            if not check_result["passed"]:
-                results["compliant"] = False
-                results["violations"].append(check_result)
-            elif check_result.get("warning"):
-                results["warnings"].append(check_result)
-
-        return results
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> Dict[str, Any]:
-        """Run a specific compliance check.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        # Base implementation - subclasses should override for specific checks
-        return {
-            "check": check_name,
-            "passed": True,
-            "message": f"Check '{check_name}' not implemented",
-            "warning": True,
-        }
+        raise NotImplementedError(
+            "Domain templates do not run compliance checks. validate_data() flags "
+            "sensitive columns; use autoxgb.reporting.BiasAnalyzer for group metrics."
+        )
 
     def get_template_info(self) -> Dict[str, Any]:
         """Get template information.
@@ -189,8 +218,8 @@ class DomainTemplate(ABC):
             "required_features": self.required_features,
             "optional_features": self.optional_features,
             "evaluation_metrics": self.evaluation_metrics,
-            "compliance_checks": self.compliance_checks,
-            "hyperparameters": self.recommended_hyperparameters,
+            "sensitive_columns": self.sensitive_columns,
+            "alert_budget": self.alert_budget,
         }
 
     def generate_report(self) -> str:
@@ -216,12 +245,14 @@ class DomainTemplate(ABC):
 ## Evaluation Metrics
 {self._format_list(info['evaluation_metrics'])}
 
-## Compliance Checks
-{self._format_list(info['compliance_checks'])}
-
-## Recommended Hyperparameters
-{self._format_dict(info['hyperparameters'])}
+## Sensitive Columns (flagged when present)
+{self._format_list(info['sensitive_columns'])}
 """
+        if info["alert_budget"] is not None:
+            report += (
+                f"\n## Alert Budget\n{info['alert_budget']:.0%} of training rows set the "
+                "binary operating threshold\n"
+            )
         return report
 
     def _format_list(self, items: List[str]) -> str:
@@ -229,12 +260,6 @@ class DomainTemplate(ABC):
         if not items:
             return "- None"
         return "\n".join(f"- {item}" for item in items)
-
-    def _format_dict(self, items: Dict[str, Any]) -> str:
-        """Format dictionary as markdown."""
-        if not items:
-            return "- None"
-        return "\n".join(f"- **{key}**: {value}" for key, value in items.items())
 
     def save_report(self, output_path: Union[str, Path]) -> Path:
         """Save template report to file.

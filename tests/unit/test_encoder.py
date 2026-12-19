@@ -58,6 +58,50 @@ def test_autoencoder_handles_missing_values():
     assert not X_encoded.isnull().any().any()
 
 
+def test_categorical_missing_values_use_training_mode():
+    train = pd.DataFrame({"cat": ["A", "B", np.nan, "A"]})
+    encoder = AutoEncoder()
+    encoded = encoder.fit_transform(train)
+    with_none = AutoEncoder().fit_transform(pd.DataFrame({"cat": ["A", "B", None, "A"]}))
+
+    pd.testing.assert_frame_equal(encoded, with_none)
+    assert encoded.sum().to_dict() == {"cat_A": 3, "cat_B": 1}
+
+    # B is most frequent in this batch, but missing rows must still map to A.
+    batch = pd.DataFrame({"cat": [None, np.nan, "B", "B"]})
+    expected = pd.DataFrame({"cat_A": [1.0, 1.0, 0.0, 0.0], "cat_B": [0.0, 0.0, 1.0, 1.0]})
+    pd.testing.assert_frame_equal(encoder.transform(batch), expected)
+
+
+def test_all_missing_categorical_column_is_retained():
+    train = pd.DataFrame({"cat": [None, np.nan]}, dtype=object)
+    encoder = AutoEncoder()
+    encoded = encoder.fit_transform(train)
+
+    assert encoded.shape == (2, 1)
+    assert (encoded.iloc[:, 0] == 1).all()
+    pd.testing.assert_frame_equal(encoder.transform(train), encoded)
+
+
+def test_label_encoder_fits_only_imputed_categories():
+    train = pd.DataFrame({"cat": ["A", "B", None, np.nan, "A"]})
+    encoder = AutoEncoder(categorical_strategy="label")
+    encoded = encoder.fit_transform(train)
+
+    assert encoder.encoders_["cat"]["encoder"].classes_.tolist() == ["A", "B"]
+    assert encoded["cat"].tolist() == [0, 1, 0, 0, 0]
+
+
+def test_target_encoder_includes_imputed_rows_in_training_mean():
+    train = pd.DataFrame({"cat": ["A", "B", np.nan, "A"]})
+    y = pd.Series([0, 5, 3, 0], name="target")
+    encoder = AutoEncoder(categorical_strategy="target")
+
+    encoded = encoder.fit_transform(train, y)
+
+    assert encoded["cat"].tolist() == [1.0, 5.0, 1.0, 1.0]
+
+
 def test_autoencoder_onehot_encoding():
     """Test one-hot encoding strategy."""
     df = pd.DataFrame(

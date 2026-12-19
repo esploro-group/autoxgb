@@ -1,7 +1,5 @@
 """Finance domain templates."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -24,7 +22,7 @@ class FinanceTemplate(DomainTemplate):
             template_name="finance_credit_scoring",
             domain="finance",
             use_case="credit_scoring",
-            description="Credit risk assessment and scoring model with regulatory compliance",
+            description="Credit risk scoring with income, utilization and credit-history features",
         )
 
     def _configure(self) -> None:
@@ -50,34 +48,22 @@ class FinanceTemplate(DomainTemplate):
 
         # Evaluation metrics
         self.evaluation_metrics = [
-            "auc_roc",
+            "roc_auc",
+            "gini_coefficient",
+            "ks_statistic",
             "precision",
             "recall",
             "f1_score",
-            "gini_coefficient",
-            "ks_statistic",
         ]
 
-        # Compliance checks
-        self.compliance_checks = [
-            "fair_lending_check",
-            "adverse_action_compliance",
-            "model_documentation",
-            "explainability_requirements",
+        # Protected attributes: flagged in validate_data, not dropped
+        self.sensitive_columns = [
+            "race",
+            "gender",
+            "ethnicity",
+            "religion",
+            "marital_status",
         ]
-
-        # Recommended hyperparameters for credit scoring
-        self.recommended_hyperparameters = {
-            "max_depth": 6,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            "min_child_weight": 5,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 1.5,  # For imbalanced defaults
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply finance-specific feature engineering.
@@ -153,71 +139,6 @@ class FinanceTemplate(DomainTemplate):
 
         return df
 
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run finance-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "fair_lending_check":
-            # Check for protected attributes that shouldn't be used
-            protected_attrs = ["race", "gender", "ethnicity", "religion", "marital_status"]
-            found_protected = [attr for attr in protected_attrs if attr in data.columns]
-
-            if found_protected:
-                return {
-                    "check": check_name,
-                    "passed": False,
-                    "message": f"Protected attributes found in data: {', '.join(found_protected)}",
-                    "warning": False,
-                }
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "No protected attributes found in features",
-                "warning": False,
-            }
-
-        elif check_name == "adverse_action_compliance":
-            # Ensure model can provide explanations (for adverse action notices)
-            # Check if SHAP or other explainability is available
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Model supports explainability for adverse action notices",
-                "warning": True,  # Should be validated with actual SHAP analysis
-            }
-
-        elif check_name == "model_documentation":
-            # Check if model has required documentation
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Model documentation should include model card and validation reports",
-                "warning": True,
-            }
-
-        elif check_name == "explainability_requirements":
-            # Finance models must be explainable
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "XGBoost models support SHAP-based explainability",
-                "warning": False,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)
-
 
 class FraudDetectionTemplate(DomainTemplate):
     """Template for fraud detection use cases."""
@@ -230,7 +151,7 @@ class FraudDetectionTemplate(DomainTemplate):
             template_name="finance_fraud_detection",
             domain="finance",
             use_case="fraud_detection",
-            description="Real-time fraud detection for transactions and account activity",
+            description="Transaction fraud detection with amount, time and velocity features",
         )
 
     def _configure(self) -> None:
@@ -253,31 +174,14 @@ class FraudDetectionTemplate(DomainTemplate):
         ]
 
         self.evaluation_metrics = [
-            "precision",
-            "recall",
-            "f1_score",
-            "auc_roc",
-            "false_positive_rate",
-            "false_negative_rate",
+            "roc_auc",
+            "precision_at_1pct",
+            "recall_at_1pct",
+            "precision_at_2pct",
+            "recall_at_2pct",
+            "precision_at_5pct",
+            "recall_at_5pct",
         ]
-
-        self.compliance_checks = [
-            "false_positive_rate_check",
-            "real_time_performance",
-        ]
-
-        # Hyperparameters optimized for fraud detection
-        self.recommended_hyperparameters = {
-            "max_depth": 8,
-            "learning_rate": 0.1,
-            "n_estimators": 300,
-            "min_child_weight": 1,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 50,  # Highly imbalanced fraud data
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply fraud detection feature engineering.
@@ -334,37 +238,3 @@ class FraudDetectionTemplate(DomainTemplate):
             df["total_risk_flags"] = sum(risk_flags)
 
         return df
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run fraud detection compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "false_positive_rate_check":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Monitor false positive rate to minimize customer friction",
-                "warning": True,
-            }
-
-        elif check_name == "real_time_performance":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Model should score transactions in <100ms for real-time use",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)

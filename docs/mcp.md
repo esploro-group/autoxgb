@@ -13,7 +13,7 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | Tool | Kind | What it does |
 | --- | --- | --- |
 | `profile_dataset(path, target?)` | read | Shape, dtypes, missingness, duplicates, quality score, likely time columns and their date ranges, class balance or target distribution, suggested task |
-| `list_domain_templates()` | read | Domain templates (e.g. `finance_credit_scoring`, `finance_fraud_detection`) with required and optional features |
+| `list_domain_templates()` | read | Domain templates (e.g. `finance_credit_scoring`, `finance_fraud_detection`) with required and optional features, columns flagged as sensitive, headline metrics and any alert budget. Templates do not set hyperparameters |
 | `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | write | Starts a training job and returns a `job_id`. With `time_column`: expanding-window walk-forward tuning, `gap` rows embargoed between train and test, and an out-of-time holdout |
 | `get_job(job_id)` | read | `queued` / `running` / `cancelling` / `cancelled` / `interrupted` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, walk-forward summary and top SHAP features |
 | `list_jobs()` | read | Jobs in this workspace, most recent first |

@@ -117,8 +117,11 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         # Fit imputers for missing values
         if self.handle_missing:
             for col in self.categorical_cols_:
-                imputer = SimpleImputer(strategy="most_frequent")
-                imputer.fit(X[[col]])
+                # pd.NA makes the imputer recognise both None and NaN in object columns.
+                imputer = SimpleImputer(
+                    strategy="most_frequent", missing_values=pd.NA, keep_empty_features=True
+                )
+                X[col] = np.asarray(imputer.fit_transform(X[[col]])).ravel()
                 self.imputers_[col] = imputer
 
             for col in self.numerical_cols_:

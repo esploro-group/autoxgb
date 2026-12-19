@@ -114,7 +114,8 @@ class TemplateRegistry:
                     "description": template.description,
                     "required_features": len(template.required_features),
                     "optional_features": len(template.optional_features),
-                    "compliance_checks": len(template.compliance_checks),
+                    "evaluation_metrics": len(template.evaluation_metrics),
+                    "sensitive_columns": len(template.sensitive_columns),
                 }
             )
 
@@ -203,7 +204,8 @@ This catalog lists all available domain-specific templates in AutoXGBoost.
                 catalog += f"**Description:** {template.description}\n\n"
                 catalog += f"**Required Features:** {len(template.required_features)}\n\n"
                 catalog += f"**Optional Features:** {len(template.optional_features)}\n\n"
-                catalog += f"**Compliance Checks:** {len(template.compliance_checks)}\n\n"
+                metrics = ", ".join(template.evaluation_metrics) or "none"
+                catalog += f"**Headline Metrics:** {metrics}\n\n"
 
         return catalog
 

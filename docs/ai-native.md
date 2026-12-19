@@ -206,7 +206,6 @@ Related issues already open:
 - [#83](https://github.com/esploro-group/autoxgb/issues/83) Threat model for the Studio API and the MCP server
 - [#86](https://github.com/esploro-group/autoxgb/issues/86) Map autoxgb to SR 11-7, EU AI Act and other controls
 - [#19](https://github.com/esploro-group/autoxgb/issues/19) Domain review of the credit-scoring template and model card
-- [#12](https://github.com/esploro-group/autoxgb/issues/12) Domain templates define settings training never uses
 
 ## Non-goals
 
