@@ -155,6 +155,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `AutoXGBTrainer` now rejects invalid `task`, `n_trials` and `test_size` values before
+  training. A non-positive test fraction no longer creates a one-row or one-period
+  holdout on time-ordered data (#188).
 - `AutoEncoder` now fills categorical `None` and `NaN` with the training mode before
   fitting and applying encoders, avoiding unused one-hot columns (#186).
 - **Domain templates advertised settings that training never used** (#12). Templates no
