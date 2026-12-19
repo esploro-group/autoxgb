@@ -42,6 +42,42 @@ def test_autoencoder_detects_categorical_columns():
     assert "num_2" in encoder.numerical_cols_
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    ["int64", "int32", "int16", "int8", "uint8", "Int64", "float64", "float32", "Float64"],
+)
+def test_low_cardinality_numeric_columns_are_categorical_for_every_dtype(dtype):
+    """The same values classify the same however the column is stored."""
+    values = np.arange(300) % 3
+    df = pd.DataFrame({"x": pd.Series(values).astype(dtype), "n": np.arange(300.0)})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "x" in encoder.categorical_cols_
+    assert "n" in encoder.numerical_cols_
+
+
+def test_high_cardinality_int8_column_is_numerical():
+    """A narrow integer dtype does not make a high-cardinality column categorical."""
+    df = pd.DataFrame({"x": pd.Series(np.arange(300) % 120).astype("int8")})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "x" in encoder.numerical_cols_
+
+
+def test_bool_column_stays_numerical():
+    """bool is numeric to pandas but keeps its existing numerical treatment."""
+    df = pd.DataFrame({"flag": [True, False] * 150})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "flag" in encoder.numerical_cols_
+
+
 def test_autoencoder_handles_missing_values():
     """Test missing value imputation."""
     df = pd.DataFrame(

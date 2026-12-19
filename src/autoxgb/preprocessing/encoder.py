@@ -70,7 +70,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
                 or isinstance(dtype, pd.CategoricalDtype)
             ):
                 self.categorical_cols_.append(col)
-            elif X[col].dtype in ["int64", "int32", "float64", "float32"]:
+            elif pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype):
                 # Check if it's actually categorical (small number of unique values)
                 n_unique = X[col].nunique()
                 if n_unique < 10 and n_unique < len(X) * 0.05:
