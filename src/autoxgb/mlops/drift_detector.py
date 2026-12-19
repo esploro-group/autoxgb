@@ -27,8 +27,14 @@ class DriftDetector:
         baseline_data: Reference dataset to compare against
         baseline_predictions: Reference predictions (optional)
         significance_level: P-value threshold for drift detection (default: 0.05)
-        categorical_method: Method for categorical drift ('chi2' or 'psi')
+        categorical_method: Method for categorical drift ('chi2' or 'psi').
+            PSI flags drift above 0.10, the start of the moderate band.
         numerical_method: Method for numerical drift ('ks' or 'wasserstein')
+
+    Note:
+        PSI bands follow Siddiqi, *Credit Risk Scorecards* (Wiley, 2006):
+        below 0.10 indicates little change, 0.10 to 0.25 moderate change and
+        above 0.25 a significant shift.
 
     Example:
         >>> detector = DriftDetector(baseline_data=X_train)
@@ -249,8 +255,10 @@ class DriftDetector:
 
                 psi += (new_pct - baseline_pct) * np.log(new_pct / baseline_pct)
 
-            # PSI thresholds: <0.1 no drift, 0.1-0.2 moderate, >0.2 significant
-            drift_detected = psi > 0.1
+            # PSI bands (Siddiqi, Credit Risk Scorecards, Wiley 2006): <0.10
+            # little change, 0.10-0.25 moderate, >0.25 significant. Flag at
+            # the start of the moderate band.
+            drift_detected = psi > 0.10
             return drift_detected, None, psi
 
         else:

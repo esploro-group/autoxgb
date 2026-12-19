@@ -253,6 +253,8 @@ package and the command stay `autoxgb`.
   It now compares unequal sample sizes instead of silently reporting no drift.
 
 ### Changed
+- Categorical PSI in `DriftDetector` documents its 0.10 and 0.25 bands and is
+  pinned by a worked-example test (#29).
 - Label fold scores used for tuning in model cards, the CLI and Studio, and
   point readers to the out-of-time holdout for evaluation.
 - `fit_temporal` now scores the most recent walk-forward folds, so reported

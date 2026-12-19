@@ -182,6 +182,31 @@ def test_psi_method(sample_data):
     assert result["feature_drift"]["categorical_1"]["method"] == "psi"
 
 
+def test_psi_matches_worked_example():
+    """PSI matches the hand-computed example from issue #29."""
+    baseline = _categorical_frame({"A": 500, "B": 300, "C": 200})
+    new = _categorical_frame({"A": 300, "B": 300, "C": 400})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="psi")
+    feature = detector.detect_drift(new_data=new)["feature_drift"]["category"]
+
+    # Sum of (new - baseline) * ln(new / baseline) over the three buckets.
+    assert feature["statistic"] == pytest.approx(0.2408, abs=5e-5)
+    assert feature["drift_detected"]
+
+
+def test_psi_near_identical_distributions_reports_no_drift():
+    """Small share changes stay below the PSI alert threshold."""
+    baseline = _categorical_frame({"A": 500, "B": 300, "C": 200})
+    new = _categorical_frame({"A": 505, "B": 295, "C": 200})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="psi")
+    feature = detector.detect_drift(new_data=new)["feature_drift"]["category"]
+
+    assert feature["statistic"] < 0.01
+    assert not feature["drift_detected"]
+
+
 def test_prediction_drift_detection(sample_data):
     """Test prediction drift detection."""
     baseline_predictions = np.random.choice([0, 1], 1000, p=[0.5, 0.5])
