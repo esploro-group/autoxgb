@@ -36,6 +36,27 @@ class AutoLagSelector:
         seasonal_period: Optional[int] = None,
         include_seasonal_lags: bool = True,
     ):
+        # Validate lag parameters
+        if max_lags < 1:
+            raise ValueError("max_lags must be at least 1")
+
+        if min_lags < 1:
+            raise ValueError("min_lags must be at least 1")
+
+        if min_lags > max_lags:
+            raise ValueError("min_lags must not exceed max_lags")
+
+        if not 0 < significance_level < 1:
+            raise ValueError("significance_level must be between 0 and 1")
+
+        if seasonal_period is not None:
+            if (
+                isinstance(seasonal_period, bool)
+                or not isinstance(seasonal_period, (int, np.integer))
+                or seasonal_period < 2
+            ):
+                raise ValueError("seasonal_period must be an integer of at least 2")
+
         self.max_lags = max_lags
         self.method = method
         self.significance_level = significance_level
@@ -72,13 +93,29 @@ class AutoLagSelector:
         # PACF needs at least nlags + 1 points, so use len(data) // 2 for safety
         adjusted_max_lags = min(self.max_lags, max(1, len(data) // 2 - 1))
 
-        if len(data) < 15:  # Need at least 15 points for reliable ACF/PACF
-            # For very short series, use simple default lags
-            self.selected_lags_ = [1]
-            if len(data) > 2:
-                self.selected_lags_.append(2)
-            if len(data) > 4 and self.seasonal_period and self.seasonal_period < len(data):
+        if len(data) < 15:
+            # Respect minimum lags without exceeding available history
+            n_lags = min(
+                max(2, self.min_lags),
+                self.max_lags,
+                len(data) - 1,
+            )
+
+            self.selected_lags_ = list(range(1, n_lags + 1))
+
+            if (
+                len(data) > 4
+                and self.seasonal_period is not None
+                and self.seasonal_period < len(data)
+            ):
                 self.selected_lags_.append(self.seasonal_period)
+
+            self.selected_lags_ = sorted(set(self.selected_lags_))
+
+            assert all(
+                isinstance(lag, (int, np.integer)) and lag > 0 for lag in self.selected_lags_
+            ), "All selected lags must be positive integers"
+
             self.is_fitted_ = True
             return self
 
@@ -102,6 +139,10 @@ class AutoLagSelector:
         if len(self.selected_lags_) < self.min_lags:
             self.selected_lags_ = list(range(1, self.min_lags + 1))
 
+        assert all(isinstance(lag, (int, np.integer)) and lag > 0 for lag in self.selected_lags_), (
+            "All selected lags must be positive integers"
+        )
+
         self.is_fitted_ = True
         return self
 
@@ -124,6 +165,7 @@ class AutoLagSelector:
                 2 * self.seasonal_period,
                 3 * self.seasonal_period,
             ]
+
             seasonal_lags = [lag for lag in seasonal_lags if lag <= self.max_lags]
             selected.extend(seasonal_lags)
 
