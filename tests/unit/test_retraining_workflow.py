@@ -1,9 +1,12 @@
 """Validate retraining settings before the workflow checks its triggers."""
 
+from datetime import datetime, timedelta
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from autoxgb import AutoXGBTrainer
 from autoxgb.mlops import RetrainingWorkflow
 
 
@@ -92,3 +95,47 @@ def test_performance_trigger_averages_only_numeric_change_pcts():
 
     assert should_retrain is True
     assert "avg: 15.00%" in reason
+
+
+def _fake_fit(self, X, y, test_size=0.2):
+    self.training_metrics = {"accuracy": 1.0}
+    self.best_params = {}
+    return self
+
+
+def test_retrain_replay_uses_current_time(monkeypatch):
+    monkeypatch.setattr(AutoXGBTrainer, "fit", _fake_fit)
+    workflow = RetrainingWorkflow(
+        "credit",
+        retraining_strategy="schedule",
+        schedule_days=1,
+        min_retraining_interval_hours=2,
+    )
+    X = pd.DataFrame({"feature": [1.0, 2.0]})
+    y = pd.Series([0, 1])
+
+    first = datetime(2024, 1, 1, 9, 0)
+    assert workflow.should_retrain(current_time=first)[0] is True
+    workflow.retrain(X, y, current_time=first)
+
+    assert workflow.last_retraining_time == first
+    assert workflow.retraining_history[-1]["timestamp"] == first
+
+    assert workflow.should_retrain(current_time=first + timedelta(hours=1))[0] is False
+
+    should_retrain, reason = workflow.should_retrain(current_time=first + timedelta(days=2))
+    assert should_retrain is True
+    assert "Scheduled retraining" in reason
+
+
+def test_should_retrain_rejects_time_before_last_retraining(monkeypatch):
+    monkeypatch.setattr(AutoXGBTrainer, "fit", _fake_fit)
+    workflow = RetrainingWorkflow("credit", retraining_strategy="schedule")
+    X = pd.DataFrame({"feature": [1.0]})
+    y = pd.Series([0])
+
+    last = datetime(2024, 6, 1, 12, 0)
+    workflow.retrain(X, y, current_time=last)
+
+    with pytest.raises(ValueError, match="current_time"):
+        workflow.should_retrain(current_time=last - timedelta(hours=1))

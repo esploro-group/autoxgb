@@ -120,6 +120,11 @@ class RetrainingWorkflow:
 
         # Check minimum interval
         if self.last_retraining_time is not None:
+            if current_time < self.last_retraining_time:
+                raise ValueError(
+                    f"current_time ({current_time}) is earlier than the last retraining "
+                    f"time ({self.last_retraining_time})"
+                )
             hours_since_last = (current_time - self.last_retraining_time).total_seconds() / 3600
             if hours_since_last < self.min_retraining_interval_hours:
                 return (
@@ -173,6 +178,7 @@ class RetrainingWorkflow:
         test_size: float = 0.2,
         random_seed: int = 42,
         callback: Optional[Callable] = None,
+        current_time: Optional[datetime] = None,
     ) -> AutoXGBTrainer:
         """Execute model retraining.
 
@@ -184,6 +190,8 @@ class RetrainingWorkflow:
             test_size: Validation set size
             random_seed: Random seed for reproducibility
             callback: Optional callback function called after training
+            current_time: Timestamp recorded for this run, for replays
+                (defaults to now)
 
         Returns:
             Trained AutoXGBTrainer instance
@@ -201,10 +209,11 @@ class RetrainingWorkflow:
 
         end_time = datetime.now()
         training_duration = (end_time - start_time).total_seconds()
+        record_time = current_time if current_time is not None else end_time
 
         # Record retraining
         record = {
-            "timestamp": end_time,
+            "timestamp": record_time,
             "training_duration": training_duration,
             "n_samples": len(X_train),
             "n_features": len(X_train.columns),
@@ -215,7 +224,7 @@ class RetrainingWorkflow:
         }
 
         self.retraining_history.append(record)
-        self.last_retraining_time = end_time
+        self.last_retraining_time = record_time
 
         # Call callback if provided
         if callback:

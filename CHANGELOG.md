@@ -157,6 +157,10 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `RetrainingWorkflow.retrain` records the replayed `current_time` (when given)
+  as the retraining time and history timestamp, so a monitoring replay keeps
+  retraining on schedule; `should_retrain` raises when `current_time` goes
+  backwards instead of reporting negative hours (#201).
 - `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
   MAPE as negative trends. It rejects windows shorter than two periods and
   returns `None` for missing, non-numeric or non-finite values (#205).
