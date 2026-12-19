@@ -8,12 +8,18 @@ This module provides a simple file-based model registry:
 """
 
 import json
+import numbers
 import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 import pandas as pd
+
+
+def _is_number(value: Any) -> bool:
+    """Whether a metric value can be compared arithmetically."""
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
 class ModelRegistry:
@@ -275,7 +281,7 @@ class ModelRegistry:
         for metric in all_metrics:
             val1 = metrics1.get(metric)
             val2 = metrics2.get(metric)
-            comparable = isinstance(val1, (int, float)) and isinstance(val2, (int, float))
+            comparable = _is_number(val1) and _is_number(val2)
 
             comparison["metrics_comparison"][metric] = {
                 "version1": val1,
