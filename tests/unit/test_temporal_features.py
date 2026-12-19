@@ -286,7 +286,9 @@ class TestAutoTemporalFeatures:
             ("s", "s", 7),
         ],
     )
-    def test_intraday_frequency_aliases(self, alias, pandas_frequency, expected_period, monkeypatch):
+    def test_intraday_frequency_aliases(
+        self, alias, pandas_frequency, expected_period, monkeypatch
+    ):
         """Modern and legacy pandas aliases produce the same intraday features."""
         dates = pd.date_range("2024-01-01", periods=96, freq=pandas_frequency)
         df = pd.DataFrame({"ts": dates, "value": np.random.default_rng(42).normal(size=96)})
