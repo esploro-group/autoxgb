@@ -80,6 +80,11 @@ class AutoTemporalFeatures:
         """Use the legacy internal aliases for modern pandas frequencies."""
         return {"h": "H", "min": "T", "s": "S"}.get(self.frequency, self.frequency)
 
+    @property
+    def _intraday(self) -> bool:
+        """Whether the frequency carries a time of day (hourly, minute or second)."""
+        return self._frequency_alias in ("H", "T", "S")
+
     def analyze(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze time-series characteristics.
 
@@ -221,8 +226,7 @@ class AutoTemporalFeatures:
 
         # 3. Exponential moving averages of past values
         for span in [7, 14, 30]:
-            if span <= len(df):
-                df[f"{self.target_col}_ema_{span}"] = past.ewm(span=span, adjust=False).mean()
+            df[f"{self.target_col}_ema_{span}"] = past.ewm(span=span, adjust=False).mean()
 
         # 4. Seasonal decomposition is NOT used as a feature: STL is two-sided
         # (each component depends on later observations) and
@@ -277,7 +281,7 @@ class AutoTemporalFeatures:
         df["is_year_end"] = ts.dt.is_year_end.astype(int)
 
         # Hour and minute for intraday data
-        if self._frequency_alias in ["H", "T", "S"]:
+        if self._intraday:
             df["hour"] = ts.dt.hour
             df["minute"] = ts.dt.minute
 
@@ -357,6 +361,8 @@ class AutoTemporalFeatures:
                 "is_year_end",
             ]
         )
+        if self._intraday:
+            feature_names.extend(["hour", "minute"])
 
         # Cyclical features
         feature_names.extend(
@@ -369,6 +375,8 @@ class AutoTemporalFeatures:
                 "day_of_year_cos",
             ]
         )
+        if self._intraday:
+            feature_names.extend(["hour_sin", "hour_cos"])
 
         # Holiday features
         if self.include_holidays:

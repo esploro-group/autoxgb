@@ -254,6 +254,45 @@ class TestAutoTemporalFeatures:
         assert "day_of_week" in feature_names
         assert "month" in feature_names
 
+    @pytest.mark.parametrize("frequency, pandas_frequency", [("D", "D"), ("H", "h")])
+    def test_get_feature_names_matches_generated_columns(self, frequency, pandas_frequency):
+        """get_feature_names lists every column transform generates, hour features included."""
+        n = 100
+        df = pd.DataFrame(
+            {
+                "date": pd.date_range("2024-01-01", periods=n, freq=pandas_frequency),
+                "value": np.random.default_rng(42).normal(size=n),
+            }
+        )
+        fe = AutoTemporalFeatures(
+            timestamp_col="date",
+            target_col="value",
+            frequency=frequency,
+            include_holidays=False,
+        )
+
+        generated = fe.fit_transform(df)
+        new_columns = [col for col in generated.columns if col not in df.columns]
+
+        assert set(fe.get_feature_names()) == set(new_columns)
+
+    def test_get_feature_names_matches_short_series(self):
+        """EMAs exist for short series too, so no listed feature is missing."""
+        df = pd.DataFrame(
+            {
+                "date": pd.date_range("2024-01-01", periods=10, freq="D"),
+                "value": np.arange(10.0),
+            }
+        )
+        fe = AutoTemporalFeatures(
+            timestamp_col="date", target_col="value", include_holidays=False
+        )
+
+        generated = fe.fit_transform(df)
+        new_columns = [col for col in generated.columns if col not in df.columns]
+
+        assert set(fe.get_feature_names()) == set(new_columns)
+
     def test_get_feature_names_without_fit_raises_error(self):
         """Test get_feature_names without fit raises error."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
