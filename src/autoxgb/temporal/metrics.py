@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
-
 MetricInput = Union[np.ndarray, pd.Series, List[float]]
 
 
@@ -21,8 +20,7 @@ def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.n
     pred_array = _as_array(y_pred)
     if len(true_array) != len(pred_array):
         raise ValueError(
-            f"y_true and y_pred have different lengths: "
-            f"{len(true_array)} != {len(pred_array)}"
+            f"y_true and y_pred have different lengths: " f"{len(true_array)} != {len(pred_array)}"
         )
     return true_array, pred_array
 

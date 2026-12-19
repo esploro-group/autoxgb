@@ -435,9 +435,7 @@ class TestTemporalMetricsListInputs:
     y_train = [80.0, 90.0, 100.0, 110.0]
 
     def test_mape_list_input(self):
-        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(
-            100 * (0.1 / 3)
-        )
+        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(100 * (0.1 / 3))
 
     @pytest.mark.parametrize(
         "metric",
@@ -447,16 +445,12 @@ class TestTemporalMetricsListInputs:
         func = getattr(TemporalMetrics, metric)
         expected = func(np.array(self.y_true), np.array(self.y_pred))
         assert func(self.y_true, self.y_pred) == pytest.approx(expected)
-        assert func(pd.Series(self.y_true), pd.Series(self.y_pred)) == pytest.approx(
-            expected
-        )
+        assert func(pd.Series(self.y_true), pd.Series(self.y_pred)) == pytest.approx(expected)
 
     @pytest.mark.parametrize("metric", ["mase", "rmsse"])
     def test_scaled_metrics_agree_across_input_types(self, metric):
         func = getattr(TemporalMetrics, metric)
-        expected = func(
-            np.array(self.y_true), np.array(self.y_pred), np.array(self.y_train)
-        )
+        expected = func(np.array(self.y_true), np.array(self.y_pred), np.array(self.y_train))
         assert func(self.y_true, self.y_pred, self.y_train) == pytest.approx(expected)
         assert func(
             pd.Series(self.y_true), pd.Series(self.y_pred), pd.Series(self.y_train)
@@ -496,6 +490,4 @@ class TestTemporalMetricsListInputs:
 
     def test_mismatched_interval_lengths_raise(self):
         with pytest.raises(ValueError, match="different lengths"):
-            TemporalMetrics.prediction_interval_coverage(
-                [1.0, 2.0], [0.0, 1.0], [2.0]
-            )
+            TemporalMetrics.prediction_interval_coverage([1.0, 2.0], [0.0, 1.0], [2.0])
