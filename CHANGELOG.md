@@ -157,6 +157,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
+  MAPE as negative trends. It rejects windows shorter than two periods and
+  returns `None` for missing, non-numeric or non-finite values (#205).
 - `PerformanceMonitor._check_degradation` scales the change by `abs(baseline)`, so a
   negative `r2` baseline no longer flips the verdict and a zero baseline no longer raises
   `ZeroDivisionError`; non-numeric metric entries are skipped (#204).

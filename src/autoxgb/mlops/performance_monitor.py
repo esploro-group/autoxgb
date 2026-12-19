@@ -291,29 +291,39 @@ class PerformanceMonitor:
         self.baseline_metrics = metrics.copy()
 
     def calculate_trend(self, metric_name: str, window: int = 5) -> Optional[float]:
-        """Calculate trend for a specific metric.
+        """Calculate the trend in performance over the most recent periods.
+
+        Positive slopes indicate improvement. For MAE, MSE, RMSE and MAPE,
+        the sign is reversed because lower values are better.
 
         Args:
             metric_name: Name of metric to analyze
             window: Number of periods for trend calculation
 
         Returns:
-            Trend slope (positive = improving, negative = degrading)
+            The signed slope per period, or None if there is insufficient history
+            or any metric value in the window is missing, non-numeric or non-finite.
+
+        Raises:
+            ValueError: If window is less than 2.
         """
+        if window < 2:
+            raise ValueError("window must be at least 2")
+
         if len(self.performance_history) < window:
             return None
 
         recent_history = self.performance_history[-window:]
-        values = [record["metrics"].get(metric_name, np.nan) for record in recent_history]
+        values = [record["metrics"].get(metric_name) for record in recent_history]
 
-        if any(np.isnan(values)):
+        if not all(_is_finite_number(value) for value in values):
             return None
 
         # Simple linear regression
         x = np.arange(len(values))
         slope, _ = np.polyfit(x, values, 1)
 
-        return float(slope)
+        return float(-slope if metric_name in LOWER_IS_BETTER_METRICS else slope)
 
     def generate_report(self) -> str:
         """Generate performance monitoring report.

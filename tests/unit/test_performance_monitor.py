@@ -94,3 +94,42 @@ def test_non_numeric_and_missing_metrics_are_skipped():
     assert degraded_nan[0]["metric"] == "mae"
     assert degraded_nan[0]["change"] == pytest.approx(0.2)
     assert degraded_nan[0]["change_pct"] == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("metric", ["mae", "mse", "rmse", "mape"])
+def test_error_trend_is_negative_for_rising_errors(metric):
+    monitor = PerformanceMonitor(task_type="regression")
+    monitor.performance_history = [{"metrics": {metric: value}} for value in (1, 3, 5)]
+
+    assert monitor.calculate_trend(metric, window=3) == pytest.approx(-2)
+
+
+def test_rising_accuracy_uses_only_the_requested_window():
+    monitor = PerformanceMonitor(task_type="classification")
+    monitor.performance_history = [{"metrics": {"accuracy": value}} for value in (None, 0.7, 0.8)]
+
+    assert monitor.calculate_trend("accuracy", window=2) == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("window", [-1, 0, 1])
+def test_trend_rejects_short_window_even_without_history(window):
+    monitor = PerformanceMonitor(task_type="regression")
+
+    with pytest.raises(ValueError, match="window"):
+        monitor.calculate_trend("rmse", window=window)
+
+
+@pytest.mark.parametrize("value", [None, True, "invalid", "0.5", np.nan, np.inf, -np.inf])
+def test_trend_requires_finite_numeric_values(value):
+    monitor = PerformanceMonitor(task_type="regression")
+    monitor.performance_history = [{"metrics": {"rmse": 2.0}}, {"metrics": {"rmse": value}}]
+
+    assert monitor.calculate_trend("rmse", window=2) is None
+
+
+def test_trend_with_missing_metric_or_insufficient_history():
+    monitor = PerformanceMonitor(task_type="regression")
+    monitor.performance_history = [{"metrics": {"rmse": 2.0}}, {"metrics": {}}]
+
+    assert monitor.calculate_trend("rmse", window=2) is None
+    assert monitor.calculate_trend("rmse", window=3) is None
