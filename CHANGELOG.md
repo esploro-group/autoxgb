@@ -153,6 +153,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `TemporalMetrics` converts list inputs to arrays like array and Series inputs,
+  so `mape` no longer returns a wrong value and the other metrics no longer
+  crash on lists; mismatched `y_true`/`y_pred` lengths raise `ValueError` (#178).
 - Multiplicative STL decomposition fits on the log scale and returns positive
   seasonal factors instead of additive components; non-positive data is rejected (#176).
 - `HolidayCalendar` raises `ValueError` naming the country for an unsupported country
