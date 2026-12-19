@@ -47,11 +47,7 @@ class WalkForwardValidator:
         ):
             if name == "max_folds" and value is None:
                 continue
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, np.integer))
-                or value < 1
-            ):
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
                 raise ValueError(f"{name} must be an integer >= 1")
 
         self.initial_train_size = int(initial_train_size)
