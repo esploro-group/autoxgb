@@ -313,3 +313,15 @@ class TestHolidayCalendar:
 
         # Should handle gracefully (return 0 or max value)
         assert "days_to_next_holiday" in features.columns
+
+    def test_days_since_last_holiday_uses_most_recent_holiday(self):
+        """Days since last holiday should measure from the closest past holiday."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.DatetimeIndex(["2024-01-02", "2024-07-05", "2024-07-14"])
+
+        features = calendar.generate_features(dates)
+        days_since = features["days_since_last_holiday"].values
+
+        assert days_since[0] == 1  # one day after New Year's Day
+        assert days_since[1] == 1  # one day after Independence Day
+        assert days_since[2] == 10  # ten days after Independence Day
