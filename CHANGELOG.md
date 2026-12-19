@@ -160,6 +160,9 @@ package and the command stay `autoxgb`.
 - `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
   MAPE as negative trends. It rejects windows shorter than two periods and
   returns `None` for missing, non-numeric or non-finite values (#205).
+- `DriftDetector` flags a feature whose values all become missing, lists it under
+  `empty_features`, and reports baseline and current missing-value rates for
+  compared features (#208).
 - `PerformanceMonitor._check_degradation` scales the change by `abs(baseline)`, so a
   negative `r2` baseline no longer flips the verdict and a zero baseline no longer raises
   `ZeroDivisionError`; non-numeric metric entries are skipped (#204).

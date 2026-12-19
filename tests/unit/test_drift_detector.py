@@ -313,6 +313,66 @@ def test_missing_numerical_and_categorical_features_reported_as_drift():
     assert cat_res["overall_drift"] is True
 
 
+@pytest.mark.parametrize(
+    ("baseline", "new", "feature_type"),
+    [
+        ([1.0, np.nan, 2.0, 2.0], [np.nan] * 4, "numerical"),
+        (pd.Categorical(["a", None, "b", "b"]), pd.Categorical([None] * 4), "categorical"),
+    ],
+)
+def test_new_all_missing_feature_is_drifted(baseline, new, feature_type):
+    detector = DriftDetector(pd.DataFrame({"feature": baseline}))
+    result = detector.detect_drift(pd.DataFrame({"feature": new}))
+
+    assert result["empty_features"] == ["feature"]
+    assert result["missing_features"] == []
+    assert result["drifted_features"] == ["feature"]
+    assert result["drift_score"] == 1.0
+    assert result["overall_drift"]
+    feature = result["feature_drift"]["feature"]
+    assert feature["drift_detected"]
+    assert feature["type"] == feature_type
+    assert feature["p_value"] is None
+    assert feature["statistic"] is None
+    assert feature["missing_rate_baseline"] == 0.25
+    assert feature["missing_rate_new"] == 1.0
+    assert "### Empty Features" in detector.generate_report()
+
+
+def test_missing_rates_are_reported_without_changing_distribution_tests():
+    baseline = pd.DataFrame({"number": [1.0, 1.0, 1.0, np.nan], "category": ["A", "A", "A", None]})
+    current = pd.DataFrame(
+        {"number": [1.0, np.nan, np.nan, np.nan], "category": ["A", None, None, None]}
+    )
+
+    result = DriftDetector(baseline).detect_drift(current)
+
+    assert not result["overall_drift"]
+    assert result["empty_features"] == []
+    for name in baseline.columns:
+        feature = result["feature_drift"][name]
+        assert not feature["drift_detected"]
+        assert feature["p_value"] == 1.0
+        assert feature["missing_rate_baseline"] == 0.25
+        assert feature["missing_rate_new"] == 0.75
+
+
+def test_all_missing_baseline_and_zero_row_batch_do_not_create_empty_feature_drift():
+    baseline = pd.DataFrame({"always_missing": [np.nan, np.nan], "number": [1.0, 2.0]})
+    detector = DriftDetector(baseline)
+
+    result = detector.detect_drift(baseline)
+    assert result["empty_features"] == []
+    assert not result["overall_drift"]
+    assert result["feature_drift"]["always_missing"]["missing_rate_baseline"] == 1.0
+    assert result["feature_drift"]["always_missing"]["missing_rate_new"] == 1.0
+
+    result = detector.detect_drift(baseline.iloc[:0])
+    assert result["empty_features"] == []
+    assert not result["overall_drift"]
+    assert result["feature_drift"]["number"]["missing_rate_new"] is None
+
+
 def test_numeric_psi_uses_frozen_bins_and_keeps_both_tails():
     from autoxgb.mlops.drift_detector import numeric_reference, population_stability
 
