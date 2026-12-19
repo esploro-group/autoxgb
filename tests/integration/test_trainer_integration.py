@@ -118,6 +118,21 @@ def test_predict_before_fit_raises_error(sample_classification_data):
         trainer.predict(X)
 
 
+def test_predict_reports_missing_model_inputs(sample_classification_data):
+    """A scoring frame missing training columns fails before XGBoost sees it."""
+    df = sample_classification_data
+    X = df.drop("target", axis=1)
+    y = df["target"]
+
+    trainer = AutoXGBTrainer(task="classification", n_trials=1, random_seed=42)
+    trainer.fit(X, y)
+
+    incomplete = X.drop(columns=["feature_1", "feature_3"])
+    for predict in (trainer.predict, trainer.predict_proba):
+        with pytest.raises(ValueError, match="Missing model inputs.*feature_1.*feature_3"):
+            predict(incomplete)
+
+
 def test_training_metrics_populated(sample_classification_data):
     """Test that training metrics are properly populated."""
     df = sample_classification_data

@@ -185,6 +185,11 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         if not self.encoders_ and not self.scalers_:
             raise ValueError("Encoder not fitted. Call fit() first.")
 
+        required = self.numerical_cols_ + self.categorical_cols_
+        missing = [col for col in required if col not in X.columns]
+        if missing:
+            raise ValueError(f"Missing model inputs: {missing}")
+
         X = X.copy()
         result_parts = []
 

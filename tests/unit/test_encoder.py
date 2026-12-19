@@ -145,6 +145,25 @@ def test_autoencoder_transform_unseen_data():
     assert len(X_test_encoded) == len(df_test)
 
 
+def test_transform_rejects_missing_fitted_columns():
+    """Every fitted column must be present; extras may be ignored."""
+    X = pd.DataFrame(
+        {"cat": ["a", "b", "c"] * 40, "num": np.arange(120.0), "other": np.arange(120.0)}
+    )
+    encoder = AutoEncoder().fit(X)
+
+    with pytest.raises(ValueError, match="Missing model inputs.*num.*other"):
+        encoder.transform(X.drop(columns=["num", "other"]))
+
+
+def test_transform_ignores_extra_columns():
+    X = pd.DataFrame({"cat": ["a", "b"] * 20, "num": np.arange(40.0)})
+    encoder = AutoEncoder().fit(X)
+
+    encoded = encoder.transform(X)
+    pd.testing.assert_frame_equal(encoder.transform(X.assign(unused=np.arange(40.0))), encoded)
+
+
 def test_autoencoder_scaling_strategies():
     """Test different numerical scaling strategies."""
     df = pd.DataFrame(
