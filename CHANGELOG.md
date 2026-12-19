@@ -155,6 +155,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `RetrainingWorkflow` now rejects unknown strategies, negative or non-finite
+  thresholds and invalid intervals at construction. A misspelt strategy no
+  longer silently disables retraining (#200).
 - `AutoEncoder` applies its low-cardinality categorical rule to every numeric dtype
   (all integer and float widths, including nullable `Int*`/`Float*`), not only
   `int64`, `int32`, `float64` and `float32`, so encoding no longer depends on how a

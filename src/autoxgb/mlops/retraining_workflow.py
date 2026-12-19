@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
+import numpy as np
 import pandas as pd
 
 from autoxgb import AutoXGBTrainer
@@ -32,8 +33,13 @@ class RetrainingWorkflow:
         retraining_strategy: Strategy for retraining ("drift", "performance", "schedule", "combined")
         drift_threshold: Drift score threshold to trigger retraining (default: 0.3)
         performance_threshold: Performance degradation threshold (default: 0.1)
-        schedule_days: Days between scheduled retraining (default: 30)
-        min_retraining_interval_hours: Minimum hours between retraining (default: 24)
+        schedule_days: Days between scheduled runs, a positive integer (default: 30)
+        min_retraining_interval_hours: Minimum hours between runs, a non-negative
+            integer (default: 24)
+
+    Raises:
+        ValueError: If the strategy is unknown, a threshold is negative or non-finite,
+            or a scheduling interval is invalid.
 
     Example:
         >>> workflow = RetrainingWorkflow(
@@ -57,6 +63,32 @@ class RetrainingWorkflow:
         schedule_days: int = 30,
         min_retraining_interval_hours: int = 24,
     ):
+        strategies = ("drift", "performance", "schedule", "combined")
+        if not isinstance(retraining_strategy, str) or retraining_strategy not in strategies:
+            raise ValueError(f"retraining_strategy must be one of {', '.join(strategies)}")
+
+        for name, threshold in (
+            ("drift_threshold", drift_threshold),
+            ("performance_threshold", performance_threshold),
+        ):
+            if (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float, np.integer, np.floating))
+                or not 0 <= threshold < np.inf
+            ):
+                raise ValueError(f"{name} must be a finite, non-negative number")
+
+        for name, interval, minimum in (
+            ("schedule_days", schedule_days, 1),
+            ("min_retraining_interval_hours", min_retraining_interval_hours, 0),
+        ):
+            if (
+                isinstance(interval, bool)
+                or not isinstance(interval, (int, np.integer))
+                or interval < minimum
+            ):
+                raise ValueError(f"{name} must be an integer >= {minimum}")
+
         self.model_name = model_name
         self.retraining_strategy = retraining_strategy
         self.drift_threshold = drift_threshold
