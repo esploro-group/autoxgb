@@ -276,8 +276,7 @@ class DatasetDiagnostics:
             target_corr = (
                 corr_matrix[self.target_column]
                 .drop(self.target_column)
-                .abs()
-                .sort_values(ascending=False)
+                .sort_values(key=abs, ascending=False)
             )
             result["target_correlations"] = [
                 {"feature": str(feat), "correlation": float(corr)}
