@@ -57,7 +57,15 @@ class NotificationService:
         config: Optional[Dict[str, Dict[str, Any]]] = None,
         use_narrative: bool = True,
     ):
-        self.enabled_channels = enabled_channels or ["file"]
+        channels = enabled_channels or ["file"]
+        supported = {"email", "slack", "webhook", "file"}
+        for channel in channels:
+            if channel not in supported:
+                raise ValueError(
+                    f"Unknown notification channel {channel!r}. "
+                    f"Expected one of: {', '.join(sorted(supported))}"
+                )
+        self.enabled_channels = channels
         self.config = config or {}
         self.use_narrative = use_narrative
 
