@@ -163,6 +163,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `NotificationService` uses the `timestamp` passed to `send_*` for the history record, the log entry and the log file's date, so replayed alerts are logged at their own time (#251).
+- `SeasonalityDetector.get_seasonal_periods` understands pandas 2.2+ frequency aliases (`h`, `min`, `ME`, `W-SUN`, `QE-DEC`, ...) instead of falling back to daily periods, and rejects an unknown alias (#258).
 - `TimeSeriesDecomposer` rejects a period that is not an integer >= 2, and
   `decompose(period=0)` no longer falls back to the constructor's period (#254).
 - `AutoLagSelector.fit` clears stored ACF and PACF values at the start of each
