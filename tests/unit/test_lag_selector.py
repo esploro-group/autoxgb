@@ -328,3 +328,32 @@ class TestAutoLagSelector:
         assert selector.get_pacf_values() is None
         assert selector.acf_values_ is None
         assert selector.pacf_values_ is None
+
+
+class TestAutoLagSelectorFallbackRespectsMaxLags:
+    """The no-significant-lag fallback never returns a lag above max_lags."""
+
+    @pytest.mark.parametrize(
+        "kwargs, expected",
+        [
+            ({"max_lags": 2}, [1, 2]),
+            ({"max_lags": 1}, [1]),
+            ({"max_lags": 5, "seasonal_period": 12}, [1]),
+            # Isolate the fallback branch: no seasonal lags added up front
+            # and a strict level, so nothing is significant on white noise.
+            (
+                {
+                    "max_lags": 30,
+                    "seasonal_period": 12,
+                    "include_seasonal_lags": False,
+                    "significance_level": 0.001,
+                },
+                [1, 12],
+            ),
+        ],
+    )
+    def test_fallback_lags_stay_within_max_lags(self, kwargs, expected):
+        noise = np.random.default_rng(0).normal(size=300)
+        selector = AutoLagSelector(**kwargs).fit(noise)
+        assert selector.selected_lags_ == expected
+        assert max(selector.selected_lags_) <= kwargs["max_lags"]

@@ -148,12 +148,14 @@ class AutoLagSelector:
         # Remove duplicates and sort
         selected = sorted(list(set(selected)))
 
-        # If no significant lags found, use default strategy
+        # If no significant lags found, use default strategy, but never
+        # return a lag above the caller's max_lags.
         if len(selected) == 0:
             if self.seasonal_period:
                 selected = [1, self.seasonal_period]
             else:
                 selected = [1, 2, 3]
+            selected = [lag for lag in selected if lag <= self.max_lags]
 
         return selected
 
