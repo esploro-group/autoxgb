@@ -5,13 +5,19 @@ import sys
 from contextlib import redirect_stdout
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, List, NoReturn, Optional, ParamSpec
+from typing import TYPE_CHECKING, Any, Callable, List, NoReturn, Optional, ParamSpec
 
 import typer
-from click import Context, UsageError
 from rich.console import Console
 from rich.panel import Panel
 from typer.core import TyperCommand
+
+# Typer now raises its vendored Click exceptions rather than standalone Click's.
+if TYPE_CHECKING or hasattr(typer, "_click"):
+    from typer._click.core import Context
+    from typer._click.exceptions import UsageError
+else:
+    from click import Context, UsageError
 
 app = typer.Typer(
     name="autoxgb",

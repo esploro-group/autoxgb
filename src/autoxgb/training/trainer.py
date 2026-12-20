@@ -539,7 +539,7 @@ class AutoXGBTrainer:
                 t_sorted = pd.to_datetime(t, errors="coerce") if t.dtype == object else t
                 if t_sorted.isna().any():
                     t_sorted = t
-            order = np.argsort(t_sorted.values, kind="stable")  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
+            order = np.argsort(np.asarray(t_sorted.values), kind="stable")
             X = X.iloc[order].reset_index(drop=True)
             y_enc = y_enc.iloc[order].reset_index(drop=True)
             times = t_sorted.iloc[order].reset_index(drop=True)

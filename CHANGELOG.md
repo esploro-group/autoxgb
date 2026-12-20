@@ -376,6 +376,7 @@ package and the command stay `autoxgb`.
 - `HolidayCalendar._days_since_last_holiday` now measures from the most recent past holiday instead of the earliest one, so `days_since_last_holiday` is correct for calendars with several holidays (#162).
 
 ### Changed
+- Upgrade xgboost, scikit-learn, numpy, typer, scipy and related minor releases; fix the type errors they exposed (#305).
 - Categorical PSI in `DriftDetector` documents its 0.10 and 0.25 bands and is
   pinned by a worked-example test (#29).
 - Label fold scores used for tuning in model cards, the CLI and Studio, and
