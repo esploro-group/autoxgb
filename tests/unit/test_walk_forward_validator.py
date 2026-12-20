@@ -288,6 +288,17 @@ class TestWalkForwardValidator:
         # Predictions and actuals should have same length
         assert len(results["predictions"]) == len(results["actuals"])
 
+    def test_validate_too_few_rows_names_row_counts(self):
+        """A series too short for one fold raises a clear error, not an sklearn one."""
+        df = pd.DataFrame({"x": np.arange(10.0), "y": np.arange(10.0)})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5)
+
+        assert validator.split(df) == []
+        with pytest.raises(ValueError, match=r"initial_train_size \+ horizon = 25 rows, got 10"):
+            validator.validate(df, "y", LinearRegression())
+        with pytest.raises(ValueError, match="= 25 rows, got 10"):
+            validator.cross_val_score(df, "y", LinearRegression())
+
     def test_cross_val_score(self, simple_timeseries_data):
         """Test cross_val_score method."""
         validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)

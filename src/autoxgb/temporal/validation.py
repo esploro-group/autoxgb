@@ -147,6 +147,12 @@ class WalkForwardValidator:
 
         # Get splits
         splits = self.split(data)
+        if not splits:
+            required = self.initial_train_size + self.horizon
+            raise ValueError(
+                "walk-forward validation needs at least initial_train_size + horizon"
+                f" = {required} rows, got {len(data)}"
+            )
 
         # Storage for results
         fold_metrics = []

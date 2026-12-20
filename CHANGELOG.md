@@ -157,6 +157,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `WalkForwardValidator.validate` and `cross_val_score` now raise a `ValueError`
+  naming the required and actual row counts when the data is too short for one
+  fold, instead of an sklearn error about empty arrays (#219).
 - `ModelRegistry` now preserves the next version number across deletions and
   reloads so registering a model cannot overwrite a surviving version (#197).
 - `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
