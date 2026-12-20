@@ -399,3 +399,39 @@ class TestSeasonalityDetector:
 
         assert isinstance(result, dict)
         assert "has_seasonality" in result
+
+
+@pytest.mark.parametrize(
+    ("frequency", "expected"),
+    [
+        ("min", [60, 60 * 24, 60 * 24 * 7]),
+        ("T", [60, 60 * 24, 60 * 24 * 7]),
+        ("h", [24, 24 * 7, 24 * 30]),
+        ("H", [24, 24 * 7, 24 * 30]),
+        ("D", [7, 30, 365]),
+        ("W", [4, 13, 52]),
+        ("W-SUN", [4, 13, 52]),
+        ("ME", [3, 6, 12]),
+        ("MS", [3, 6, 12]),
+        ("M", [3, 6, 12]),
+        ("QE-DEC", [4]),
+        ("QS-OCT", [4]),
+        ("Q", [4]),
+    ],
+)
+def test_get_seasonal_periods_by_kind_of_frequency(frequency, expected):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert SeasonalityDetector().get_seasonal_periods(frequency) == expected
+
+
+def test_get_seasonal_periods_of_an_inferred_hourly_frequency():
+    inferred = pd.infer_freq(pd.date_range("2024-01-01", periods=10, freq="h"))
+
+    assert SeasonalityDetector().get_seasonal_periods(inferred) == [24, 168, 720]
+
+
+@pytest.mark.parametrize("frequency", ["not-a-freq", "YE", "s"])
+def test_get_seasonal_periods_rejects_an_unknown_frequency(frequency):
+    with pytest.raises(ValueError, match=frequency):
+        SeasonalityDetector().get_seasonal_periods(frequency)

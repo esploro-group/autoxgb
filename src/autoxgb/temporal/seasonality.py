@@ -245,18 +245,46 @@ class SeasonalityDetector:
         """Get common seasonal periods for a given frequency.
 
         Args:
-            frequency: Data frequency ('D', 'H', 'T', etc.)
+            frequency: Data frequency, as a pandas alias or the result of
+                ``pd.infer_freq``: minutes (``'min'``, ``'T'``), hours (``'h'``,
+                ``'H'``), days (``'D'``), weeks (``'W'``, ``'W-SUN'``), months
+                (``'ME'``, ``'MS'``, ``'M'``) or quarters (``'QE-DEC'``,
+                ``'QS'``, ``'Q'``). Anchors and multiples are ignored.
 
         Returns:
             List of common seasonal periods
+
+        Raises:
+            ValueError: If ``frequency`` is not a pandas frequency alias, or is
+                not one of the kinds above.
         """
         periods_map = {
-            "T": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
-            "H": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
+            "min": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
+            "h": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
             "D": [7, 30, 365],  # Day: week, month, year
             "W": [4, 13, 52],  # Week: month, quarter, year
             "M": [3, 6, 12],  # Month: quarter, semi-annual, year
             "Q": [4],  # Quarter: year
         }
+        # Aliases that pandas 2.2+ deprecates; map them here so that they keep
+        # working without a FutureWarning.
+        old_aliases = {"T": "min", "H": "h", "M": "M", "Q": "Q"}
 
-        return periods_map.get(frequency, [7, 30, 365])
+        if frequency in old_aliases:
+            return periods_map[old_aliases[frequency]]
+
+        try:
+            offset = pd.tseries.frequencies.to_offset(frequency)
+        except ValueError as error:
+            raise ValueError(f"Unknown frequency {frequency!r}") from error
+
+        # "W-SUN" -> "W", "QE-DEC" -> "QE"; then "ME"/"MS" -> "M", "QE"/"QS" -> "Q".
+        kind = offset.name.split("-")[0]
+        if kind in ("ME", "MS", "QE", "QS"):
+            kind = kind[0]
+        if kind not in periods_map:
+            raise ValueError(
+                f"No seasonal periods for frequency {frequency!r}; expected minutes, "
+                "hours, days, weeks, months or quarters"
+            )
+        return periods_map[kind]
