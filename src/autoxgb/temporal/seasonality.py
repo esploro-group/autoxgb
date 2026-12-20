@@ -215,26 +215,21 @@ class SeasonalityDetector:
 
     def _determine_seasonality_type(self, data: np.ndarray, period: Optional[int]) -> str:
         """Determine if seasonality is additive or multiplicative."""
-        if period is None or period >= len(data):
+        if period is None or period < 1 or len(data) < 2 * period:
             return "additive"
 
-        # Compare variance in seasonal components
-        try:
-            # Split into seasonal periods
-            n_periods = len(data) // period
-            seasonal_data = data[: n_periods * period].reshape(n_periods, period)
+        # Compare the mean and standard deviation of each complete cycle.
+        n_periods = len(data) // period
+        cycles = data[: n_periods * period].reshape(n_periods, period)
+        levels = np.mean(cycles, axis=1)
+        spreads = np.std(cycles, axis=1)
 
-            # Calculate coefficient of variation for each period
-            cv = np.std(seasonal_data, axis=0) / (np.mean(seasonal_data, axis=0) + 1e-10)
-
-            # If CV increases with level, likely multiplicative
-            mean_level = np.mean(seasonal_data, axis=1)
-            correlation = np.corrcoef(mean_level[:-1], cv.mean(axis=0).repeat(n_periods - 1))[0, 1]
-
-            return "multiplicative" if correlation > 0.3 else "additive"
-
-        except Exception:
+        # Correlation is undefined when either quantity is constant.
+        if np.ptp(levels) == 0 or np.ptp(spreads) == 0:
             return "additive"
+
+        correlation = np.corrcoef(levels, spreads)[0, 1]
+        return "multiplicative" if correlation > 0.3 else "additive"
 
     def _no_seasonality_result(self) -> Dict[str, Any]:
         """Return result indicating no seasonality detected."""

@@ -160,6 +160,8 @@ package and the command stay `autoxgb`.
 - `WalkForwardValidator.validate` and `cross_val_score` now raise a `ValueError`
   naming the required and actual row counts when the data is too short for one
   fold, instead of an sklearn error about empty arrays (#219).
+- `SeasonalityDetector` now recognises multiplicative seasonality when the spread
+  grows with the cycle mean and avoids undefined correlations for constant inputs (#223).
 - `TemporalMetrics.prediction_interval_coverage` now rejects empty inputs and
   crossed intervals where `lower_bound > upper_bound`, naming the first offending
   index (#217).
