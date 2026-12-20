@@ -162,6 +162,9 @@ package and the command stay `autoxgb`.
 - `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
   MAPE as negative trends. It rejects windows shorter than two periods and
   returns `None` for missing, non-numeric or non-finite values (#205).
+- `HolidayCalendar` now counts days to and from holidays across the first and
+  last calendar years of a dataset, including New Year's Day after a December
+  training window (#214).
 - `DriftDetector` flags a feature whose values all become missing, lists it under
   `empty_features`, and reports baseline and current missing-value rates for
   compared features (#208).

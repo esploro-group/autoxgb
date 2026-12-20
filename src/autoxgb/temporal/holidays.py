@@ -104,9 +104,9 @@ class HolidayCalendar:
             ):
                 dates = pd.to_datetime(dates)
 
-        # Find min and max years in dates
-        min_year = dates.min().year
-        max_year = dates.max().year
+        # The closest holiday can fall just outside the first or last data year.
+        min_year = dates.min().year - 1
+        max_year = dates.max().year + 1
 
         # Check if we need to expand years
         current_min = min(self.years)

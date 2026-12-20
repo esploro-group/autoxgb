@@ -340,6 +340,17 @@ class TestHolidayCalendar:
         assert calendar.is_holiday("2023-01-01")
         assert calendar.is_holiday("2024-01-01")
 
+    def test_holiday_distances_look_beyond_the_requested_year(self):
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.DatetimeIndex(["2024-12-28", "2024-12-31", "2024-01-01", "2024-01-02"])
+
+        features = calendar.generate_features(dates)
+
+        # New Year's Day 2025 is the next holiday for both December dates.
+        assert features["days_to_next_holiday"].iloc[:2].tolist() == [4, 1]
+        # On New Year's Day itself the previous holiday was Christmas 2023.
+        assert features["days_since_last_holiday"].iloc[2:].tolist() == [7, 1]
+
     def test_long_date_range(self):
         """Test feature generation for long date range."""
         calendar = HolidayCalendar(country="US", years=[2023, 2024, 2025])
