@@ -111,8 +111,18 @@ class TimeSeriesSplitter(BaseCrossValidator):
             split_by: Count test_size and integer gaps in rows ("row", default) or distinct
                 timestamps supplied through groups ("period").
         """
-        if n_splits < 2:
-            raise ValueError("n_splits must be at least 2")
+        if (
+            isinstance(n_splits, bool)
+            or not isinstance(n_splits, (int, np.integer))
+            or n_splits < 2
+        ):
+            raise ValueError("n_splits must be an integer >= 2")
+        if test_size is not None and (
+            isinstance(test_size, bool)
+            or not isinstance(test_size, (int, np.integer))
+            or test_size < 1
+        ):
+            raise ValueError("test_size must be an integer >= 1")
 
         if split_by not in ("row", "period"):
             raise ValueError("split_by must be 'row' or 'period'")

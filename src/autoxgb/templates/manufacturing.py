@@ -1,7 +1,5 @@
 """Manufacturing domain templates."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -52,26 +50,8 @@ class ManufacturingTemplate(DomainTemplate):
             "precision",
             "recall",
             "f1_score",
-            "auc_roc",
-            "false_negative_rate",  # Critical: don't miss defects
+            "roc_auc",
         ]
-
-        self.compliance_checks = [
-            "quality_standards_check",
-            "traceability_requirements",
-        ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 7,
-            "learning_rate": 0.05,
-            "n_estimators": 250,
-            "min_child_weight": 1,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 10,  # Defects are typically rare
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply manufacturing-specific feature engineering.
@@ -150,47 +130,6 @@ class ManufacturingTemplate(DomainTemplate):
 
         return df
 
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run manufacturing-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "quality_standards_check":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure model meets ISO 9001 quality standards",
-                "warning": True,
-            }
-
-        elif check_name == "traceability_requirements":
-            # Check for batch/lot tracking
-            has_traceability = "batch_id" in data.columns or "lot_number" in data.columns
-
-            return {
-                "check": check_name,
-                "passed": has_traceability,
-                "message": (
-                    "Batch traceability required for manufacturing quality systems"
-                    if has_traceability
-                    else "Missing batch/lot tracking fields"
-                ),
-                "warning": not has_traceability,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)
-
 
 class PredictiveMaintenanceTemplate(DomainTemplate):
     """Template for predictive maintenance use cases."""
@@ -228,26 +167,8 @@ class PredictiveMaintenanceTemplate(DomainTemplate):
             "precision",
             "recall",
             "f1_score",
-            "auc_roc",
-            "lead_time_accuracy",  # How far in advance we predict
+            "roc_auc",
         ]
-
-        self.compliance_checks = [
-            "safety_critical_check",
-            "maintenance_window_feasibility",
-        ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 8,
-            "learning_rate": 0.05,
-            "n_estimators": 300,
-            "min_child_weight": 2,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 15,  # Failures are rare
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply predictive maintenance feature engineering.
@@ -328,37 +249,3 @@ class PredictiveMaintenanceTemplate(DomainTemplate):
             df["health_risk_score"] = sum(health_indicators)
 
         return df
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run predictive maintenance compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "safety_critical_check":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure high recall for safety-critical equipment",
-                "warning": True,
-            }
-
-        elif check_name == "maintenance_window_feasibility":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Predictions should provide sufficient lead time for maintenance scheduling",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)

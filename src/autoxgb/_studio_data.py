@@ -13,8 +13,7 @@ FOLDERS = ("datasets", "models", "pipelines")
 def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
     """Create the original tables and make Studio-managed paths relocatable."""
     c = conn.cursor()
-    c.execute(
-        """
+    c.execute("""
         CREATE TABLE IF NOT EXISTS datasets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -28,11 +27,9 @@ def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
             description TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
-    """
-    )
+    """)
 
-    c.execute(
-        """
+    c.execute("""
         CREATE TABLE IF NOT EXISTS experiments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -50,11 +47,9 @@ def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
             completed_at TIMESTAMP,
             FOREIGN KEY (dataset_id) REFERENCES datasets(id)
         )
-    """
-    )
+    """)
 
-    c.execute(
-        """
+    c.execute("""
         CREATE TABLE IF NOT EXISTS models (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -66,11 +61,9 @@ def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (experiment_id) REFERENCES experiments(id)
         )
-    """
-    )
+    """)
 
-    c.execute(
-        """
+    c.execute("""
         CREATE TABLE IF NOT EXISTS suggestions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             dataset_id INTEGER,
@@ -82,8 +75,7 @@ def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (dataset_id) REFERENCES datasets(id)
         )
-    """
-    )
+    """)
 
     root = data_dir.resolve()
     for table, column in (
@@ -107,11 +99,9 @@ def _v2(conn: sqlite3.Connection, data_dir: Path) -> None:
     from autoxgb._jobs import create_job_table
 
     create_job_table(conn)
-    conn.execute(
-        """UPDATE experiments SET status='interrupted', message='Training interrupted'
+    conn.execute("""UPDATE experiments SET status='interrupted', message='Training interrupted'
            WHERE status='running' AND NOT EXISTS
-           (SELECT 1 FROM training_jobs WHERE experiment_id=experiments.id)"""
-    )
+           (SELECT 1 FROM training_jobs WHERE experiment_id=experiments.id)""")
 
 
 # Append migrations in order. Entry n moves schema n to n + 1.

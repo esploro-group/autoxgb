@@ -182,6 +182,31 @@ def test_psi_method(sample_data):
     assert result["feature_drift"]["categorical_1"]["method"] == "psi"
 
 
+def test_psi_matches_worked_example():
+    """PSI matches the hand-computed example from issue #29."""
+    baseline = _categorical_frame({"A": 500, "B": 300, "C": 200})
+    new = _categorical_frame({"A": 300, "B": 300, "C": 400})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="psi")
+    feature = detector.detect_drift(new_data=new)["feature_drift"]["category"]
+
+    # Sum of (new - baseline) * ln(new / baseline) over the three buckets.
+    assert feature["statistic"] == pytest.approx(0.2408, abs=5e-5)
+    assert feature["drift_detected"]
+
+
+def test_psi_near_identical_distributions_reports_no_drift():
+    """Small share changes stay below the PSI alert threshold."""
+    baseline = _categorical_frame({"A": 500, "B": 300, "C": 200})
+    new = _categorical_frame({"A": 505, "B": 295, "C": 200})
+
+    detector = DriftDetector(baseline_data=baseline, categorical_method="psi")
+    feature = detector.detect_drift(new_data=new)["feature_drift"]["category"]
+
+    assert feature["statistic"] < 0.01
+    assert not feature["drift_detected"]
+
+
 def test_prediction_drift_detection(sample_data):
     """Test prediction drift detection."""
     baseline_predictions = np.random.choice([0, 1], 1000, p=[0.5, 0.5])
@@ -194,6 +219,45 @@ def test_prediction_drift_detection(sample_data):
 
     assert result["prediction_drift"] is not None
     assert result["prediction_drift"]["drift_detected"]
+
+
+def test_prediction_drift_reports_psi_for_class_predictions(sample_data):
+    """The reported method is the categorical method that actually ran."""
+    rng = np.random.default_rng(7)
+    baseline_predictions = rng.choice([0, 1], 1000, p=[0.5, 0.5])
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        baseline_predictions=baseline_predictions,
+        categorical_method="psi",
+    )
+
+    new_predictions = rng.choice([0, 1], 1000, p=[0.8, 0.2])
+    prediction = detector.detect_drift(new_data=sample_data, new_predictions=new_predictions)[
+        "prediction_drift"
+    ]
+
+    assert prediction["method"] == "psi"
+    assert prediction["p_value"] is None
+    assert prediction["statistic"] >= 0
+
+
+def test_prediction_drift_reports_wasserstein_for_continuous_predictions(sample_data):
+    """The reported method is the numerical method that actually ran."""
+    rng = np.random.default_rng(11)
+    baseline_predictions = rng.normal(size=1000)
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        baseline_predictions=baseline_predictions,
+        numerical_method="wasserstein",
+    )
+
+    new_predictions = rng.normal(loc=1.0, size=1000)
+    prediction = detector.detect_drift(new_data=sample_data, new_predictions=new_predictions)[
+        "prediction_drift"
+    ]
+
+    assert prediction["method"] == "wasserstein"
+    assert prediction["statistic"] >= 0
 
 
 def test_drift_history(sample_data):
@@ -288,6 +352,66 @@ def test_missing_numerical_and_categorical_features_reported_as_drift():
     assert cat_res["overall_drift"] is True
 
 
+@pytest.mark.parametrize(
+    ("baseline", "new", "feature_type"),
+    [
+        ([1.0, np.nan, 2.0, 2.0], [np.nan] * 4, "numerical"),
+        (pd.Categorical(["a", None, "b", "b"]), pd.Categorical([None] * 4), "categorical"),
+    ],
+)
+def test_new_all_missing_feature_is_drifted(baseline, new, feature_type):
+    detector = DriftDetector(pd.DataFrame({"feature": baseline}))
+    result = detector.detect_drift(pd.DataFrame({"feature": new}))
+
+    assert result["empty_features"] == ["feature"]
+    assert result["missing_features"] == []
+    assert result["drifted_features"] == ["feature"]
+    assert result["drift_score"] == 1.0
+    assert result["overall_drift"]
+    feature = result["feature_drift"]["feature"]
+    assert feature["drift_detected"]
+    assert feature["type"] == feature_type
+    assert feature["p_value"] is None
+    assert feature["statistic"] is None
+    assert feature["missing_rate_baseline"] == 0.25
+    assert feature["missing_rate_new"] == 1.0
+    assert "### Empty Features" in detector.generate_report()
+
+
+def test_missing_rates_are_reported_without_changing_distribution_tests():
+    baseline = pd.DataFrame({"number": [1.0, 1.0, 1.0, np.nan], "category": ["A", "A", "A", None]})
+    current = pd.DataFrame(
+        {"number": [1.0, np.nan, np.nan, np.nan], "category": ["A", None, None, None]}
+    )
+
+    result = DriftDetector(baseline).detect_drift(current)
+
+    assert not result["overall_drift"]
+    assert result["empty_features"] == []
+    for name in baseline.columns:
+        feature = result["feature_drift"][name]
+        assert not feature["drift_detected"]
+        assert feature["p_value"] == 1.0
+        assert feature["missing_rate_baseline"] == 0.25
+        assert feature["missing_rate_new"] == 0.75
+
+
+def test_all_missing_baseline_and_zero_row_batch_do_not_create_empty_feature_drift():
+    baseline = pd.DataFrame({"always_missing": [np.nan, np.nan], "number": [1.0, 2.0]})
+    detector = DriftDetector(baseline)
+
+    result = detector.detect_drift(baseline)
+    assert result["empty_features"] == []
+    assert not result["overall_drift"]
+    assert result["feature_drift"]["always_missing"]["missing_rate_baseline"] == 1.0
+    assert result["feature_drift"]["always_missing"]["missing_rate_new"] == 1.0
+
+    result = detector.detect_drift(baseline.iloc[:0])
+    assert result["empty_features"] == []
+    assert not result["overall_drift"]
+    assert result["feature_drift"]["number"]["missing_rate_new"] is None
+
+
 def test_numeric_psi_uses_frozen_bins_and_keeps_both_tails():
     from autoxgb.mlops.drift_detector import numeric_reference, population_stability
 
@@ -324,3 +448,43 @@ def test_constant_psi_reports_new_values(value):
     ref = numeric_reference(baseline)
     assert population_stability(ref, baseline) == 0.0
     assert 0 < population_stability(ref, np.full(10, 2.0)) < np.inf
+
+
+@pytest.mark.parametrize("method", ["chi", "Chi2", "", "psi2"])
+def test_invalid_categorical_method_is_rejected_at_construction(sample_data, method):
+    with pytest.raises(ValueError, match="categorical_method"):
+        DriftDetector(baseline_data=sample_data, categorical_method=method)
+
+
+@pytest.mark.parametrize("method", ["wassertein", "KS", "", "ks2"])
+def test_invalid_numerical_method_is_rejected_even_without_numerical_columns(method):
+    baseline = pd.DataFrame({"category": ["a", "b"]})
+
+    with pytest.raises(ValueError, match="numerical_method"):
+        DriftDetector(baseline_data=baseline, numerical_method=method)
+
+
+@pytest.mark.parametrize(
+    "level",
+    [0, -0.1, 1, 1.5, float("nan"), float("inf"), True, "0.05", None],
+)
+def test_invalid_significance_level_is_rejected(sample_data, level):
+    with pytest.raises(ValueError, match="significance_level"):
+        DriftDetector(baseline_data=sample_data, significance_level=level)
+
+
+@pytest.mark.parametrize("categorical_method", ["chi2", "psi"])
+@pytest.mark.parametrize("numerical_method", ["ks", "wasserstein"])
+def test_every_valid_method_combination_constructs(
+    sample_data, categorical_method, numerical_method
+):
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        categorical_method=categorical_method,
+        numerical_method=numerical_method,
+        significance_level=0.01,
+    )
+
+    assert detector.categorical_method == categorical_method
+    assert detector.numerical_method == numerical_method
+    assert detector.significance_level == 0.01

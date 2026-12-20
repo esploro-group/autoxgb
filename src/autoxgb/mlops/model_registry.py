@@ -13,7 +13,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
+import numpy as np
 import pandas as pd
+
+STAGES = ("development", "staging", "production")
+
+
+def _validate_stage(stage: str) -> None:
+    """Validate a model stage before registry state is changed."""
+    if stage not in STAGES:
+        raise ValueError(f"Invalid stage {stage!r}; allowed stages are: {', '.join(STAGES)}")
 
 
 class ModelRegistry:
@@ -59,11 +68,17 @@ class ModelRegistry:
         """Load registry metadata."""
         if self.metadata_file.exists():
             with open(self.metadata_file, "r") as f:
-                return json.load(f)
+                metadata: Dict[str, Any] = json.load(f)
+            # Recover the counter before a deletion can remove the highest legacy version.
+            if "next_version" not in metadata:
+                numbers = (int(v["version"][1:]) for v in metadata["versions"])
+                metadata["next_version"] = max(numbers, default=0) + 1
+            return metadata
         else:
             return {
                 "model_name": self.model_name,
                 "versions": [],
+                "next_version": 1,
                 "stages": {},
             }
 
@@ -90,13 +105,14 @@ class ModelRegistry:
         Returns:
             Version identifier
         """
+        _validate_stage(stage)
         model_path = Path(model_path)
 
         if not model_path.exists():
             raise FileNotFoundError(f"Model file not found: {model_path}")
 
         # Generate version
-        version = f"v{len(self.metadata['versions']) + 1}"
+        version = f"v{self.metadata['next_version']}"
         timestamp = datetime.now()
 
         # Copy model file
@@ -111,12 +127,16 @@ class ModelRegistry:
             "model_path": str(dest_path),
             "registered_at": timestamp.isoformat(),
             "stage": stage,
-            "metrics": metrics or {},
+            "metrics": {
+                name: value.item() if isinstance(value, (np.integer, np.floating)) else value
+                for name, value in (metrics or {}).items()
+            },
             "metadata": metadata or {},
         }
 
         # Add to metadata
         self.metadata["versions"].append(version_record)
+        self.metadata["next_version"] += 1
 
         # Set stage
         if stage not in self.metadata["stages"]:
@@ -174,6 +194,7 @@ class ModelRegistry:
         Returns:
             True if successful, False otherwise
         """
+        _validate_stage(stage)
         # Find version
         version_record = None
         for v in self.metadata["versions"]:
@@ -275,14 +296,17 @@ class ModelRegistry:
         for metric in all_metrics:
             val1 = metrics1.get(metric)
             val2 = metrics2.get(metric)
+            comparable = all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for value in (val1, val2)
+            )
+            diff = val2 - val1 if comparable else None
 
             comparison["metrics_comparison"][metric] = {
                 "version1": val1,
                 "version2": val2,
-                "diff": val2 - val1 if (val1 and val2) else None,
-                "pct_change": (
-                    ((val2 - val1) / val1 * 100) if (val1 and val2 and val1 != 0) else None
-                ),
+                "diff": diff,
+                "pct_change": diff / val1 * 100 if diff is not None and val1 != 0 else None,
             }
 
         return comparison

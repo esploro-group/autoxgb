@@ -14,9 +14,12 @@ model suitability or regulatory compliance.
 
 - **Inputs.** Check the target, observation time and label horizon.
   [Workspace](../src/autoxgb/workspace.py) can apply a domain template before
-  training. Check the actual features and fitted parameters. Some settings in
-  the [finance templates](../src/autoxgb/templates/finance.py) have no effect
-  on training ([#12](https://github.com/esploro-group/autoxgb/issues/12)).
+  training. A template checks for expected columns, warns about columns it
+  flags as sensitive (recorded in `template_validation`), adds domain features
+  and names headline metrics (`template_metrics`). It does not set
+  hyperparameters or run compliance checks; see the
+  [finance templates](../src/autoxgb/templates/finance.py). Check the actual
+  features and fitted parameters.
 - **Preprocessing.** The [trainer](../src/autoxgb/training/trainer.py) fits
   an [AutoEncoder](../src/autoxgb/preprocessing/encoder.py) on the training
   rows of each split. Review the inferred types, imputation, encoding and

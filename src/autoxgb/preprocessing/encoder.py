@@ -70,7 +70,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
                 or isinstance(dtype, pd.CategoricalDtype)
             ):
                 self.categorical_cols_.append(col)
-            elif X[col].dtype in ["int64", "int32", "float64", "float32"]:
+            elif pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype):
                 # Check if it's actually categorical (small number of unique values)
                 n_unique = X[col].nunique()
                 if n_unique < 10 and n_unique < len(X) * 0.05:
@@ -117,8 +117,11 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         # Fit imputers for missing values
         if self.handle_missing:
             for col in self.categorical_cols_:
-                imputer = SimpleImputer(strategy="most_frequent")
-                imputer.fit(X[[col]])
+                # pd.NA makes the imputer recognise both None and NaN in object columns.
+                imputer = SimpleImputer(
+                    strategy="most_frequent", missing_values=pd.NA, keep_empty_features=True
+                )
+                X[col] = np.asarray(imputer.fit_transform(X[[col]])).ravel()
                 self.imputers_[col] = imputer
 
             for col in self.numerical_cols_:
@@ -178,24 +181,29 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
 
         Returns:
             X_transformed: Encoded features
+
+        Raises:
+            ValueError: If the encoder is unfitted or any fitted columns are absent.
         """
         if not self.encoders_ and not self.scalers_:
             raise ValueError("Encoder not fitted. Call fit() first.")
+
+        required = self.numerical_cols_ + self.categorical_cols_
+        missing = [col for col in required if col not in X.columns]
+        if missing:
+            raise ValueError(f"Missing model inputs: {missing}")
 
         X = X.copy()
         result_parts = []
 
         # Handle missing values
         if self.handle_missing:
-            for col in self.categorical_cols_ + self.numerical_cols_:
-                if col in self.imputers_ and col in X.columns:
+            for col in required:
+                if col in self.imputers_:
                     X[col] = np.asarray(self.imputers_[col].transform(X[[col]])).ravel()
 
         # Transform categorical columns
         for col in self.categorical_cols_:
-            if col not in X.columns:
-                continue
-
             encoder_info = self.encoders_.get(col)
             if not encoder_info:
                 continue
@@ -218,9 +226,6 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
 
         # Transform numerical columns
         for col in self.numerical_cols_:
-            if col not in X.columns:
-                continue
-
             scaler = self.scalers_.get(col)
             if scaler:
                 scaled = scaler.transform(X[[col]])

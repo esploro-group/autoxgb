@@ -75,6 +75,15 @@ class AutoTemporalFeatures:
         self.selected_lags_: List[int] = []
         self.feature_names_: List[str] = []
 
+    @property
+    def _frequency_alias(self) -> str:
+        """Use the legacy internal aliases for modern pandas frequencies."""
+        return {"h": "H", "min": "T", "s": "S"}.get(self.frequency, self.frequency)
+
+    @property
+    def _intraday(self) -> bool:
+        return self._frequency_alias in ("H", "T", "S")
+
     def analyze(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze time-series characteristics.
 
@@ -147,7 +156,7 @@ class AutoTemporalFeatures:
         else:
             # Use default period based on frequency
             default_periods = {"D": 7, "H": 24, "T": 60, "W": 4, "M": 12}
-            self.detected_period_ = default_periods.get(self.frequency, 7)
+            self.detected_period_ = default_periods.get(self._frequency_alias, 7)
 
         # Use specified period if provided
         period = self.seasonal_period or self.detected_period_
@@ -183,7 +192,8 @@ class AutoTemporalFeatures:
             data: DataFrame with time-series data
 
         Returns:
-            DataFrame with added temporal features
+            DataFrame with added temporal features, in the caller's row order
+            and with the caller's index
         """
         if not self.is_fitted_:
             raise ValueError("AutoTemporalFeatures not fitted. Call fit() first.")
@@ -194,8 +204,11 @@ class AutoTemporalFeatures:
         if not pd.api.types.is_datetime64_any_dtype(df[self.timestamp_col]):
             df[self.timestamp_col] = pd.to_datetime(df[self.timestamp_col])
 
-        # Sort by timestamp
-        df = df.sort_values(self.timestamp_col).reset_index(drop=True)
+        # Lags and rolling windows need time order; a stable sort keeps equal
+        # timestamps in the caller's order. `order` remembers where each row
+        # came from, so the result can be put back in that order at the end.
+        order = df[self.timestamp_col].argsort(kind="stable")
+        df = df.iloc[order]
 
         # 1. Lag features
         for lag in self.selected_lags_:
@@ -214,10 +227,11 @@ class AutoTemporalFeatures:
             df[f"{self.target_col}_rolling_min_{window}"] = rolling.min()
             df[f"{self.target_col}_rolling_max_{window}"] = rolling.max()
 
-        # 3. Exponential moving averages of past values
+        # 3. Exponential moving averages of past values. The span is only a
+        # smoothing constant, so every span is defined even for a short batch;
+        # dropping some would give a scoring batch different columns.
         for span in [7, 14, 30]:
-            if span <= len(df):
-                df[f"{self.target_col}_ema_{span}"] = past.ewm(span=span, adjust=False).mean()
+            df[f"{self.target_col}_ema_{span}"] = past.ewm(span=span, adjust=False).mean()
 
         # 4. Seasonal decomposition is NOT used as a feature: STL is two-sided
         # (each component depends on later observations) and
@@ -236,7 +250,8 @@ class AutoTemporalFeatures:
             for col in holiday_features.columns:
                 df[col] = holiday_features[col].values
 
-        return df
+        # `order` maps sorted rows back to input positions; invert it to undo the sort.
+        return df.iloc[np.argsort(order, kind="stable")]
 
     def fit_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.
@@ -272,7 +287,7 @@ class AutoTemporalFeatures:
         df["is_year_end"] = ts.dt.is_year_end.astype(int)
 
         # Hour and minute for intraday data
-        if self.frequency in ["H", "T", "S"]:
+        if self._intraday:
             df["hour"] = ts.dt.hour
             df["minute"] = ts.dt.minute
 
@@ -298,7 +313,7 @@ class AutoTemporalFeatures:
             df["day_of_year_cos"] = np.cos(2 * np.pi * df["day_of_year"] / 365.25)
 
         # Hour (0-23) for intraday data
-        if "hour" in df.columns:
+        if self._intraday:
             df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24)
             df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24)
 
@@ -352,6 +367,8 @@ class AutoTemporalFeatures:
                 "is_year_end",
             ]
         )
+        if self._intraday:
+            feature_names.extend(["hour", "minute"])
 
         # Cyclical features
         feature_names.extend(
@@ -364,6 +381,8 @@ class AutoTemporalFeatures:
                 "day_of_year_cos",
             ]
         )
+        if self._intraday:
+            feature_names.extend(["hour_sin", "hour_cos"])
 
         # Holiday features
         if self.include_holidays:

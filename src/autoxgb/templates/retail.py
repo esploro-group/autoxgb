@@ -1,7 +1,5 @@
 """Retail and e-commerce domain templates."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -48,29 +46,21 @@ class RetailTemplate(DomainTemplate):
         ]
 
         self.evaluation_metrics = [
-            "auc_roc",
+            "roc_auc",
             "precision",
             "recall",
             "f1_score",
-            "lift_at_k",
+            "precision_at_5pct",
+            "recall_at_5pct",
         ]
 
-        self.compliance_checks = [
-            "gdpr_compliance",
-            "data_retention_policy",
+        # Direct identifiers: flagged in validate_data, not dropped
+        self.sensitive_columns = [
+            "email",
+            "phone",
+            "address",
+            "name",
         ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 6,
-            "learning_rate": 0.1,
-            "n_estimators": 150,
-            "min_child_weight": 3,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 2.0,
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply retail-specific feature engineering.
@@ -177,51 +167,6 @@ class RetailTemplate(DomainTemplate):
 
         return df
 
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run retail-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "gdpr_compliance":
-            # Check for proper data handling
-            pii_fields = ["email", "phone", "address", "name"]
-            found_pii = [field for field in pii_fields if field in data.columns]
-
-            if found_pii:
-                return {
-                    "check": check_name,
-                    "passed": False,
-                    "message": f"PII fields found: {', '.join(found_pii)}. Ensure GDPR compliance.",
-                    "warning": True,
-                }
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "No direct PII found in features",
-                "warning": False,
-            }
-
-        elif check_name == "data_retention_policy":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure customer data retention complies with privacy policies",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)
-
 
 class DemandForecastingTemplate(DomainTemplate):
     """Template for demand forecasting use cases."""
@@ -261,21 +206,6 @@ class DemandForecastingTemplate(DomainTemplate):
             "mape",
             "r2_score",
         ]
-
-        self.compliance_checks = [
-            "forecast_accuracy_threshold",
-        ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 5,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            "min_child_weight": 3,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "objective": "reg:squarederror",
-            "eval_metric": "rmse",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply demand forecasting feature engineering.
@@ -331,29 +261,3 @@ class DemandForecastingTemplate(DomainTemplate):
             df["on_promotion"] = (df["promotions"] > 0).astype(int)
 
         return df
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run demand forecasting compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "forecast_accuracy_threshold":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Monitor MAPE - target <15% for operational use",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)

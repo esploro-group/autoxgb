@@ -42,6 +42,42 @@ def test_autoencoder_detects_categorical_columns():
     assert "num_2" in encoder.numerical_cols_
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    ["int64", "int32", "int16", "int8", "uint8", "Int64", "float64", "float32", "Float64"],
+)
+def test_low_cardinality_numeric_columns_are_categorical_for_every_dtype(dtype):
+    """The same values classify the same however the column is stored."""
+    values = np.arange(300) % 3
+    df = pd.DataFrame({"x": pd.Series(values).astype(dtype), "n": np.arange(300.0)})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "x" in encoder.categorical_cols_
+    assert "n" in encoder.numerical_cols_
+
+
+def test_high_cardinality_int8_column_is_numerical():
+    """A narrow integer dtype does not make a high-cardinality column categorical."""
+    df = pd.DataFrame({"x": pd.Series(np.arange(300) % 120).astype("int8")})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "x" in encoder.numerical_cols_
+
+
+def test_bool_column_stays_numerical():
+    """bool is numeric to pandas but keeps its existing numerical treatment."""
+    df = pd.DataFrame({"flag": [True, False] * 150})
+
+    encoder = AutoEncoder()
+    encoder.fit(df)
+
+    assert "flag" in encoder.numerical_cols_
+
+
 def test_autoencoder_handles_missing_values():
     """Test missing value imputation."""
     df = pd.DataFrame(
@@ -56,6 +92,50 @@ def test_autoencoder_handles_missing_values():
 
     # No missing values should remain
     assert not X_encoded.isnull().any().any()
+
+
+def test_categorical_missing_values_use_training_mode():
+    train = pd.DataFrame({"cat": ["A", "B", np.nan, "A"]})
+    encoder = AutoEncoder()
+    encoded = encoder.fit_transform(train)
+    with_none = AutoEncoder().fit_transform(pd.DataFrame({"cat": ["A", "B", None, "A"]}))
+
+    pd.testing.assert_frame_equal(encoded, with_none)
+    assert encoded.sum().to_dict() == {"cat_A": 3, "cat_B": 1}
+
+    # B is most frequent in this batch, but missing rows must still map to A.
+    batch = pd.DataFrame({"cat": [None, np.nan, "B", "B"]})
+    expected = pd.DataFrame({"cat_A": [1.0, 1.0, 0.0, 0.0], "cat_B": [0.0, 0.0, 1.0, 1.0]})
+    pd.testing.assert_frame_equal(encoder.transform(batch), expected)
+
+
+def test_all_missing_categorical_column_is_retained():
+    train = pd.DataFrame({"cat": [None, np.nan]}, dtype=object)
+    encoder = AutoEncoder()
+    encoded = encoder.fit_transform(train)
+
+    assert encoded.shape == (2, 1)
+    assert (encoded.iloc[:, 0] == 1).all()
+    pd.testing.assert_frame_equal(encoder.transform(train), encoded)
+
+
+def test_label_encoder_fits_only_imputed_categories():
+    train = pd.DataFrame({"cat": ["A", "B", None, np.nan, "A"]})
+    encoder = AutoEncoder(categorical_strategy="label")
+    encoded = encoder.fit_transform(train)
+
+    assert encoder.encoders_["cat"]["encoder"].classes_.tolist() == ["A", "B"]
+    assert encoded["cat"].tolist() == [0, 1, 0, 0, 0]
+
+
+def test_target_encoder_includes_imputed_rows_in_training_mean():
+    train = pd.DataFrame({"cat": ["A", "B", np.nan, "A"]})
+    y = pd.Series([0, 5, 3, 0], name="target")
+    encoder = AutoEncoder(categorical_strategy="target")
+
+    encoded = encoder.fit_transform(train, y)
+
+    assert encoded["cat"].tolist() == [1.0, 5.0, 1.0, 1.0]
 
 
 def test_autoencoder_onehot_encoding():
@@ -99,6 +179,23 @@ def test_autoencoder_transform_unseen_data():
     # Should not raise an error
     assert X_test_encoded is not None
     assert len(X_test_encoded) == len(df_test)
+
+
+def test_transform_lists_all_missing_inputs():
+    frame = pd.DataFrame({"city": ["A", "B"], "age": [20, 30], "amount": [1.0, 2.0]})
+    encoder = AutoEncoder().fit(frame)
+
+    with pytest.raises(ValueError) as exc:
+        encoder.transform(frame[["amount"]])
+    assert str(exc.value) == "Missing model inputs: ['age', 'city']"
+
+
+def test_transform_ignores_extra_columns():
+    frame = pd.DataFrame({"city": ["A", "B"], "age": [20, 30]})
+    encoder = AutoEncoder().fit(frame)
+
+    expected = encoder.transform(frame)
+    pd.testing.assert_frame_equal(encoder.transform(frame.assign(extra=1)), expected)
 
 
 def test_autoencoder_scaling_strategies():

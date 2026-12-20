@@ -85,6 +85,10 @@ class TemporalForecaster:
         self.target_col_ = target_col
         self.exog_cols_ = exog_cols or []
 
+        # The forecaster never exposes the caller's index, and `transform` now keeps
+        # it; a duplicated index would make `loc` align more than one row per X row.
+        data = data.reset_index(drop=True)
+
         # Store a copy for forecasting
         self._last_train_data = data.copy()
 
@@ -185,6 +189,22 @@ class TemporalForecaster:
             or self._last_train_data is None
         ):
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
+            raise ValueError(f"steps must be an integer >= 1, got {steps!r}")
+        if self.use_exog and self.exog_cols_:
+            if exog_future is None:
+                raise ValueError(
+                    "exog_future is required when the forecaster is fitted with exogenous columns"
+                )
+            missing_columns = [
+                column for column in self.exog_cols_ if column not in exog_future.columns
+            ]
+            if missing_columns:
+                raise ValueError(
+                    "exog_future is missing exogenous columns: " + ", ".join(missing_columns)
+                )
+            if len(exog_future) < steps:
+                raise ValueError(f"exog_future needs at least {steps} rows; got {len(exog_future)}")
         temporal_features = self.temporal_features
         model_point, model_lower, model_upper = (
             self.model_point,

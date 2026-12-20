@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -34,7 +34,19 @@ import pandas as pd
 from autoxgb import __version__
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 
+if TYPE_CHECKING:
+    from autoxgb.governance.experiment import GovernedExperiment
+
 SUPPORTED_SUFFIXES = {".csv", ".parquet", ".pq"}
+
+
+def _default_root(root: str | Path | None = None) -> Path:
+    root = root or os.environ.get("AUTOXGB_HOME") or Path.home() / ".autoxgb"
+    return Path(root).expanduser().resolve()
+
+
+def _nothing_to_record() -> None:
+    return None
 
 
 class WorkspaceError(ValueError):
@@ -69,8 +81,7 @@ class Workspace:
         root: str | Path | None = None,
         allowed_dirs: list[str | Path] | None = None,
     ) -> None:
-        root = root or os.environ.get("AUTOXGB_HOME") or Path.home() / ".autoxgb"
-        self.root = Path(root).expanduser().resolve()
+        self.root = _default_root(root)
         self.models_dir = self.root / "models"
         self.models_dir.mkdir(parents=True, exist_ok=True)
 
@@ -209,10 +220,12 @@ class Workspace:
             raise WorkspaceError(f"Entity column {entity_column!r} not found")
 
         template_report = None
+        template_metric_names: list[str] = []
         alert_budget = None
         if template:
             tpl = _get_template(template)
             alert_budget = getattr(tpl, "alert_budget", None)
+            template_metric_names = list(getattr(tpl, "evaluation_metrics", []))
             # Keep IDs out of derived features as well as the encoder.
             ids = X.pop(entity_column) if entity_column is not None else None
             template_report = tpl.validate_data(X)
@@ -271,6 +284,7 @@ class Workspace:
             )
 
         shap_top = self._shap_importance(trainer, X, top_k=20)
+        metrics = trainer.training_metrics or {}
 
         meta = {
             "model_id": model_id,
@@ -294,6 +308,12 @@ class Workspace:
             "optimisation_metric": trainer.optimisation_metric,
             "validation": trainer.validation_summary(),
             "metrics": trainer.training_metrics,
+            # The template's headline metrics, copied from the holdout metrics above.
+            "template_metrics": (
+                {name: metrics[name] for name in template_metric_names if name in metrics}
+                if template
+                else None
+            ),
             "walk_forward": trainer.walk_forward_results,
             "best_params": trainer.best_params,
             "shap_importance": shap_top,
@@ -358,6 +378,28 @@ class Workspace:
         finally:
             temp.unlink(missing_ok=True)
 
+    def governed_experiment(self, model_id: str) -> GovernedExperiment | None:
+        """The governed experiment that fitted ``model_id``, or ``None`` for other models.
+
+        Found through the experiment ledgers, which record each fit's model id.
+        """
+        from autoxgb.governance.experiment import experiment_for_model
+
+        return experiment_for_model(self, model_id)
+
+    def _scoring_guard(
+        self, model_id: str, frame: pd.DataFrame, *, labelled: bool, source: str
+    ) -> Callable[[], None]:
+        """Apply a governed model's holdout seal; call the result after scoring succeeds.
+
+        Raises ``HoldoutSealedError`` for labelled scoring of sealed rows. Models
+        trained outside a governed experiment get a no-op.
+        """
+        experiment = self.governed_experiment(model_id)
+        if experiment is None:
+            return _nothing_to_record
+        return experiment.check_scoring(model_id, frame, labelled=labelled, source=source)
+
     def load_trainer(self, model_id: str) -> AutoXGBTrainer:
         return AutoXGBTrainer.load(self._model_dir(model_id) / "model.pkl")
 
@@ -403,10 +445,15 @@ class Workspace:
                 raise WorkspaceError(f"Expected a model trained on target {target!r}")
             return Classifier(self.load_trainer(model_id), partial(self._features_for, meta))
 
+        frame = self.load_data(path)
+        records = [
+            self._scoring_guard(model_id, frame, labelled=True, source="compare_models")
+            for model_id in dict.fromkeys([champion, challenger])
+        ]
         report = compare_models(
             classifier(champion),
             classifier(challenger),
-            self.load_data(path),
+            frame,
             target=target,
             time_column=time_column,
             benchmark_train=(
@@ -418,12 +465,16 @@ class Workspace:
             f"comparison-{challenger}.json",
             comparison_summary(challenger, report),
         )
+        for record in records:
+            record()
         return report
 
     def monitor(self, model_id: str, path: str | Path) -> dict[str, Any]:
         """Compare a full batch with the development sample, without requiring outcomes."""
         meta = self.get_model(model_id)
-        X = self._features_for(meta, self.load_data(path))
+        frame = self.load_data(path)
+        record = self._scoring_guard(model_id, frame, labelled=False, source="check_stability")
+        X = self._features_for(meta, frame)
         report = self.load_trainer(model_id).monitor(X)
         self._save_evidence(
             model_id,
@@ -437,6 +488,7 @@ class Workspace:
                 "thresholds": report["thresholds"],
             },
         )
+        record()
         return report
 
     def predict(
@@ -450,6 +502,7 @@ class Workspace:
         if (data_path is None) == (records is None):
             raise WorkspaceError("Provide exactly one of data_path or records")
         df = self.load_data(data_path) if data_path is not None else pd.DataFrame(records)
+        record = self._scoring_guard(model_id, df, labelled=False, source="predict")
         X = self._features_for(meta, df)
         trainer = self.load_trainer(model_id)
         proba = None
@@ -472,6 +525,7 @@ class Workspace:
             assert trainer.classes_ is not None  # set for classification by fit()
             out["classes"] = _jsonable(list(trainer.classes_))
             out["probabilities"] = _jsonable(np.round(proba[:max_rows], 6))
+        record()
         return out
 
     def explain(
@@ -494,6 +548,7 @@ class Workspace:
             }
         trainer = self.load_trainer(model_id)
         df = self.load_data(data_path)
+        record = self._scoring_guard(model_id, df, labelled=False, source="explain_model")
         X = self._features_for(meta, df)
         assert trainer.preprocessor is not None  # set by fit(), restored by load()
         X_enc = trainer.preprocessor.transform(X)
@@ -530,6 +585,7 @@ class Workspace:
                     for i in order
                 ],
             }
+        record()
         return _jsonable(out)
 
     def _shap_importance(
@@ -597,6 +653,14 @@ class Workspace:
         card.add_performance_metrics(
             meta.get("metrics") or {}, dataset=val.get("holdout_label", "holdout")
         )
+        if meta.get("template_metrics"):
+            card.add_performance_metrics(
+                meta["template_metrics"],
+                dataset=(
+                    f"{val.get('holdout_label', 'holdout')}, "
+                    f"headline metrics of template `{meta['template']}`"
+                ),
+            )
         wf = meta.get("walk_forward")
         if wf:
             card.add_performance_metrics(
@@ -678,6 +742,24 @@ class Workspace:
         return render()
 
 
+def scoring_guard_for_file(
+    model_path: str | Path, frame: pd.DataFrame, *, labelled: bool, source: str
+) -> Callable[[], None]:
+    """Apply the holdout seal to a model given by file, when it is a workspace model.
+
+    The CLI loads models by path. A ``model.pkl`` inside the workspace (``AUTOXGB_HOME``)
+    is looked up by its model id; any other file gets a no-op.
+    """
+    path = Path(model_path).expanduser().resolve()
+    root = _default_root()
+    folder = path.parent
+    if path.name != "model.pkl" or folder.parent != root / "models":
+        return _nothing_to_record
+    if not (folder / "meta.json").exists():
+        return _nothing_to_record
+    return Workspace(root)._scoring_guard(folder.name, frame, labelled=labelled, source=source)
+
+
 def _get_template(name: str):
     from autoxgb.templates import get_registry
 
@@ -702,6 +784,9 @@ def list_templates() -> list[dict[str, Any]]:
                 "description": t.description,
                 "required_features": t.required_features,
                 "optional_features": t.optional_features,
+                "sensitive_columns": t.sensitive_columns,
+                "evaluation_metrics": t.evaluation_metrics,
+                "alert_budget": t.alert_budget,
             }
         )
     return out

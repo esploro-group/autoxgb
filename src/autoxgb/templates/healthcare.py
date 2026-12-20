@@ -1,7 +1,5 @@
 """Healthcare domain templates."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -24,7 +22,7 @@ class HealthcareTemplate(DomainTemplate):
             template_name="healthcare_risk_stratification",
             domain="healthcare",
             use_case="risk_stratification",
-            description="Patient risk assessment with HIPAA compliance and clinical validation",
+            description="Patient risk stratification with clinical risk features",
         )
 
     def _configure(self) -> None:
@@ -47,32 +45,22 @@ class HealthcareTemplate(DomainTemplate):
         ]
 
         self.evaluation_metrics = [
-            "auc_roc",
+            "roc_auc",
             "precision",
             "recall",
             "f1_score",
-            "sensitivity",
-            "specificity",
         ]
 
-        self.compliance_checks = [
-            "hipaa_compliance",
-            "clinical_validation",
-            "algorithmic_fairness",
-            "explainability_requirement",
+        # Direct identifiers: flagged in validate_data, not dropped
+        self.sensitive_columns = [
+            "patient_name",
+            "ssn",
+            "medical_record_number",
+            "email",
+            "phone",
+            "address",
+            "date_of_birth",
         ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 5,  # Shallow trees for interpretability
-            "learning_rate": 0.05,
-            "n_estimators": 150,
-            "min_child_weight": 5,  # Conservative to avoid overfitting
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 3.0,
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply healthcare-specific feature engineering.
@@ -160,75 +148,6 @@ class HealthcareTemplate(DomainTemplate):
 
         return df
 
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run healthcare-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "hipaa_compliance":
-            # Check for PHI (Protected Health Information)
-            phi_fields = [
-                "patient_name",
-                "ssn",
-                "medical_record_number",
-                "email",
-                "phone",
-                "address",
-                "date_of_birth",
-            ]
-            found_phi = [field for field in phi_fields if field in data.columns]
-
-            if found_phi:
-                return {
-                    "check": check_name,
-                    "passed": False,
-                    "message": f"PHI found in data: {', '.join(found_phi)}. Remove before training.",
-                    "warning": False,
-                }
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "No direct PHI identifiers found",
-                "warning": False,
-            }
-
-        elif check_name == "clinical_validation":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Model requires clinical validation before deployment",
-                "warning": True,
-            }
-
-        elif check_name == "algorithmic_fairness":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure model performance is equitable across demographic groups",
-                "warning": True,
-            }
-
-        elif check_name == "explainability_requirement":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Clinical decision support requires explainable predictions",
-                "warning": False,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)
-
 
 class ReadmissionPredictionTemplate(DomainTemplate):
     """Template for hospital readmission prediction."""
@@ -239,7 +158,7 @@ class ReadmissionPredictionTemplate(DomainTemplate):
             template_name="healthcare_readmission_prediction",
             domain="healthcare",
             use_case="readmission_prediction",
-            description="30-day hospital readmission prediction with clinical validation",
+            description="30-day hospital readmission prediction",
         )
 
     def _configure(self) -> None:
@@ -263,31 +182,19 @@ class ReadmissionPredictionTemplate(DomainTemplate):
         ]
 
         self.evaluation_metrics = [
-            "auc_roc",
+            "roc_auc",
             "precision",
             "recall",
             "f1_score",
-            "ppv",  # Positive predictive value
-            "npv",  # Negative predictive value
         ]
 
-        self.compliance_checks = [
-            "hipaa_compliance",
-            "cms_penalty_reduction",
-            "intervention_feasibility",
+        # Direct identifiers: flagged in validate_data, not dropped
+        self.sensitive_columns = [
+            "patient_name",
+            "ssn",
+            "mrn",
+            "email",
         ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 6,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            "min_child_weight": 5,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "scale_pos_weight": 4.0,  # Readmissions are minority class
-            "objective": "binary:logistic",
-            "eval_metric": "auc",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply readmission-specific feature engineering.
@@ -352,55 +259,3 @@ class ReadmissionPredictionTemplate(DomainTemplate):
             df["readmission_risk_score"] = sum(risk_factors)
 
         return df
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run readmission-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "hipaa_compliance":
-            phi_fields = ["patient_name", "ssn", "mrn", "email"]
-            found_phi = [field for field in phi_fields if field in data.columns]
-
-            if found_phi:
-                return {
-                    "check": check_name,
-                    "passed": False,
-                    "message": f"PHI found: {', '.join(found_phi)}",
-                    "warning": False,
-                }
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "No PHI identifiers found",
-                "warning": False,
-            }
-
-        elif check_name == "cms_penalty_reduction":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Model targets CMS readmission penalty reduction",
-                "warning": True,
-            }
-
-        elif check_name == "intervention_feasibility":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure predictions enable actionable interventions",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)

@@ -45,6 +45,16 @@ output, so you can tell which scheme produced a number. (With fewer than 20
 training rows there is no inner split; the description then warns that the
 holdout metrics are optimistic.)
 
+## What the row-based fold guarantee covers
+
+When using `TimeSeriesSplitter` directly in row mode, sort the input yourself.
+The [Lean proof](../lean/README.md) establishes that training positions precede
+test positions by the requested integer gap in the **modelled split arithmetic**.
+It does not verify the Python implementation; CI compares Python and Lean on a
+grid of inputs. It does not rule out equal timestamps across a row boundary or
+leakage inside features. Period splits, duration gaps and `PurgedKFold` are
+outside its scope.
+
 ## Multiple rows per timestamp
 
 By default a cut can fall inside a date. When several accounts share the same

@@ -134,8 +134,8 @@ class AutoXGBTrainer:
         Initialize the AutoXGBTrainer.
 
         Args:
-            task: Task type - 'classification', 'regression', 'forecasting', or 'auto'
-            n_trials: Number of Optuna optimization trials
+            task: 'classification', 'regression', 'auto', or 'forecasting' for fit_temporal().
+            n_trials: Positive integer number of Optuna optimization trials.
             time_column: Column that orders rows for time-based validation. It must
                 be present in X unless an explicit validation set is supplied.
             random_seed: Random seed for reproducibility
@@ -167,6 +167,15 @@ class AutoXGBTrainer:
                 or -1 (non-increasing) for regression or binary classification.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
+        if not isinstance(task, str) or task not in ("auto", "forecasting", *_SUMMARY_KEYS):
+            raise ValueError("task must be 'auto', 'classification', 'regression' or 'forecasting'")
+        if (
+            isinstance(n_trials, bool)
+            or not isinstance(n_trials, (int, np.integer))
+            or n_trials < 1
+        ):
+            raise ValueError("n_trials must be a positive integer")
+
         self.task = task
         self.n_trials = n_trials
         self.time_column = time_column
@@ -372,10 +381,13 @@ class AutoXGBTrainer:
                 validation, it must be present and is used only for ordering.
             y: Training target
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
-            test_size: Fraction of rows or periods held out (the most recent when
-                ``time_column`` is set, a random sample otherwise)
+            test_size: Fraction strictly between 0 and 1 of rows or periods to hold out
+                (the most recent when ``time_column`` is set, a random sample otherwise).
             progress_callback: Called after every Optuna trial with a dict
-                ``{"trial", "n_trials", "best_value", "metric", "duration_seconds"}``
+                containing trial number, total trials, best value, metric, duration,
+                sampled Optuna parameters, trial value and trial state. Values are the
+                maximised objective (negative for loss metrics); a pruned trial may
+                have an intermediate value. Missing or non-finite values are None.
             evaluation_only: Group columns kept outside X, with the same index and row order.
                 Only supported with an internal binary classification holdout.
             min_group_size: Minimum holdout rows per group for display and comparison.
@@ -386,6 +398,11 @@ class AutoXGBTrainer:
         Returns:
             self: Fitted trainer instance
         """
+        if not isinstance(test_size, (float, np.floating)) or not 0 < test_size < 1:
+            raise ValueError("test_size must be a float strictly between 0 and 1")
+        if self.task == "forecasting":
+            raise ValueError("Use fit_temporal() for task='forecasting'")
+
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
         time_aware = validation_data is None and self.time_column is not None
@@ -773,6 +790,7 @@ class AutoXGBTrainer:
                     best = study.best_value
                 except ValueError:
                     best = None
+                value = trial.value
                 progress_callback(
                     {
                         "trial": trial.number + 1,
@@ -782,6 +800,9 @@ class AutoXGBTrainer:
                         "n_trials": self.n_trials,
                         "best_value": best,
                         "metric": self.optimisation_metric,
+                        "params": dict(trial.params),
+                        "value": float(value) if value is not None and np.isfinite(value) else None,
+                        "state": trial.state.name.lower(),
                     }
                 )
 
@@ -1080,11 +1101,6 @@ class AutoXGBTrainer:
             raise ValueError("No stability reference saved. Please retrain the tabular model.")
         if X.empty:
             raise ValueError("Cannot monitor an empty sample")
-        if self.preprocessor is not None:
-            required = self.preprocessor.numerical_cols_ + self.preprocessor.categorical_cols_
-            missing = [col for col in required if col not in X]
-            if missing:
-                raise ValueError(f"Missing model inputs: {missing}")
         scores = self._stability_scores(self._encode(X))
         return stability_report(self.stability_reference, X, scores)
 

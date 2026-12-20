@@ -101,10 +101,26 @@ def test_time_series_splitter_insufficient_data():
         list(splitter.split(X))
 
 
-def test_time_series_splitter_invalid_n_splits():
-    """Test error for invalid n_splits."""
-    with pytest.raises(ValueError, match="n_splits must be at least 2"):
-        TimeSeriesSplitter(n_splits=1)
+@pytest.mark.parametrize("n_splits", [1, 2.5, True, "3"])
+def test_time_series_splitter_invalid_n_splits(n_splits):
+    with pytest.raises(ValueError, match=r"n_splits must be an integer >= 2"):
+        TimeSeriesSplitter(n_splits=n_splits)
+
+
+@pytest.mark.parametrize("test_size", [0, -5, 1.5, True, "3"])
+def test_time_series_splitter_invalid_test_size(test_size):
+    with pytest.raises(ValueError, match=r"test_size must be an integer >= 1"):
+        TimeSeriesSplitter(test_size=test_size)
+
+
+def test_time_series_splitter_accepts_minimum_numpy_integer_sizes():
+    splitter = TimeSeriesSplitter(n_splits=np.int64(2), test_size=np.int64(1))
+    splits = list(splitter.split(np.arange(5).reshape(-1, 1)))
+
+    assert len(splits) == 2
+    for train_idx, test_idx in splits:
+        assert len(test_idx) == 1
+        assert train_idx.max() < test_idx.min()
 
 
 def test_time_series_splitter_with_numpy_array():

@@ -31,8 +31,21 @@ class SeasonalityDetector:
         max_period: Optional[int] = None,
         significance_level: float = 0.05,
     ):
-        self.min_period = min_period
-        self.max_period = max_period
+        if (
+            isinstance(min_period, bool)
+            or not isinstance(min_period, (int, np.integer))
+            or min_period < 1
+        ):
+            raise ValueError("min_period must be an integer >= 1")
+        if max_period is not None and (
+            isinstance(max_period, bool)
+            or not isinstance(max_period, (int, np.integer))
+            or max_period < min_period
+        ):
+            raise ValueError("max_period must be an integer >= min_period")
+
+        self.min_period = int(min_period)
+        self.max_period = int(max_period) if max_period is not None else None
         self.significance_level = significance_level
 
     def detect(
@@ -56,26 +69,24 @@ class SeasonalityDetector:
                 - detected_periods: List of all detected periods
                 - has_seasonality: Boolean indicator
         """
-        if isinstance(data, pd.Series):
-            data = cast(np.ndarray, data.values)
-
-        # Remove NaN values
-        data = cast(np.ndarray, data[~np.isnan(data)])
-
-        # Check for constant or near-constant series
-        if np.std(data) < 1e-10:
-            return self._no_seasonality_result()
-
-        # Set max_period based on data length if not specified
-        max_period = self.max_period if self.max_period is not None else min(len(data) // 2, 365)
-
-        if len(data) < self.min_period * 2:
-            return self._no_seasonality_result()
-
         # Validate method
         valid_methods = ["auto", "fft", "acf"]
         if method not in valid_methods:
             raise ValueError(f"method must be one of {valid_methods}, got '{method}'")
+
+        if isinstance(data, pd.Series):
+            data = cast(np.ndarray, data.values)
+
+        # Dropping interior gaps would shorten the periods measured by FFT and ACF.
+        if np.isnan(data).any():
+            filled = pd.Series(data).interpolate(limit_area="inside").dropna()
+            data = cast(np.ndarray, filled.to_numpy())
+
+        if len(data) < self.min_period * 2 or np.std(data) < 1e-10:
+            return self._no_seasonality_result()
+
+        # Set max_period based on data length if not specified
+        max_period = self.max_period if self.max_period is not None else min(len(data) // 2, 365)
 
         # Detect using selected method
         if method == "auto":
@@ -204,26 +215,21 @@ class SeasonalityDetector:
 
     def _determine_seasonality_type(self, data: np.ndarray, period: Optional[int]) -> str:
         """Determine if seasonality is additive or multiplicative."""
-        if period is None or period >= len(data):
+        if period is None or period < 1 or len(data) < 2 * period:
             return "additive"
 
-        # Compare variance in seasonal components
-        try:
-            # Split into seasonal periods
-            n_periods = len(data) // period
-            seasonal_data = data[: n_periods * period].reshape(n_periods, period)
+        # Compare the mean and standard deviation of each complete cycle.
+        n_periods = len(data) // period
+        cycles = data[: n_periods * period].reshape(n_periods, period)
+        levels = np.mean(cycles, axis=1)
+        spreads = np.std(cycles, axis=1)
 
-            # Calculate coefficient of variation for each period
-            cv = np.std(seasonal_data, axis=0) / (np.mean(seasonal_data, axis=0) + 1e-10)
-
-            # If CV increases with level, likely multiplicative
-            mean_level = np.mean(seasonal_data, axis=1)
-            correlation = np.corrcoef(mean_level[:-1], cv.mean(axis=0).repeat(n_periods - 1))[0, 1]
-
-            return "multiplicative" if correlation > 0.3 else "additive"
-
-        except Exception:
+        # Correlation is undefined when either quantity is constant.
+        if np.ptp(levels) == 0 or np.ptp(spreads) == 0:
             return "additive"
+
+        correlation = np.corrcoef(levels, spreads)[0, 1]
+        return "multiplicative" if correlation > 0.3 else "additive"
 
     def _no_seasonality_result(self) -> Dict[str, Any]:
         """Return result indicating no seasonality detected."""
@@ -239,18 +245,46 @@ class SeasonalityDetector:
         """Get common seasonal periods for a given frequency.
 
         Args:
-            frequency: Data frequency ('D', 'H', 'T', etc.)
+            frequency: Data frequency, as a pandas alias or the result of
+                ``pd.infer_freq``: minutes (``'min'``, ``'T'``), hours (``'h'``,
+                ``'H'``), days (``'D'``), weeks (``'W'``, ``'W-SUN'``), months
+                (``'ME'``, ``'MS'``, ``'M'``) or quarters (``'QE-DEC'``,
+                ``'QS'``, ``'Q'``). Anchors and multiples are ignored.
 
         Returns:
             List of common seasonal periods
+
+        Raises:
+            ValueError: If ``frequency`` is not a pandas frequency alias, or is
+                not one of the kinds above.
         """
         periods_map = {
-            "T": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
-            "H": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
+            "min": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
+            "h": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
             "D": [7, 30, 365],  # Day: week, month, year
             "W": [4, 13, 52],  # Week: month, quarter, year
             "M": [3, 6, 12],  # Month: quarter, semi-annual, year
             "Q": [4],  # Quarter: year
         }
+        # Aliases that pandas 2.2+ deprecates; map them here so that they keep
+        # working without a FutureWarning.
+        old_aliases = {"T": "min", "H": "h", "M": "M", "Q": "Q"}
 
-        return periods_map.get(frequency, [7, 30, 365])
+        if frequency in old_aliases:
+            return periods_map[old_aliases[frequency]]
+
+        try:
+            offset = pd.tseries.frequencies.to_offset(frequency)
+        except ValueError as error:
+            raise ValueError(f"Unknown frequency {frequency!r}") from error
+
+        # "W-SUN" -> "W", "QE-DEC" -> "QE"; then "ME"/"MS" -> "M", "QE"/"QS" -> "Q".
+        kind = offset.name.split("-")[0]
+        if kind in ("ME", "MS", "QE", "QS"):
+            kind = kind[0]
+        if kind not in periods_map:
+            raise ValueError(
+                f"No seasonal periods for frequency {frequency!r}; expected minutes, "
+                "hours, days, weeks, months or quarters"
+            )
+        return periods_map[kind]

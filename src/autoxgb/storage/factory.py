@@ -6,7 +6,6 @@ from typing import Optional
 from .base import StorageBackend, StorageConfig, StorageType
 from .local import LocalStorage
 
-
 # Global storage instance
 _storage: Optional[StorageBackend] = None
 _config: Optional[StorageConfig] = None

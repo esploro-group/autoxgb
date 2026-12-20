@@ -1,8 +1,9 @@
 """Tests for HolidayCalendar."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pandas as pd
+import pytest
 
 from autoxgb.temporal.holidays import HolidayCalendar
 
@@ -35,6 +36,12 @@ class TestHolidayCalendar:
 
         # Test non-holiday
         assert not calendar.is_holiday("2024-03-15")
+
+    def test_is_holiday_outside_default_years(self):
+        calendar = HolidayCalendar("US")
+
+        assert calendar.is_holiday("2015-12-25")
+        assert not calendar.is_holiday("2015-12-15")
 
     def test_is_holiday_different_date_formats(self):
         """Test is_holiday with different date formats."""
@@ -81,6 +88,53 @@ class TestHolidayCalendar:
 
         # pandas Timestamp
         assert calendar.is_custom_event(pd.Timestamp("2024-05-20"))
+
+    @pytest.mark.parametrize(
+        "registered_date",
+        [
+            "2024-11-29",
+            "2024/11/29",
+            "2024-11-29 17:30:00",
+            date(2024, 11, 29),
+            datetime(2024, 11, 29, 13),
+            pd.Timestamp("2024-11-29T18:15:00"),
+        ],
+    )
+    def test_custom_event_date_formats_match_same_calendar_day(self, registered_date):
+        calendar = HolidayCalendar(years=[2024])
+        calendar.add_custom_event("promo", [registered_date])
+        for query in (
+            "2024-11-29",
+            "2024/11/29",
+            "2024-11-29 17:30:00",
+            date(2024, 11, 29),
+            datetime(2024, 11, 29, 13),
+            pd.Timestamp("2024-11-29T18:15:00"),
+        ):
+            assert calendar.is_custom_event(query)
+
+        dates = pd.date_range("2024-11-28", "2024-11-30", freq="D")
+        features = calendar.generate_features(dates)
+        assert list(features["is_custom_event"]) == [False, True, False]
+
+    @pytest.mark.parametrize("bad_date", ["not-a-date", "", "NaT", pd.NaT])
+    def test_invalid_custom_event_date_names_event_and_preserves_existing_dates(self, bad_date):
+        calendar = HolidayCalendar(years=[2024])
+        calendar.add_custom_event("promo", ["2024-11-29"])
+
+        with pytest.raises(ValueError, match="custom event 'promo'"):
+            calendar.add_custom_event("promo", ["2024-12-20", bad_date])
+
+        assert calendar.is_custom_event("2024-11-29")
+        assert not calendar.is_custom_event("2024-12-20")
+
+    def test_equivalent_custom_event_dates_are_deduplicated(self):
+        calendar = HolidayCalendar(years=[2024])
+        calendar.add_custom_event(
+            "promo", ["2024/11/29", date(2024, 11, 29), pd.Timestamp("2024-11-29T18:15:00")]
+        )
+
+        assert calendar.custom_events["promo"] == {date(2024, 11, 29)}
 
     def test_generate_features_basic(self):
         """Test basic feature generation."""
@@ -196,6 +250,19 @@ class TestHolidayCalendar:
         # Should be sorted
         assert holidays == sorted(holidays)
 
+    def test_get_holidays_in_range_rejects_reversed_bounds(self):
+        """A start after the end is an error, not an empty list."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+
+        with pytest.raises(ValueError, match=r"2024-12-31.*2024-01-01"):
+            calendar.get_holidays_in_range("2024-12-31", "2024-01-01")
+
+    def test_get_holidays_in_range_single_holiday_day(self):
+        """A one-day range on a holiday returns that holiday."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+
+        assert calendar.get_holidays_in_range("2024-07-04", "2024-07-04") == [date(2024, 7, 4)]
+
     def test_get_supported_countries(self):
         """Test getting supported countries."""
         countries = HolidayCalendar.get_supported_countries()
@@ -204,10 +271,10 @@ class TestHolidayCalendar:
         # Should at least support US
         assert "US" in countries
 
-    def test_fallback_to_basic_us_holidays(self):
+    def test_fallback_to_basic_us_holidays(self, monkeypatch):
         """Test fallback to basic US holidays if library unavailable."""
-        # This will use the fallback for unsupported countries
-        calendar = HolidayCalendar(country="XX", years=[2024])
+        monkeypatch.setattr("autoxgb.temporal.holidays.HOLIDAYS_AVAILABLE", False)
+        calendar = HolidayCalendar(country="US", years=[2024])
 
         # Should still have some US holidays as fallback
         assert calendar.is_holiday("2024-01-01")  # New Year's
@@ -292,6 +359,17 @@ class TestHolidayCalendar:
         assert calendar.is_holiday("2023-01-01")
         assert calendar.is_holiday("2024-01-01")
 
+    def test_holiday_distances_look_beyond_the_requested_year(self):
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.DatetimeIndex(["2024-12-28", "2024-12-31", "2024-01-01", "2024-01-02"])
+
+        features = calendar.generate_features(dates)
+
+        # New Year's Day 2025 is the next holiday for both December dates.
+        assert features["days_to_next_holiday"].iloc[:2].tolist() == [4, 1]
+        # On New Year's Day itself the previous holiday was Christmas 2023.
+        assert features["days_since_last_holiday"].iloc[2:].tolist() == [7, 1]
+
     def test_long_date_range(self):
         """Test feature generation for long date range."""
         calendar = HolidayCalendar(country="US", years=[2023, 2024, 2025])
@@ -313,3 +391,15 @@ class TestHolidayCalendar:
 
         # Should handle gracefully (return 0 or max value)
         assert "days_to_next_holiday" in features.columns
+
+    def test_days_since_last_holiday_uses_most_recent_holiday(self):
+        """Days since last holiday should measure from the closest past holiday."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.DatetimeIndex(["2024-01-02", "2024-07-05", "2024-07-14"])
+
+        features = calendar.generate_features(dates)
+        days_since = features["days_since_last_holiday"].values
+
+        assert days_since[0] == 1  # one day after New Year's Day
+        assert days_since[1] == 1  # one day after Independence Day
+        assert days_since[2] == 10  # ten days after Independence Day

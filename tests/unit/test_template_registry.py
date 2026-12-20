@@ -1,9 +1,11 @@
 """Unit tests for TemplateRegistry."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from autoxgb.templates import get_registry
+from autoxgb.templates import FinanceTemplate, get_registry
+from autoxgb.templates.base import REPORTED_METRICS
 
 
 def test_registry_initialization():
@@ -146,3 +148,63 @@ def test_template_validation():
     validation = template.validate_data(invalid_data)
     assert validation["valid"] is False
     assert len(validation["missing_required"]) > 0
+
+
+@pytest.mark.parametrize("name", get_registry().list_templates())
+def test_templates_only_advertise_what_training_uses(name):
+    """#12: no unapplied hyperparameters or compliance checks; metrics are reported ones."""
+    template = get_registry().get_template(name)
+    info = template.get_template_info()
+
+    assert "hyperparameters" not in info and "compliance_checks" not in info
+    assert not hasattr(template, "recommended_hyperparameters")
+    assert not hasattr(template, "compliance_checks")
+    assert template.evaluation_metrics
+    assert set(template.evaluation_metrics) <= REPORTED_METRICS
+    assert "compliance" not in template.description.lower()
+
+
+@pytest.mark.parametrize(
+    "attr, value",
+    [
+        ("recommended_hyperparameters", {"scale_pos_weight": 50}),
+        ("compliance_checks", ["fair_lending_check"]),
+        ("evaluation_metrics", ["roc_auc", "lift_at_k"]),
+    ],
+)
+def test_custom_template_with_unapplied_settings_is_rejected(attr, value):
+    class Custom(FinanceTemplate):
+        def _configure(self):
+            super()._configure()
+            setattr(self, attr, value)
+
+    with pytest.raises(ValueError, match=attr if attr != "evaluation_metrics" else "lift_at_k"):
+        Custom()
+
+
+def test_regression_template_metrics_reach_metadata_and_card(tmp_path):
+    from autoxgb.workspace import Workspace
+
+    rng = np.random.default_rng(3)
+    n = 120
+    df = pd.DataFrame(
+        {
+            "date": pd.date_range("2024-01-01", periods=n, freq="D").astype(str),
+            "price": rng.uniform(5, 15, n),
+            "units": rng.uniform(50, 150, n),
+        }
+    )
+    csv = tmp_path / "demand.csv"
+    df.to_csv(csv, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(
+        csv, "units", task="regression", n_trials=1, template="retail_demand_forecasting"
+    )
+
+    names = get_registry().get_template("retail_demand_forecasting").evaluation_metrics
+    assert meta["template_metrics"] == {name: meta["metrics"][name] for name in names}
+    card = ws.model_card(meta["model_id"])["markdown"]
+    assert "headline metrics of template `retail_demand_forecasting`" in card
+
+    plain = ws.train(csv, "units", task="regression", n_trials=1)
+    assert plain["template_metrics"] is None

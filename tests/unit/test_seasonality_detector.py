@@ -1,5 +1,7 @@
 """Tests for SeasonalityDetector."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -62,6 +64,37 @@ class TestSeasonalityDetector:
         assert detector.min_period == 4
         assert detector.max_period == 50
         assert detector.significance_level == 0.01
+
+    @pytest.mark.parametrize("min_period", [0, -1, True, False, np.bool_(True), 2.5, "7", None])
+    def test_invalid_min_period_raises_error(self, min_period):
+        with pytest.raises(ValueError, match="min_period must be an integer >= 1"):
+            SeasonalityDetector(min_period=min_period)
+
+    @pytest.mark.parametrize("max_period", [0, -1, True, False, np.bool_(True), 2.5, "7", 1])
+    def test_invalid_max_period_raises_error(self, max_period):
+        with pytest.raises(ValueError, match="max_period must be an integer >= min_period"):
+            SeasonalityDetector(max_period=max_period)
+
+    def test_reversed_period_bounds_raise_error(self):
+        with pytest.raises(ValueError, match="max_period must be an integer >= min_period"):
+            SeasonalityDetector(min_period=30, max_period=5)
+
+    def test_equal_period_bounds_and_numpy_integers(self):
+        detector = SeasonalityDetector(min_period=np.int64(1), max_period=np.int64(1))
+        assert detector.min_period == detector.max_period == 1
+        assert type(detector.min_period) is int
+        assert type(detector.max_period) is int
+
+    @pytest.mark.parametrize("data", [np.ones(50), np.arange(3)])
+    def test_invalid_method_rejected_before_early_returns(self, data):
+        with pytest.raises(ValueError, match="method must be one of"):
+            SeasonalityDetector().detect(data, method="fftt")
+
+    def test_detect_period_seven_with_defaults(self):
+        data = np.sin(np.arange(200) * 2 * np.pi / 7)
+        result = SeasonalityDetector().detect(data)
+        assert result["has_seasonality"] is True
+        assert result["dominant_period"] == 7
 
     def test_detect_non_seasonal_series(self, non_seasonal_series):
         """Test detection on non-seasonal series."""
@@ -147,6 +180,34 @@ class TestSeasonalityDetector:
 
         assert "seasonality_type" in result
         assert result["seasonality_type"] in ["additive", "multiplicative", "none"]
+
+    def test_detect_multiplicative_cycles(self):
+        levels = np.arange(1, 21, dtype=float)
+        pattern = np.array([1.0, 2.0, 3.0, 2.0])
+        data = (levels[:, None] * pattern).ravel()
+
+        result = SeasonalityDetector().detect(data)
+
+        assert result["dominant_period"] == 4
+        assert result["seasonality_type"] == "multiplicative"
+
+    @pytest.mark.parametrize(
+        "cycles",
+        [
+            (np.arange(1, 9)[:, None] * [-1.0, 0.0, 1.0, 0.0]) + 10,
+            np.arange(8)[:, None] + [1.0, 2.0, 3.0, 2.0],
+            np.array([[1.0, 2.0, 3.0, 2.0]]),
+        ],
+        ids=["constant-level", "constant-spread", "one-full-cycle"],
+    )
+    def test_undefined_correlation_is_additive_without_warnings(self, cycles):
+        data = np.append(cycles.ravel(), 1.0)  # Ignore the incomplete final cycle.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            result = SeasonalityDetector()._determine_seasonality_type(data, 4)
+
+        assert result == "additive"
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
 
     def test_additive_seasonality(self):
         """Test detection of additive seasonality."""
@@ -301,6 +362,28 @@ class TestSeasonalityDetector:
         # Should detect period close to 365
         assert 350 <= result["dominant_period"] <= 380
 
+    def test_missing_values_preserve_weekly_period(self):
+        data = np.sin(2 * np.pi * np.arange(364) / 7)
+        data[::5] = np.nan
+
+        result = SeasonalityDetector().detect(pd.Series(data))
+
+        assert result["dominant_period"] == 7
+
+    def test_trim_missing_edges_and_interpolate_interior(self):
+        detector = SeasonalityDetector()
+        complete = np.tile([0.0, 1.0, 2.0, 1.0], 20)
+        data = np.pad(complete, (2, 3), constant_values=np.nan)
+        data[3::4] = np.nan
+
+        assert detector.detect(data) == detector.detect(complete)
+
+    def test_all_missing_values_have_no_seasonality(self):
+        result = SeasonalityDetector().detect(np.full(20, np.nan))
+
+        assert result["has_seasonality"] is False
+        assert result["dominant_period"] is None
+
     def test_series_with_missing_values(self):
         """Test handling of series with NaN values."""
         np.random.seed(42)
@@ -316,3 +399,39 @@ class TestSeasonalityDetector:
 
         assert isinstance(result, dict)
         assert "has_seasonality" in result
+
+
+@pytest.mark.parametrize(
+    ("frequency", "expected"),
+    [
+        ("min", [60, 60 * 24, 60 * 24 * 7]),
+        ("T", [60, 60 * 24, 60 * 24 * 7]),
+        ("h", [24, 24 * 7, 24 * 30]),
+        ("H", [24, 24 * 7, 24 * 30]),
+        ("D", [7, 30, 365]),
+        ("W", [4, 13, 52]),
+        ("W-SUN", [4, 13, 52]),
+        ("ME", [3, 6, 12]),
+        ("MS", [3, 6, 12]),
+        ("M", [3, 6, 12]),
+        ("QE-DEC", [4]),
+        ("QS-OCT", [4]),
+        ("Q", [4]),
+    ],
+)
+def test_get_seasonal_periods_by_kind_of_frequency(frequency, expected):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert SeasonalityDetector().get_seasonal_periods(frequency) == expected
+
+
+def test_get_seasonal_periods_of_an_inferred_hourly_frequency():
+    inferred = pd.infer_freq(pd.date_range("2024-01-01", periods=10, freq="h"))
+
+    assert SeasonalityDetector().get_seasonal_periods(inferred) == [24, 168, 720]
+
+
+@pytest.mark.parametrize("frequency", ["not-a-freq", "YE", "s"])
+def test_get_seasonal_periods_rejects_an_unknown_frequency(frequency):
+    with pytest.raises(ValueError, match=frequency):
+        SeasonalityDetector().get_seasonal_periods(frequency)

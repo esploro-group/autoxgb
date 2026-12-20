@@ -432,24 +432,32 @@ def compare(
 ) -> dict[str, Any] | None:
     """Compare two binary models on the same rows, with paired intervals."""
     from autoxgb import AutoXGBTrainer
+    from autoxgb.governance.errors import GovernanceError
     from autoxgb.validation.comparison import Classifier, compare_models
-    from autoxgb.workspace import Workspace
+    from autoxgb.workspace import Workspace, scoring_guard_for_file
 
     try:
         ws = Workspace()
         paths = [Path(name) for name in (champion, challenger)]
         files = [p.suffix.lower() == ".pkl" for p in paths]
         if all(files):
+            frame = ws.load_data(data)
+            records = [
+                scoring_guard_for_file(p, frame, labelled=True, source="compare")
+                for p in dict.fromkeys(p.resolve() for p in paths)
+            ]
             report = compare_models(
                 Classifier(AutoXGBTrainer.load(paths[0])),
                 Classifier(AutoXGBTrainer.load(paths[1])),
-                ws.load_data(data),
+                frame,
                 target=target,
                 time_column=time_column,
                 benchmark_train=(
                     ws.load_data(benchmark_train) if benchmark_train is not None else None
                 ),
             )
+            for record in records:
+                record()
         elif any(files):
             raise ValueError("Supply two workspace IDs or two .pkl files")
         else:
@@ -461,6 +469,11 @@ def compare(
                 time_column=time_column,
                 benchmark_train=benchmark_train,
             )
+    except GovernanceError as exc:
+        if json_output:
+            raise _CommandError(exc.code, exc.message) from exc
+        typer.echo(f"Cannot compare models: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     except (OSError, ValueError, KeyError) as exc:
         if json_output:
             raise _CommandError("comparison_failed", str(exc)) from exc
@@ -482,6 +495,7 @@ def monitor(
     """Print a Markdown stability report for a batch of unlabelled data."""
     import pandas as pd
     from autoxgb import AutoXGBTrainer
+    from autoxgb.workspace import scoring_guard_for_file
 
     try:
         if data.suffix.lower() == ".csv":
@@ -490,7 +504,9 @@ def monitor(
             frame = pd.read_parquet(data)
         else:
             raise ValueError("Use a CSV or Parquet file for the current data")
+        record = scoring_guard_for_file(model, frame, labelled=False, source="monitor")
         report = AutoXGBTrainer.load(model).monitor(frame)
+        record()
     except (OSError, ValueError, KeyError) as exc:
         typer.echo(f"Cannot monitor model: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -522,7 +538,9 @@ def validate(
     """
     import pandas as pd
     from autoxgb import AutoXGBTrainer
+    from autoxgb.governance.errors import GovernanceError
     from autoxgb.validation.evaluator import ModelEvaluator
+    from autoxgb.workspace import scoring_guard_for_file
 
     console.print(Panel.fit("[bold cyan]Model Validation[/bold cyan]"))
     console.print(f"\n[green]✓[/green] Data: {data_path}")
@@ -564,6 +582,13 @@ def validate(
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows")
 
+    # A governed workspace model keeps its out-of-time holdout sealed here too.
+    try:
+        record = scoring_guard_for_file(model_path, df, labelled=True, source="validate")
+    except GovernanceError as e:
+        console.print(f"[red]✗[/red] {e.message}")
+        _fail(json_output, e.code, e.message)
+
     # Load model
     console.print("\n[yellow]⚙[/yellow]  Loading model...")
     try:
@@ -599,6 +624,7 @@ def validate(
         metrics.update(
             alert_budget_metrics((y == trainer.classes_[1]).to_numpy(), probabilities[:, 1])
         )
+    record()
 
     # Print metrics
     console.print("\n[bold]📊 Validation Metrics:[/bold]")
@@ -661,6 +687,7 @@ def explain(
     import pandas as pd
     from autoxgb import AutoXGBTrainer
     from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+    from autoxgb.workspace import scoring_guard_for_file
 
     console.print(Panel.fit("[bold cyan]Model Explainability (SHAP Analysis)[/bold cyan]"))
     console.print(f"\n[green]✓[/green] Model: {model_path}")
@@ -701,6 +728,7 @@ def explain(
         raise typer.Exit(code=1)
 
     console.print("[green]✓[/green] Model loaded")
+    record = scoring_guard_for_file(model_path, df, labelled=False, source="explain")
 
     # Preprocess data
     console.print("\n[yellow]⚙[/yellow]  Preprocessing data...")
@@ -732,6 +760,7 @@ def explain(
     except Exception as e:
         console.print(f"[red]✗[/red] Error calculating SHAP values: {e}")
         raise typer.Exit(code=1)
+    record()
 
     # Get feature importance
     importance_df = analyzer.get_feature_importance()

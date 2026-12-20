@@ -24,8 +24,8 @@ jobs:
       OMP_NUM_THREADS: "1"
       AUTOXGB_PROGRESS_BAR: "0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
@@ -53,11 +53,36 @@ jobs:
           print("server.json OK", meta["version"])
           PY
 
+  lean:
+    name: Row split proof and Python parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean
+          auto-config: "false"
+          build: "true"
+          use-github-cache: "false"
+      - name: Audit the row split proof
+        working-directory: lean
+        run: lake env lean AutoxgbSplits/Audit.lean
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra dev
+      - name: Compare Lean folds with the Python splitter
+        run: |
+          uv run --no-sync python -c 'import shutil; assert shutil.which("lake"), "Lake required"'
+          uv run --no-sync pytest -q tests/unit/test_time_series_splitter_lean_cases.py
+
   plugin:
     name: Agent plugin manifests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check plugin manifests and skills
         run: python3 scripts/check-plugin.py
 
@@ -65,8 +90,8 @@ jobs:
     name: Build and twine check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: "3.12"
       - run: uv build
@@ -79,8 +104,8 @@ jobs:
       run:
         working-directory: studio-ui/dashboard
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm

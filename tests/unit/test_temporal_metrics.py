@@ -164,6 +164,19 @@ class TestTemporalMetrics:
         # Should handle zeros by masking or returning inf
         assert isinstance(mape, float)
 
+    def test_mape_warns_when_zero_actuals_skipped(self):
+        """Test MAPE warns when rows with zero actuals are excluded."""
+        with pytest.warns(UserWarning, match="3 of 4"):
+            result = TemporalMetrics.mape([0, 0, 0, 100], [50, 50, 50, 100])
+
+        assert result == 0.0
+
+    def test_mape_no_warning_without_zero_actuals(self, recwarn):
+        """Test MAPE emits no warning when no actuals are zero."""
+        TemporalMetrics.mape([10, 20, 30, 100], [12, 18, 33, 100])
+
+        assert len(recwarn) == 0
+
     def test_rmsse_perfect_predictions(self, perfect_predictions, training_data):
         """Test RMSSE with perfect predictions."""
         y_true, y_pred = perfect_predictions
@@ -425,3 +438,124 @@ class TestTemporalMetrics:
         assert "r2" in result
         # R² should be between -inf and 1 (can be negative for poor models)
         assert result["r2"] <= 1.0
+
+
+class TestTemporalMetricsListInputs:
+    """List inputs give the same results as array and Series inputs."""
+
+    y_true = [100.0, 200.0, 400.0]
+    y_pred = [110.0, 200.0, 400.0]
+    y_train = [80.0, 90.0, 100.0, 110.0]
+
+    def test_mape_list_input(self):
+        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(100 * (0.1 / 3))
+
+    @pytest.mark.parametrize(
+        "metric",
+        ["smape", "mape", "forecast_bias"],
+    )
+    def test_pair_metrics_agree_across_input_types(self, metric):
+        func = getattr(TemporalMetrics, metric)
+        expected = func(np.array(self.y_true), np.array(self.y_pred))
+        assert func(self.y_true, self.y_pred) == pytest.approx(expected)
+        assert func(pd.Series(self.y_true), pd.Series(self.y_pred)) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("metric", ["mase", "rmsse"])
+    def test_scaled_metrics_agree_across_input_types(self, metric):
+        func = getattr(TemporalMetrics, metric)
+        expected = func(np.array(self.y_true), np.array(self.y_pred), np.array(self.y_train))
+        assert func(self.y_true, self.y_pred, self.y_train) == pytest.approx(expected)
+        assert func(
+            pd.Series(self.y_true), pd.Series(self.y_pred), pd.Series(self.y_train)
+        ) == pytest.approx(expected)
+
+    def test_prediction_interval_coverage_list_input(self):
+        coverage = TemporalMetrics.prediction_interval_coverage(
+            self.y_true, [90.0, 190.0, 390.0], [120.0, 210.0, 410.0]
+        )
+        assert coverage == 100.0
+
+    def test_calculate_all_list_input(self):
+        result = TemporalMetrics().calculate_all(
+            self.y_true,
+            self.y_pred,
+            y_train=self.y_train,
+            lower_bound=[90.0, 190.0, 390.0],
+            upper_bound=[120.0, 210.0, 410.0],
+        )
+        assert result["mape"] == pytest.approx(100 * (0.1 / 3))
+        assert result["interval_coverage"] == 100.0
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda: TemporalMetrics.smape([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.mape([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.forecast_bias([1.0, 2.0], [1.0]),
+            lambda: TemporalMetrics.mase([1.0, 2.0], [1.0], [1.0, 2.0]),
+            lambda: TemporalMetrics.rmsse([1.0, 2.0], [1.0], [1.0, 2.0]),
+            lambda: TemporalMetrics().calculate_all([1.0, 2.0], [1.0]),
+        ],
+    )
+    def test_mismatched_lengths_raise(self, call):
+        with pytest.raises(ValueError, match="different lengths"):
+            call()
+
+    @pytest.mark.parametrize(
+        ("metric", "kwargs"),
+        [
+            ("mase", {"y_train": [1.0, 2.0]}),
+            ("smape", {}),
+            ("mape", {}),
+            ("rmsse", {"y_train": [1.0, 2.0]}),
+            ("forecast_bias", {}),
+            ("calculate_all", {}),
+        ],
+    )
+    def test_empty_pair_raises(self, metric, kwargs):
+        with pytest.raises(ValueError, match="^need at least one value$"):
+            getattr(TemporalMetrics(), metric)([], [], **kwargs)
+
+    def test_one_empty_input_raises_length_error(self):
+        with pytest.raises(ValueError, match="different lengths: 0 != 1"):
+            TemporalMetrics.forecast_bias([], [1.0])
+
+    def test_mismatched_interval_lengths_raise(self):
+        with pytest.raises(ValueError, match="different lengths"):
+            TemporalMetrics.prediction_interval_coverage([1.0, 2.0], [0.0, 1.0], [2.0])
+
+    def test_empty_interval_raises(self):
+        with pytest.raises(ValueError, match="need at least one value"):
+            TemporalMetrics.prediction_interval_coverage([], [], [])
+
+    def test_crossed_interval_bounds_raise_with_index(self):
+        with pytest.raises(ValueError, match="index 1"):
+            TemporalMetrics.prediction_interval_coverage(
+                [1.0, 5.0, 2.0],
+                [0.0, 6.0, 3.0],
+                [2.0, 4.0, 1.0],
+            )
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+@pytest.mark.parametrize("period", [0, -2, 2.5, True])
+def test_invalid_seasonal_period(metric, period):
+    with pytest.raises(ValueError, match="seasonal_period"):
+        metric([1, 2], [2, 3], [1, 3, 5, 7], seasonal_period=period)
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+@pytest.mark.parametrize("length", [1, 2])
+def test_insufficient_seasonal_history(metric, length):
+    with pytest.raises(ValueError, match=rf"y_train.*{length}.*seasonal_period.*2"):
+        metric([1, 2], [2, 3], [1] * length, seasonal_period=2)
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+def test_numpy_seasonal_period(metric):
+    assert metric([1, 2], [2, 3], [1, 3, 5], seasonal_period=np.int64(2)) == 0.25
+
+
+def test_calculate_all_rejects_short_history():
+    with pytest.raises(ValueError, match="y_train"):
+        TemporalMetrics().calculate_all([1, 2, 3], [2, 3, 4], y_train=[1])

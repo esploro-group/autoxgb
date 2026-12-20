@@ -73,6 +73,56 @@ class TestWalkForwardValidator:
         assert validator.window_type == "sliding"
         assert validator.max_folds == 5
 
+    @pytest.mark.parametrize("name", ["initial_train_size", "horizon", "step_size", "max_folds"])
+    @pytest.mark.parametrize(
+        "value", [0, -1, 1.5, "2", True, False, np.bool_(True), np.float64(2.0)]
+    )
+    def test_invalid_numeric_argument_raises_error(self, name, value):
+        kwargs = {"initial_train_size": 10, "horizon": 2, "step_size": 2, "max_folds": 3}
+        kwargs[name] = value
+
+        with pytest.raises(ValueError, match=f"{name} must be an integer >= 1"):
+            WalkForwardValidator(**kwargs)
+
+    @pytest.mark.parametrize("name", ["initial_train_size", "horizon", "step_size"])
+    def test_required_numeric_argument_rejects_none(self, name):
+        kwargs = {"initial_train_size": 10, "horizon": 2, "step_size": 2}
+        kwargs[name] = None
+
+        with pytest.raises(ValueError, match=f"{name} must be an integer >= 1"):
+            WalkForwardValidator(**kwargs)
+
+    @pytest.mark.parametrize("window_type", ["expanding", "sliding"])
+    @pytest.mark.parametrize("keep", ["first", "last"])
+    @pytest.mark.parametrize("integer", [int, np.int64])
+    def test_valid_numeric_arguments_keep_chronological_folds(self, window_type, keep, integer):
+        data = pd.DataFrame({"y": range(20)})
+        validator = WalkForwardValidator(
+            initial_train_size=integer(10),
+            horizon=integer(2),
+            step_size=integer(2),
+            max_folds=integer(3),
+            window_type=window_type,
+            keep=keep,
+        )
+
+        splits = validator.split(data)
+        ends = [10, 12, 14] if keep == "first" else [14, 16, 18]
+
+        assert len(splits) == 3
+        for (train, test), end in zip(splits, ends):
+            start = 0 if window_type == "expanding" else end - 10
+            np.testing.assert_array_equal(train, np.arange(start, end))
+            np.testing.assert_array_equal(test, np.arange(end, end + 2))
+            assert train[-1] < test[0]
+
+    def test_none_max_folds_allows_all_folds(self):
+        data = pd.DataFrame({"y": range(20)})
+        validator = WalkForwardValidator(
+            initial_train_size=10, horizon=2, step_size=2, max_folds=None
+        )
+        assert len(validator.split(data)) == 5
+
     def test_invalid_window_type_raises_error(self):
         """Test invalid window type raises error."""
         with pytest.raises(ValueError, match="window_type must be"):
@@ -237,6 +287,17 @@ class TestWalkForwardValidator:
 
         # Predictions and actuals should have same length
         assert len(results["predictions"]) == len(results["actuals"])
+
+    def test_validate_too_few_rows_names_row_counts(self):
+        """A series too short for one fold raises a clear error, not an sklearn one."""
+        df = pd.DataFrame({"x": np.arange(10.0), "y": np.arange(10.0)})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5)
+
+        assert validator.split(df) == []
+        with pytest.raises(ValueError, match=r"initial_train_size \+ horizon = 25 rows, got 10"):
+            validator.validate(df, "y", LinearRegression())
+        with pytest.raises(ValueError, match="= 25 rows, got 10"):
+            validator.cross_val_score(df, "y", LinearRegression())
 
     def test_cross_val_score(self, simple_timeseries_data):
         """Test cross_val_score method."""

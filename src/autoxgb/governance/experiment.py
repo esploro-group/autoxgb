@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,11 +29,16 @@ import numpy as np
 import pandas as pd
 
 from autoxgb.governance.errors import GovernanceError
-from autoxgb.governance.holdout import OutOfTimeWindow, SealedHoldout
+from autoxgb.governance.holdout import (
+    HoldoutSealedError,
+    OutOfTimeWindow,
+    SealedHoldout,
+    _parse_times,
+)
 from autoxgb.governance.leakage import LeakageError, LeakageReport, check_leakage
 from autoxgb.governance.ledger import ExperimentLedger, data_fingerprint
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
-from autoxgb.workspace import Workspace, WorkspaceError, _jsonable
+from autoxgb.workspace import Workspace, WorkspaceError, _jsonable, _nothing_to_record
 
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 # Workspace.train arguments a governed fit sets itself.
@@ -47,6 +53,16 @@ def _fit_counts(counts: dict[str, int]) -> dict[str, int]:
     return {
         "fits": counts.get("fit", 0),
         "fit_attempts": sum(counts.get(k, 0) for k in ("fit", "fit_failed", "fit_blocked")),
+    }
+
+
+def _trial_score_summary(values: list[float]) -> dict[str, int | float | None]:
+    """Summarise finite, completed Optuna objectives for one fit."""
+    return {
+        "count": len(values),
+        "min": min(values) if values else None,
+        "median": float(np.median(values)) if values else None,
+        "max": max(values) if values else None,
     }
 
 
@@ -67,6 +83,14 @@ def list_experiments(
             spec.update(holdout_state=state, **_fit_counts(counts))
         out.append(spec)
     return out
+
+
+def experiment_for_model(workspace: Workspace, model_id: str) -> GovernedExperiment | None:
+    """The governed experiment whose ledger records a fit of ``model_id``, or ``None``."""
+    for path in sorted(_experiments_dir(workspace).glob("*/ledger.jsonl")):
+        if any(e.get("model_id") == model_id for e in ExperimentLedger(path).entries("fit")):
+            return GovernedExperiment(path.parent.name, workspace)
+    return None
 
 
 class GovernedExperiment:
@@ -511,6 +535,81 @@ class GovernedExperiment:
         )
         return {"ok": True, "model_id": model_id, "metrics": entry["metrics"], "seq": entry["seq"]}
 
+    def check_scoring(
+        self,
+        model_id: str,
+        frame: pd.DataFrame,
+        *,
+        labelled: bool,
+        source: str,
+    ) -> Callable[[], None]:
+        """Apply the seal to a model of this experiment scored outside the experiment.
+
+        Overlap uses the experiment's own time column and out-of-time window. Labelled
+        scoring of rows in the window is refused while the holdout is sealed; after the
+        unseal it is allowed and recorded as ``holdout_evaluated``. Unlabelled scoring
+        is always allowed, and recorded as ``holdout_scored`` when it touches the
+        window. Call the returned function once the scoring has succeeded, so a failed
+        attempt leaves no entry.
+        """
+        if self.holdout is None:
+            return _nothing_to_record
+        window = self.holdout.window
+        if labelled:
+            # Fail closed: a missing or unparseable time column cannot hide sealed rows.
+            times = window.times(frame)
+        elif window.time_column in frame.columns:
+            times = _parse_times(frame[window.time_column])
+        else:
+            return _nothing_to_record
+        inside = times >= pd.Timestamp(window.start)
+        if window.end is not None:
+            inside &= times <= pd.Timestamp(window.end)
+        unparseable = int(times.isna().sum())
+        rows = int(inside.sum())
+        if rows == 0 and unparseable == 0:
+            return _nothing_to_record
+        sealed = self.holdout.is_sealed
+        details = {
+            "experiment_id": self.experiment_id,
+            "model_id": model_id,
+            "window": window.to_dict(),
+            "rows_in_window": rows,
+        }
+        if labelled and sealed:
+            raise HoldoutSealedError(
+                f"Model {model_id!r} belongs to governed experiment {self.experiment_id!r}, "
+                f"and {rows} of the rows are in its sealed out-of-time holdout",
+                details=details,
+                next_actions=[
+                    f"Score only rows with {window.time_column} before {window.start}",
+                    "Compare candidates on development (walk-forward) metrics",
+                    "Unseal the holdout once for the final candidate with unseal_holdout",
+                ],
+            )
+        held = frame.loc[inside]
+        fields = {
+            "model_id": model_id,
+            "source": source,
+            "rows": rows,
+            "scored_rows": int(len(frame)),
+            "holdout_sha256": data_fingerprint(held)["sha256"],
+        }
+
+        def record() -> None:
+            if labelled:
+                self.ledger.append("holdout_evaluated", **fields)
+            else:
+                self.ledger.append(
+                    "holdout_scored",
+                    **fields,
+                    sealed=sealed,
+                    labels_present=self.spec["target"] in frame.columns,
+                    unparseable_time_rows=unparseable,
+                )
+
+        return record
+
     # ------------------------------------------------------------- report
 
     def _counts(self) -> dict[str, int]:
@@ -524,8 +623,22 @@ class GovernedExperiment:
         }
 
     def report(self) -> dict[str, Any]:
-        """Everything a reviewer needs to judge the experiment's search, in one object."""
+        """Everything a reviewer needs to judge the experiment's search, in one object.
+
+        Trial score summaries use finite completed objectives only (the maximised
+        Optuna objective, including negated loss metrics). Older ledger entries
+        without scores are not counted.
+        """
         fits = self.ledger.entries("fit")
+        scores_by_fit: dict[int, list[float]] = {}
+        for trial in self.ledger.entries("trial"):
+            value = trial.get("value")
+            if (
+                trial.get("state") == "complete"
+                and isinstance(value, (int, float))
+                and np.isfinite(value)
+            ):
+                scores_by_fit.setdefault(trial["fit"], []).append(float(value))
         unseal = self.holdout.unseal_entry if self.holdout else None
         holdout: dict[str, Any] | None = None
         if self.holdout is not None:
@@ -538,6 +651,7 @@ class GovernedExperiment:
                 "metrics": unseal.get("metrics") if unseal else None,
                 "fits_after_unseal": sum(1 for f in fits if f.get("after_unseal")),
                 "evaluations_after_unseal": len(self.ledger.entries("holdout_evaluated")),
+                "unlabelled_scorings": len(self.ledger.entries("holdout_scored")),
             }
         notes = []
         if self.holdout is None:
@@ -566,6 +680,7 @@ class GovernedExperiment:
                     "fit": f["fit"],
                     "model_id": f["model_id"],
                     "n_trials": f["params"].get("n_trials"),
+                    "trial_scores": _trial_score_summary(scores_by_fit.get(f["fit"], [])),
                     "n_features": len(f.get("features") or []),
                     "dropped_columns": f.get("dropped_columns"),
                     "acknowledged": f.get("acknowledged"),

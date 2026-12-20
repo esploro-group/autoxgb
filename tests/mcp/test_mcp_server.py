@@ -599,6 +599,56 @@ def test_compare_models_matches_workspace(tmp_path, credit_csv):
     anyio.run(run)
 
 
+def test_governed_model_keeps_its_seal_in_the_main_server(tmp_path, credit_csv):
+    from autoxgb.governance import GovernedExperiment
+
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        credit_csv,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-11-01",
+        holdout_end="2019-11-30",
+        workspace=ws,
+    )
+    model = exp.fit(n_trials=1, n_splits=2, n_jobs=1)["model_id"]
+    frame = pd.read_csv(credit_csv)
+    tail = tmp_path / "tail.csv"
+    frame[frame.application_date >= "2019-11-01"].to_csv(tail, index=False)
+    later = tmp_path / "later.csv"
+    frame[frame.application_date > "2019-11-30"].to_csv(later, index=False)
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            args = {"champion": model, "challenger": model, "target": "default"}
+            refused = _payload(await client.call_tool("compare_models", args | {"path": str(tail)}))
+            assert refused["ok"] is False
+            assert refused["error"]["code"] == "HOLDOUT_SEALED"
+            assert refused["error"]["details"]["rows_in_window"] == 30
+            outside = _payload(
+                await client.call_tool("compare_models", args | {"path": str(later)})
+            )
+            assert outside["rows"] == 26
+            assert not exp.ledger.entries("holdout_evaluated")
+
+            predicted = _payload(
+                await client.call_tool("predict", {"model_id": model, "path": str(credit_csv)})
+            )
+            assert predicted["n_rows"] == 360
+            [scored] = exp.ledger.entries("holdout_scored")
+            assert (scored["source"], scored["rows"], scored["sealed"]) == ("predict", 30, True)
+
+            exp.unseal(model, "only candidate")
+            allowed = _payload(await client.call_tool("compare_models", args | {"path": str(tail)}))
+            assert allowed["rows"] == 56
+            [evaluated] = exp.ledger.entries("holdout_evaluated")
+            assert (evaluated["source"], evaluated["rows"]) == ("compare_models", 30)
+            assert exp.ledger.verify() == []
+
+    anyio.run(run)
+
+
 def test_job_result_survives_server_restart(tmp_path, credit_csv):
     async def run():
         root = tmp_path / "ws"

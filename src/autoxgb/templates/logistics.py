@@ -1,7 +1,5 @@
 """Logistics and supply chain domain templates."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -54,24 +52,7 @@ class LogisticsTemplate(DomainTemplate):
             "rmse",
             "mape",
             "r2_score",
-            "on_time_percentage",
         ]
-
-        self.compliance_checks = [
-            "sla_compliance",
-            "delivery_window_feasibility",
-        ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 7,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            "min_child_weight": 3,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "objective": "reg:squarederror",
-            "eval_metric": "rmse",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply logistics-specific feature engineering.
@@ -176,40 +157,6 @@ class LogisticsTemplate(DomainTemplate):
 
         return df
 
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run logistics-specific compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "sla_compliance":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Ensure predictions meet service level agreement targets",
-                "warning": True,
-            }
-
-        elif check_name == "delivery_window_feasibility":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Predictions should account for realistic delivery windows",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)
-
 
 class SupplyChainTemplate(DomainTemplate):
     """Template for supply chain optimization."""
@@ -246,25 +193,7 @@ class SupplyChainTemplate(DomainTemplate):
             "mae",
             "rmse",
             "mape",
-            "stockout_rate",
-            "excess_inventory_rate",
         ]
-
-        self.compliance_checks = [
-            "inventory_turnover_target",
-            "stockout_prevention",
-        ]
-
-        self.recommended_hyperparameters = {
-            "max_depth": 6,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            "min_child_weight": 3,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "objective": "reg:squarederror",
-            "eval_metric": "rmse",
-        }
 
     def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Apply supply chain feature engineering.
@@ -330,37 +259,3 @@ class SupplyChainTemplate(DomainTemplate):
             df["stockout_risk_score"] = sum(risk_components)
 
         return df
-
-    def _run_compliance_check(
-        self,
-        check_name: str,
-        model: Any,
-        data: pd.DataFrame,
-    ) -> dict:
-        """Run supply chain compliance checks.
-
-        Args:
-            check_name: Name of the check
-            model: Trained model
-            data: Dataset
-
-        Returns:
-            Check result
-        """
-        if check_name == "inventory_turnover_target":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Monitor inventory turnover to meet operational targets",
-                "warning": True,
-            }
-
-        elif check_name == "stockout_prevention":
-            return {
-                "check": check_name,
-                "passed": True,
-                "message": "Minimize stockout risk while optimizing inventory levels",
-                "warning": True,
-            }
-
-        return super()._run_compliance_check(check_name, model, data)

@@ -51,7 +51,7 @@ def test_finance_template_initialization():
     assert template.use_case == "credit_scoring"
     assert len(template.required_features) > 0
     assert len(template.evaluation_metrics) > 0
-    assert len(template.compliance_checks) > 0
+    assert "race" in template.sensitive_columns
 
 
 def test_finance_feature_engineering(sample_credit_data):
@@ -89,39 +89,30 @@ def test_finance_data_validation(sample_credit_data):
     assert "age" in validation["missing_required"]
 
 
-def test_finance_hyperparameters():
-    """Test recommended hyperparameters."""
+def test_templates_no_longer_offer_hyperparameters_or_compliance(sample_credit_data):
+    """#12: these were never applied by training, so they must not look usable."""
     template = FinanceTemplate()
 
-    params = template.get_hyperparameters()
+    with pytest.raises(NotImplementedError, match="Optuna"):
+        template.get_hyperparameters()
+    with pytest.raises(NotImplementedError, match="compliance"):
+        template.check_compliance(None, sample_credit_data)
+    info = template.get_template_info()
+    assert "hyperparameters" not in info and "compliance_checks" not in info
 
-    assert "max_depth" in params
-    assert "learning_rate" in params
-    assert "n_estimators" in params
-    assert params["objective"] == "binary:logistic"
-    assert params["scale_pos_weight"] > 1  # For imbalanced data
 
-
-def test_finance_compliance_checks(sample_credit_data):
-    """Test compliance checks for finance."""
+def test_credit_template_flags_protected_attributes(sample_credit_data):
+    """The one data-reading credit check survives as a validation warning."""
     template = FinanceTemplate()
 
-    # Check with protected attributes (should fail)
-    protected_data = sample_credit_data.copy()
-    protected_data["race"] = "unknown"
+    clean = template.validate_data(sample_credit_data)
+    assert clean["sensitive_columns"] == []
+    assert not any("sensitive" in w for w in clean["warnings"])
 
-    results = template.check_compliance(None, protected_data)
-
-    assert results["compliant"] is False
-    assert len(results["violations"]) > 0
-
-    # Check without protected attributes (should pass)
-    results_valid = template.check_compliance(None, sample_credit_data)
-
-    # Fair lending check should pass
-    fair_lending = [c for c in results_valid["checks"] if c["check"] == "fair_lending_check"]
-    assert len(fair_lending) > 0
-    assert fair_lending[0]["passed"] is True
+    flagged = template.validate_data(sample_credit_data.assign(race="unknown"))
+    assert flagged["valid"] is True
+    assert flagged["sensitive_columns"] == ["race"]
+    assert any("race" in w for w in flagged["warnings"])
 
 
 def test_fraud_detection_template_initialization():
@@ -153,17 +144,6 @@ def test_fraud_detection_feature_engineering(sample_fraud_data):
     assert engineered["is_weekend"].isin([0, 1]).all()
 
 
-def test_fraud_detection_hyperparameters():
-    """Test fraud detection hyperparameters."""
-    template = FraudDetectionTemplate()
-
-    params = template.get_hyperparameters()
-
-    # Fraud detection should have high scale_pos_weight (highly imbalanced)
-    assert params["scale_pos_weight"] > 10
-    assert params["max_depth"] > 5  # More complex patterns
-
-
 def test_template_report_generation():
     """Test template report generation."""
     template = FinanceTemplate()
@@ -173,7 +153,9 @@ def test_template_report_generation():
     assert isinstance(report, str)
     assert template.template_name in report
     assert "Required Features" in report
-    assert "Compliance Checks" in report
+    assert "Compliance Checks" not in report and "Hyperparameters" not in report
+    assert "Sensitive Columns" in report and "race" in report
+    assert "Alert Budget" in FraudDetectionTemplate().generate_report()
 
 
 def test_fraud_template_parses_string_timestamps():
@@ -231,6 +213,11 @@ def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path, calibrati
     assert point["rows"] == meta["validation"]["folds"][-1]["test_rows"]
     assert meta["metrics"]["classification_threshold"] == 0.5
     assert "precision_at_2pct" in meta["metrics"]
+    # #12: the template's headline metrics are all computed and recorded, and the
+    # template sets no hyperparameters behind the search's back.
+    names = FraudDetectionTemplate().evaluation_metrics
+    assert meta["template_metrics"] == {name: meta["metrics"][name] for name in names}
+    assert "scale_pos_weight" not in meta["best_params"]
     trainer = ws.load_trainer(model_id)
     assert trainer.validation_info["operating_point"] == point
     assert trainer.training_metrics == meta["metrics"]
@@ -248,6 +235,7 @@ def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path, calibrati
         assert point["scale"] == "raw"
     assert "0.5" in card and "last walk-forward fold" in card
     assert "precision_at_2pct" in card
+    assert "headline metrics of template `finance_fraud_detection`" in card
     assert f"Target alert rate: {point['budget']:.2%}" in card
     assert f"Holdout alert rate at that cutoff: {point['holdout_alert_rate']:.2%}" in card
 

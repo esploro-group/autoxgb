@@ -1,0 +1,58 @@
+name: Dependency audit
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Locked Python dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Export locked dependencies
+        run: uv export --all-extras --format requirements-txt --no-hashes --no-emit-project -o /tmp/autoxgb-requirements.txt
+      - name: Audit Python dependencies
+        shell: bash
+        run: |
+          ignore_args=()
+          while IFS=',' read -r advisory reason review_date; do
+            advisory="${advisory#"${advisory%%[![:space:]]*}"}"
+            advisory="${advisory%"${advisory##*[![:space:]]}"}"
+            review_date="${review_date#"${review_date%%[![:space:]]*}"}"
+            review_date="${review_date%"${review_date##*[![:space:]]}"}"
+            if [[ -n "$advisory" && "$advisory" != "#"* && -n "$review_date" ]]; then
+              expiry_epoch="$(date -u -d "$review_date" +%s 2>/dev/null || true)"
+              if [[ -z "$expiry_epoch" || "$expiry_epoch" -le "$(date -u +%s)" ]]; then
+                continue
+              fi
+              ignore_args+=(--ignore-vuln "$advisory")
+            fi
+          done < .github/pip-audit-ignore.txt
+          uvx --python 3.12 pip-audit --disable-pip --no-deps --strict -r /tmp/autoxgb-requirements.txt "${ignore_args[@]}"
+
+  studio:
+    name: Studio production dependencies
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-ui/dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-ui/dashboard/package-lock.json
+      - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high

@@ -47,6 +47,7 @@ except ImportError:  # mcp 1.x
 
 from autoxgb import __version__
 from autoxgb._jobs import JobRunner, Worker
+from autoxgb.governance.errors import GovernanceError
 from autoxgb.utils.logger import request_id, setup_logger
 from autoxgb.workspace import Workspace, WorkspaceError, list_templates
 
@@ -58,6 +59,9 @@ For time-ordered data (prices, factor panels, loan vintages, transactions) ALWAY
 time_column so validation is walk-forward with an out-of-time holdout instead of a
 random split, which would leak future information. Metrics are estimates on held-out
 data, not guarantees; never present model output as investment advice.
+A model fitted in a governed experiment keeps its out-of-time holdout sealed here too:
+compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
+predict, check_stability and explain_model on those rows are recorded in its ledger.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -193,8 +197,10 @@ def create_server(
     @_log_tool
     def list_domain_templates() -> list[dict[str, Any]]:
         """List domain templates (e.g. finance_credit_scoring, finance_fraud_detection)
-        with their required/optional feature names. Pass a template name to train_model
-        to apply its feature engineering."""
+        with their required/optional feature names, the column names they flag as
+        sensitive, their headline metrics and any alert budget. Pass a template name to
+        train_model to check the data and apply its feature engineering; templates do
+        not set hyperparameters."""
         return list_templates()
 
     @mcp.tool(annotations=WRITES)
@@ -348,15 +354,20 @@ def create_server(
     ) -> dict[str, Any]:
         """Compare two workspace model IDs on one labelled CSV or Parquet holdout.
         Save the latest paired results for the champion's inventory.
-        Optionally fit a logistic benchmark on a separate earlier file."""
-        return ws.compare(
-            champion,
-            challenger,
-            path,
-            target=target,
-            time_column=time_column,
-            benchmark_train=benchmark_train,
-        )
+        Optionally fit a logistic benchmark on a separate earlier file.
+        For a governed model, rows in its sealed out-of-time holdout are refused with
+        ok=false and error.code HOLDOUT_SEALED; after the unseal they are recorded."""
+        try:
+            return ws.compare(
+                champion,
+                challenger,
+                path,
+                target=target,
+                time_column=time_column,
+                benchmark_train=benchmark_train,
+            )
+        except GovernanceError as exc:
+            return exc.to_dict()
 
     @mcp.tool(annotations=WRITES)
     @_log_tool

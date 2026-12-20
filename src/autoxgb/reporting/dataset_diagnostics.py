@@ -276,8 +276,7 @@ class DatasetDiagnostics:
             target_corr = (
                 corr_matrix[self.target_column]
                 .drop(self.target_column)
-                .abs()
-                .sort_values(ascending=False)
+                .sort_values(key=abs, ascending=False)
             )
             result["target_correlations"] = [
                 {"feature": str(feat), "correlation": float(corr)}
@@ -409,14 +408,12 @@ class DatasetDiagnostics:
     def _report_missing_values(self) -> str:
         """Generate missing values section."""
         missing = self.analysis_results["missing_values"]
-        sections = [
-            f"""## Missing Values
+        sections = [f"""## Missing Values
 
 - **Total Missing:** {missing['total_missing']:,}
 - **Overall Missing Percentage:** {missing['overall_missing_percentage']:.2f}%
 - **Columns with Missing Values:** {missing['columns_with_missing']}
-"""
-        ]
+"""]
 
         if missing["missing_by_column"]:
             sections.append("\n### Columns with Missing Values\n")

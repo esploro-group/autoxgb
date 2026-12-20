@@ -8,6 +8,8 @@ This module tracks model performance over time and detects degradation:
 """
 
 from datetime import datetime
+from math import isfinite
+from numbers import Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -16,12 +18,22 @@ import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     f1_score,
+    log_loss,
     mean_absolute_error,
     mean_squared_error,
     precision_score,
     r2_score,
     recall_score,
+    roc_auc_score,
 )
+
+# Metrics where a lower value means better performance.
+LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape", "log_loss"})
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Return True for real, finite metric values."""
+    return isinstance(value, Real) and not isinstance(value, bool) and isfinite(value)
 
 
 class PerformanceMonitor:
@@ -51,6 +63,16 @@ class PerformanceMonitor:
         baseline_metrics: Optional[Dict[str, float]] = None,
         degradation_threshold: float = 0.05,
     ):
+        if task_type not in ("classification", "regression"):
+            raise ValueError(
+                f"Unknown task_type: {task_type!r}. Expected 'classification' or 'regression'."
+            )
+        if not _is_finite_number(degradation_threshold) or degradation_threshold < 0:
+            raise ValueError(
+                f"Invalid degradation_threshold: {degradation_threshold!r}. "
+                "Expected a finite number greater than or equal to 0."
+            )
+
         self.task_type = task_type
         self.baseline_metrics = baseline_metrics or {}
         self.degradation_threshold = degradation_threshold
@@ -95,9 +117,14 @@ class PerformanceMonitor:
             "metadata": metadata or {},
         }
 
-        # Check for degradation
+        # A batch whose metrics could not be computed is degraded even without a baseline.
+        degraded_metrics: List[Dict[str, Any]] = []
+        if "error" in metrics:
+            degraded_metrics.append({"metric": "error", "message": metrics["error"]})
         if self.baseline_metrics:
-            degraded_metrics = self._check_degradation(metrics)
+            degraded_metrics.extend(self._check_degradation(metrics))
+
+        if degraded_metrics or self.baseline_metrics:
             record["degraded_metrics"] = degraded_metrics
             record["is_degraded"] = len(degraded_metrics) > 0
 
@@ -139,6 +166,25 @@ class PerformanceMonitor:
             # Log error but continue
             metrics["error"] = str(e)
 
+        # Ranking and calibration need at least two classes in the batch: roc_auc is
+        # undefined for one class, and log_loss cannot infer the missing label.
+        if y_pred_proba is not None and np.unique(y_true).size > 1:
+            proba = np.asarray(y_pred_proba)
+            try:
+                if proba.ndim == 1 or (proba.ndim == 2 and proba.shape[1] == 2):
+                    positive = proba if proba.ndim == 1 else proba[:, 1]
+                    metrics["roc_auc"] = float(roc_auc_score(y_true, positive))
+                else:
+                    metrics["roc_auc"] = float(
+                        roc_auc_score(y_true, proba, multi_class="ovr", average="weighted")
+                    )
+            except ValueError:
+                pass  # a subset of the classes is not enough to rank
+            try:
+                metrics["log_loss"] = float(log_loss(y_true, proba))
+            except ValueError:
+                pass  # the labels and the probability columns do not agree
+
         return metrics
 
     def _calculate_regression_metrics(
@@ -164,7 +210,14 @@ class PerformanceMonitor:
         return metrics
 
     def _check_degradation(self, current_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Check if performance has degraded compared to baseline."""
+        """Check if performance has degraded compared to baseline.
+
+        The comparison is scaled by ``abs(baseline_value)`` so a negative
+        baseline does not flip the verdict; ``r2`` is allowed to be negative.
+        When the baseline is exactly zero there is no meaningful percentage
+        change, so ``change`` and ``change_pct`` are ``None`` and any move in
+        the worse direction counts as degraded.
+        """
         degraded = []
 
         for metric_name, baseline_value in self.baseline_metrics.items():
@@ -173,16 +226,22 @@ class PerformanceMonitor:
 
             current_value = current_metrics[metric_name]
 
-            # Determine if metric should increase or decrease
-            # For regression: MAE, MSE, RMSE, MAPE should decrease
-            # For classification: accuracy, precision, recall, f1 should increase
-            if metric_name in ["mae", "mse", "rmse", "mape"]:
-                # Lower is better
-                relative_change = (current_value - baseline_value) / baseline_value
-                is_degraded = relative_change > self.degradation_threshold
+            # Metric helpers put an "error" string in the record on failure.
+            if not _is_finite_number(current_value) or not _is_finite_number(baseline_value):
+                continue
+
+            lower_is_better = metric_name in LOWER_IS_BETTER_METRICS
+
+            if baseline_value == 0:
+                is_degraded = current_value > 0 if lower_is_better else current_value < 0
+                relative_change = None
             else:
-                # Higher is better
-                relative_change = (baseline_value - current_value) / baseline_value
+                # For lower-is-better metrics a positive change means worse;
+                # for higher-is-better metrics a negative change means worse.
+                if lower_is_better:
+                    relative_change = (current_value - baseline_value) / abs(baseline_value)
+                else:
+                    relative_change = (baseline_value - current_value) / abs(baseline_value)
                 is_degraded = relative_change > self.degradation_threshold
 
             if is_degraded:
@@ -192,7 +251,7 @@ class PerformanceMonitor:
                         "baseline": baseline_value,
                         "current": current_value,
                         "change": relative_change,
-                        "change_pct": relative_change * 100,
+                        "change_pct": None if relative_change is None else relative_change * 100,
                     }
                 )
 
@@ -251,9 +310,10 @@ class PerformanceMonitor:
                     {
                         "timestamp": alert["timestamp"],
                         "metric": degraded_metric["metric"],
-                        "baseline": degraded_metric["baseline"],
-                        "current": degraded_metric["current"],
-                        "change_pct": degraded_metric["change_pct"],
+                        "baseline": degraded_metric.get("baseline"),
+                        "current": degraded_metric.get("current"),
+                        "change_pct": degraded_metric.get("change_pct"),
+                        "message": degraded_metric.get("message"),
                     }
                 )
 
@@ -268,29 +328,39 @@ class PerformanceMonitor:
         self.baseline_metrics = metrics.copy()
 
     def calculate_trend(self, metric_name: str, window: int = 5) -> Optional[float]:
-        """Calculate trend for a specific metric.
+        """Calculate the trend in performance over the most recent periods.
+
+        Positive slopes indicate improvement. For MAE, MSE, RMSE and MAPE,
+        the sign is reversed because lower values are better.
 
         Args:
             metric_name: Name of metric to analyze
             window: Number of periods for trend calculation
 
         Returns:
-            Trend slope (positive = improving, negative = degrading)
+            The signed slope per period, or None if there is insufficient history
+            or any metric value in the window is missing, non-numeric or non-finite.
+
+        Raises:
+            ValueError: If window is less than 2.
         """
+        if window < 2:
+            raise ValueError("window must be at least 2")
+
         if len(self.performance_history) < window:
             return None
 
         recent_history = self.performance_history[-window:]
-        values = [record["metrics"].get(metric_name, np.nan) for record in recent_history]
+        values = [record["metrics"].get(metric_name) for record in recent_history]
 
-        if any(np.isnan(values)):
+        if not all(_is_finite_number(value) for value in values):
             return None
 
         # Simple linear regression
         x = np.arange(len(values))
         slope, _ = np.polyfit(x, values, 1)
 
-        return float(slope)
+        return float(-slope if metric_name in LOWER_IS_BETTER_METRICS else slope)
 
     def generate_report(self) -> str:
         """Generate performance monitoring report.
@@ -329,7 +399,10 @@ class PerformanceMonitor:
 
             sections.append("### Metrics\n")
             for metric, value in recent["metrics"].items():
-                sections.append(f"- **{metric}:** {value:.4f}")
+                if _is_finite_number(value):
+                    sections.append(f"- **{metric}:** {value:.4f}")
+                else:
+                    sections.append(f"- **{metric}:** {value}")
             sections.append("")
 
         # Degradation alerts
@@ -339,9 +412,16 @@ class PerformanceMonitor:
                 sections.append(f"### Alert at {alert['timestamp']}\n")
                 for degraded in alert["degraded_metrics"]:
                     sections.append(f"- **{degraded['metric']}**")
+                    if "message" in degraded:
+                        sections.append(f"  - {degraded['message']}")
+                        continue
                     sections.append(f"  - Baseline: {degraded['baseline']:.4f}")
                     sections.append(f"  - Current: {degraded['current']:.4f}")
-                    sections.append(f"  - Change: {degraded['change_pct']:.2f}%")
+                    change_pct = degraded["change_pct"]
+                    if change_pct is None:
+                        sections.append("  - Change: n/a (zero baseline)")
+                    else:
+                        sections.append(f"  - Change: {change_pct:.2f}%")
                 sections.append("")
 
         # Trends

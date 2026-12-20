@@ -200,6 +200,33 @@ class TestAutoLagSelector:
         # Should have at least min_lags selected
         assert len(selector.selected_lags_) >= 2
 
+    def test_min_lags_preserves_selected_lags(self):
+        data = np.random.default_rng(42).normal(size=100)
+        original = AutoLagSelector(seasonal_period=10).fit(data).selected_lags_
+        minimum = len(original) + 2
+        selector = AutoLagSelector(seasonal_period=10, min_lags=minimum).fit(data)
+
+        assert {10, 20, 30}.issubset(original)
+        assert len(selector.selected_lags_) == minimum
+        assert set(original).issubset(selector.selected_lags_)
+        missing = [lag for lag in range(1, minimum + 1) if lag not in original]
+        assert selector.selected_lags_ == sorted(original + missing[:2])
+
+    @pytest.mark.parametrize(
+        "options, expected",
+        [
+            ({}, [1, 2]),
+            ({"seasonal_period": 5}, [1, 2, 5]),
+            ({"seasonal_period": 5, "max_lags": 1}, [1]),
+            ({"seasonal_period": 5, "max_lags": 4}, [1, 2]),
+            ({"seasonal_period": 5, "min_lags": 4}, [1, 2, 3, 5]),
+            ({"seasonal_period": 5, "max_lags": 3, "min_lags": 4}, [1, 2, 3]),
+        ],
+    )
+    def test_short_series_lag_selection(self, options, expected):
+        selector = AutoLagSelector(**options).fit(np.arange(10.0))
+        assert selector.selected_lags_ == expected
+
     def test_numpy_array_input(self):
         """Test fitting with numpy array."""
         np.random.seed(42)
@@ -253,3 +280,121 @@ class TestAutoLagSelector:
         selector.fit(simple_series)
 
         assert len(selector.selected_lags_) == len(set(selector.selected_lags_))
+
+    def test_missing_values_keep_the_seasonal_correlation(self):
+        """Interpolating gaps keeps the lag-7 ACF instead of shifting it away."""
+        rng = np.random.default_rng(0)
+        t = np.arange(400)
+        values = np.sin(2 * np.pi * t / 7) + 0.1 * rng.normal(size=400)
+        complete = AutoLagSelector(max_lags=10, method="acf").fit(pd.Series(values))
+        gapped_values = values.copy()
+        gapped_values[::5] = np.nan
+        gapped = AutoLagSelector(max_lags=10, method="acf").fit(pd.Series(gapped_values))
+
+        def lag_seven(selector):
+            acf_values = selector.acf_values_
+            return acf_values[0][7] if isinstance(acf_values, tuple) else acf_values[7]
+
+        assert lag_seven(complete) > 0.8
+        assert lag_seven(gapped) > 0.8
+
+    def test_all_missing_series_falls_back(self):
+        """An all-NaN series still selects the default lag without raising."""
+        selector = AutoLagSelector(max_lags=10).fit(pd.Series([np.nan] * 50))
+
+        assert selector.is_fitted_
+        assert selector.selected_lags_ == [1]
+
+    @pytest.mark.parametrize(
+        "refit_data, expected_lags",
+        [
+            (np.full(20, np.nan), [1]),
+            (np.arange(10.0), [1, 2]),
+        ],
+    )
+    def test_refit_on_short_series_clears_stale_correlations(
+        self, seasonal_series, refit_data, expected_lags
+    ):
+        """Refitting on short or all-NaN data must clear previous ACF/PACF arrays."""
+        selector = AutoLagSelector(max_lags=10).fit(seasonal_series)
+        assert selector.get_acf_values() is not None
+        assert selector.get_pacf_values() is not None
+
+        selector.fit(refit_data)
+
+        assert selector.is_fitted_
+        assert selector.selected_lags_ == expected_lags
+        assert selector.get_acf_values() is None
+        assert selector.get_pacf_values() is None
+        assert selector.acf_values_ is None
+        assert selector.pacf_values_ is None
+
+    @pytest.mark.parametrize(
+        "max_lags, seasonal_period, expected_lags",
+        [
+            (2, None, [1, 2]),
+            (1, None, [1]),
+            (5, 12, [1]),
+        ],
+    )
+    def test_no_significant_lag_fallback_respects_max_lags(
+        self, max_lags, seasonal_period, expected_lags
+    ):
+        """Fallback lags must not exceed max_lags when no lag is significant."""
+        noise = np.random.default_rng(0).normal(size=300)
+        selector = AutoLagSelector(max_lags=max_lags, seasonal_period=seasonal_period).fit(noise)
+
+        assert selector.selected_lags_ == expected_lags
+        assert max(selector.selected_lags_) <= max_lags
+
+    def test_fallback_keeps_seasonal_lag_within_max_lags(self, monkeypatch):
+        """Fallback keeps seasonal_period when both selectors find no significant lags."""
+        monkeypatch.setattr(AutoLagSelector, "_select_from_acf", lambda self: [])
+        monkeypatch.setattr(AutoLagSelector, "_select_from_pacf", lambda self: [])
+        noise = np.random.default_rng(0).normal(size=300)
+        selector = AutoLagSelector(
+            max_lags=30, seasonal_period=12, include_seasonal_lags=False
+        ).fit(noise)
+        assert selector.selected_lags_ == [1, 12]
+
+
+class TestAutoLagSelectorArgumentValidation:
+    """Constructor arguments are validated before they can select bad lags."""
+
+    @pytest.mark.parametrize("max_lags", [-3, 0, True, 2.5, "30", None])
+    def test_invalid_max_lags_rejected(self, max_lags):
+        with pytest.raises(ValueError, match="max_lags must be an integer >= 1"):
+            AutoLagSelector(max_lags=max_lags)
+
+    @pytest.mark.parametrize("min_lags", [-1, 0, True, 2.5, "1", None])
+    def test_invalid_min_lags_rejected(self, min_lags):
+        with pytest.raises(ValueError, match="min_lags must be an integer >= 1"):
+            AutoLagSelector(min_lags=min_lags)
+
+    @pytest.mark.parametrize("seasonal_period", [-4, 0, True, 2.5, "7"])
+    def test_invalid_seasonal_period_rejected(self, seasonal_period):
+        with pytest.raises(ValueError, match="seasonal_period must be None or an integer >= 1"):
+            AutoLagSelector(seasonal_period=seasonal_period)
+
+    @pytest.mark.parametrize(
+        "significance_level", [-0.1, 0, 1, 1.5, True, "0.05", None, float("nan")]
+    )
+    def test_invalid_significance_level_rejected(self, significance_level):
+        with pytest.raises(
+            ValueError, match="significance_level must be a number with 0 < value < 1"
+        ):
+            AutoLagSelector(significance_level=significance_level)
+
+    def test_numpy_integer_arguments_accepted(self):
+        selector = AutoLagSelector(
+            max_lags=np.int64(30), min_lags=np.int32(2), seasonal_period=np.int64(7)
+        )
+        assert selector.max_lags == 30
+        assert selector.min_lags == 2
+        assert selector.seasonal_period == 7
+        assert type(selector.seasonal_period) is int
+
+    def test_negative_seasonal_period_cannot_produce_negative_lags(self):
+        noise = np.random.default_rng(0).normal(size=300)
+        with pytest.raises(ValueError, match="seasonal_period"):
+            AutoLagSelector(seasonal_period=-4).fit(noise)

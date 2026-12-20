@@ -132,8 +132,10 @@ class ModelEvaluator:
 
     def _detect_task(self, y_true: np.ndarray) -> str:
         """Detect whether task is classification or regression."""
-        # Check if values are all integers and limited in range
         unique_values = np.unique(y_true)
+        if unique_values.size and isinstance(unique_values[0], str):
+            return "classification"
+        # Keep the low-cardinality integer heuristic for numeric targets.
         if len(unique_values) <= 20 and np.all(y_true == y_true.astype(int)):
             return "classification"
         return "regression"
@@ -191,14 +193,21 @@ class ModelEvaluator:
         metrics["accuracy"] = float(accuracy_score(y_true, y_pred))
 
         # Check if binary or multiclass
-        n_classes = len(np.unique(y_true))
+        classes = np.unique(y_true)
+        n_classes = len(classes)
+        # Match the second probability column and the confusion matrix ordering.
+        pos_label = classes[1] if n_classes == 2 else 1
         average = "binary" if n_classes == 2 else "weighted"
 
         metrics["precision"] = float(
-            precision_score(y_true, y_pred, average=average, zero_division=0)
+            precision_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
         )
-        metrics["recall"] = float(recall_score(y_true, y_pred, average=average, zero_division=0))
-        metrics["f1_score"] = float(f1_score(y_true, y_pred, average=average, zero_division=0))
+        metrics["recall"] = float(
+            recall_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
+        )
+        metrics["f1_score"] = float(
+            f1_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
+        )
 
         # AUC-ROC (only for binary or if probabilities provided)
         if y_pred_proba is not None:
@@ -208,7 +217,7 @@ class ModelEvaluator:
                     pos_proba = y_pred_proba[:, 1] if y_pred_proba.ndim == 2 else y_pred_proba
                     metrics["roc_auc"] = float(roc_auc_score(y_true, pos_proba))
                     metrics["gini_coefficient"] = float(2.0 * metrics["roc_auc"] - 1.0)
-                    fpr, tpr, _ = roc_curve(y_true, pos_proba)
+                    fpr, tpr, _ = roc_curve(y_true, pos_proba, pos_label=pos_label)
                     metrics["ks_statistic"] = float(np.max(tpr - fpr))
                 else:
                     # Multiclass - use one-vs-rest

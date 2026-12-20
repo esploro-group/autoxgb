@@ -196,12 +196,10 @@ def create_app(
             "SELECT COUNT(*) FROM experiments WHERE status = 'completed'"
         ).fetchone()[0]
 
-        recent_experiments = c.execute(
-            """
+        recent_experiments = c.execute("""
             SELECT id, name, status, progress, created_at
             FROM experiments ORDER BY created_at DESC LIMIT 5
-        """
-        ).fetchall()
+        """).fetchall()
 
         conn.close()
 
@@ -466,14 +464,12 @@ def create_app(
         jobs.recover()
         conn = get_db()
         c = conn.cursor()
-        rows = c.execute(
-            """
+        rows = c.execute("""
             SELECT e.*, d.name as dataset_name
             FROM experiments e
             LEFT JOIN datasets d ON e.dataset_id = d.id
             ORDER BY e.created_at DESC
-        """
-        ).fetchall()
+        """).fetchall()
         conn.close()
 
         experiments = []

@@ -1,0 +1,10 @@
+name = "autoxgb-splits"
+version = "0.1.0"
+defaultTargets = ["AutoxgbSplits", "splitCases"]
+
+[[lean_lib]]
+name = "AutoxgbSplits"
+
+[[lean_exe]]
+name = "splitCases"
+root = "SplitCases"

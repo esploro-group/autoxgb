@@ -7,6 +7,8 @@ This module provides statistical drift detection to monitor:
 """
 
 from datetime import datetime
+from math import isfinite
+from numbers import Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -27,8 +29,14 @@ class DriftDetector:
         baseline_data: Reference dataset to compare against
         baseline_predictions: Reference predictions (optional)
         significance_level: P-value threshold for drift detection (default: 0.05)
-        categorical_method: Method for categorical drift ('chi2' or 'psi')
+        categorical_method: Method for categorical drift ('chi2' or 'psi').
+            PSI flags drift above 0.10, the start of the moderate band.
         numerical_method: Method for numerical drift ('ks' or 'wasserstein')
+
+    Note:
+        PSI bands follow Siddiqi, *Credit Risk Scorecards* (Wiley, 2006):
+        below 0.10 indicates little change, 0.10 to 0.25 moderate change and
+        above 0.25 a significant shift.
 
     Example:
         >>> detector = DriftDetector(baseline_data=X_train)
@@ -36,6 +44,15 @@ class DriftDetector:
         >>> if drift_report['overall_drift']:
         ...     print(f"Drift detected! Score: {drift_report['drift_score']}")
     """
+
+    baseline_data: pd.DataFrame
+    baseline_predictions: Optional[np.ndarray]
+    significance_level: float
+    categorical_method: str
+    numerical_method: str
+    numerical_cols: List[str]
+    categorical_cols: List[str]
+    drift_history: List[Dict[str, Any]]
 
     def __init__(
         self,
@@ -45,6 +62,25 @@ class DriftDetector:
         categorical_method: str = "chi2",
         numerical_method: str = "ks",
     ):
+        if categorical_method not in ("chi2", "psi"):
+            raise ValueError(
+                f"categorical_method must be 'chi2' or 'psi', got {categorical_method!r}"
+            )
+        if numerical_method not in ("ks", "wasserstein"):
+            raise ValueError(
+                f"numerical_method must be 'ks' or 'wasserstein', got {numerical_method!r}"
+            )
+        if (
+            not isinstance(significance_level, Real)
+            or isinstance(significance_level, bool)
+            or not isfinite(significance_level)
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a finite number between 0 and 1, "
+                f"got {significance_level!r}"
+            )
+
         self.baseline_data = baseline_data.copy()
         self.baseline_predictions = baseline_predictions
         self.significance_level = significance_level
@@ -73,7 +109,10 @@ class DriftDetector:
             timestamp: Timestamp for this drift check
 
         Returns:
-            Dictionary containing drift detection results
+            Dictionary containing drift detection results. Compared features report the
+            missing fraction for each input, or None for inputs with zero rows.
+            A feature with baseline values and only missing values in a non-empty batch
+            is drifted and listed in empty_features without a test statistic.
         """
         if timestamp is None:
             timestamp = datetime.now()
@@ -86,66 +125,54 @@ class DriftDetector:
             "prediction_drift": None,
             "drifted_features": [],
             "missing_features": [],
+            "empty_features": [],
         }
 
-        # Check feature drift
         feature_drifts = []
-        p_value: Optional[float]
-        statistic: Optional[float]
+        baseline_size = len(self.baseline_data)
+        new_size = len(new_data)
+        feature_groups = (
+            (self.numerical_cols, self.numerical_method, "numerical", self._detect_numerical_drift),
+            (
+                self.categorical_cols,
+                self.categorical_method,
+                "categorical",
+                self._detect_categorical_drift,
+            ),
+        )
 
-        # Numerical features
-        for col in self.numerical_cols:
-            if col not in new_data.columns:
-                results["missing_features"].append(col)
-                results["drifted_features"].append(col)
-                feature_drifts.append(1.0)
-                continue
+        for columns, method, feature_type, detect in feature_groups:
+            for col in columns:
+                if col not in new_data.columns:
+                    results["missing_features"].append(col)
+                    results["drifted_features"].append(col)
+                    feature_drifts.append(1.0)
+                    continue
 
-            drift_detected, p_value, statistic = self._detect_numerical_drift(
-                self.baseline_data[col].dropna(),
-                new_data[col].dropna(),
-            )
+                baseline = self.baseline_data[col].dropna()
+                new = new_data[col].dropna()
+                p_value: Optional[float]
+                statistic: Optional[float]
+                if new_size > 0 and new.empty and not baseline.empty:
+                    results["empty_features"].append(col)
+                    drift_detected, p_value, statistic = True, None, None
+                else:
+                    drift_detected, p_value, statistic = detect(baseline, new)
 
-            results["feature_drift"][col] = {
-                "drift_detected": drift_detected,
-                "p_value": float(p_value),
-                "statistic": float(statistic),
-                "method": self.numerical_method,
-                "type": "numerical",
-            }
-
-            if drift_detected:
-                results["drifted_features"].append(col)
-                feature_drifts.append(1.0)
-            else:
-                feature_drifts.append(0.0)
-
-        # Categorical features
-        for col in self.categorical_cols:
-            if col not in new_data.columns:
-                results["missing_features"].append(col)
-                results["drifted_features"].append(col)
-                feature_drifts.append(1.0)
-                continue
-
-            drift_detected, p_value, statistic = self._detect_categorical_drift(
-                self.baseline_data[col].dropna(),
-                new_data[col].dropna(),
-            )
-
-            results["feature_drift"][col] = {
-                "drift_detected": drift_detected,
-                "p_value": float(p_value) if p_value is not None else None,
-                "statistic": float(statistic) if statistic is not None else None,
-                "method": self.categorical_method,
-                "type": "categorical",
-            }
-
-            if drift_detected:
-                results["drifted_features"].append(col)
-                feature_drifts.append(1.0)
-            else:
-                feature_drifts.append(0.0)
+                results["feature_drift"][col] = {
+                    "drift_detected": drift_detected,
+                    "p_value": float(p_value) if p_value is not None else None,
+                    "statistic": float(statistic) if statistic is not None else None,
+                    "method": method,
+                    "type": feature_type,
+                    "missing_rate_baseline": (
+                        (baseline_size - len(baseline)) / baseline_size if baseline_size else None
+                    ),
+                    "missing_rate_new": (new_size - len(new)) / new_size if new_size else None,
+                }
+                if drift_detected:
+                    results["drifted_features"].append(col)
+                feature_drifts.append(float(drift_detected))
 
         # Check prediction drift
         if self.baseline_predictions is not None and new_predictions is not None:
@@ -249,8 +276,10 @@ class DriftDetector:
 
                 psi += (new_pct - baseline_pct) * np.log(new_pct / baseline_pct)
 
-            # PSI thresholds: <0.1 no drift, 0.1-0.2 moderate, >0.2 significant
-            drift_detected = psi > 0.1
+            # PSI bands (Siddiqi, Credit Risk Scorecards, Wiley 2006): <0.10
+            # little change, 0.10-0.25 moderate, >0.25 significant. Flag at
+            # the start of the moderate band.
+            drift_detected = psi > 0.10
             return drift_detected, None, psi
 
         else:
@@ -268,7 +297,7 @@ class DriftDetector:
 
         if unique_baseline <= 20 and unique_new <= 20:
             # Treat as categorical (classification)
-            method = "chi2"
+            method = self.categorical_method
             baseline_series = pd.Series(baseline_predictions)
             new_series = pd.Series(new_predictions)
             drift_detected, p_value, statistic = self._detect_categorical_drift(
@@ -276,7 +305,7 @@ class DriftDetector:
             )
         else:
             # Treat as numerical (regression)
-            method = "ks"
+            method = self.numerical_method
             baseline_series = pd.Series(baseline_predictions)
             new_series = pd.Series(new_predictions)
             drift_detected, p_value, statistic = self._detect_numerical_drift(
@@ -351,7 +380,12 @@ class DriftDetector:
         sections.append(f"**Overall Drift:** {'⚠️ YES' if results['overall_drift'] else '✅ NO'}")
         sections.append(f"**Drift Score:** {results['drift_score']:.2%}\n")
 
-        measured_drifts = [f for f in results["drifted_features"] if f in results["feature_drift"]]
+        empty_features = results.get("empty_features", [])
+        measured_drifts = [
+            feature
+            for feature in results["drifted_features"]
+            if feature in results["feature_drift"] and feature not in empty_features
+        ]
         if measured_drifts:
             sections.append("### Drifted Features\n")
             for feature in measured_drifts:
@@ -362,11 +396,16 @@ class DriftDetector:
                     sections.append(f"  - P-value: {drift_info['p_value']:.4f}")
                 if drift_info["statistic"] is not None:
                     sections.append(f"  - Statistic: {drift_info['statistic']:.4f}")
-        elif not results.get("missing_features"):
+        elif not empty_features and not results.get("missing_features"):
             sections.append("### No Feature Drift Detected ✅\n")
 
         if results.get("missing_features"):
             sections.append(f"### Missing Features\n\n- {', '.join(results['missing_features'])}\n")
+
+        if empty_features:
+            sections.append(
+                f"### Empty Features (all values missing)\n\n- {', '.join(map(str, empty_features))}\n"
+            )
 
         if results["prediction_drift"] is not None:
             sections.append("### Prediction Drift\n")

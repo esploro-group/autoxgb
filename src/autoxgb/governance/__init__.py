@@ -8,7 +8,11 @@ The MCP server is in :mod:`autoxgb.governance.mcp` and is imported separately.
 """
 
 from autoxgb.governance.errors import GovernanceError
-from autoxgb.governance.experiment import GovernedExperiment, list_experiments
+from autoxgb.governance.experiment import (
+    GovernedExperiment,
+    experiment_for_model,
+    list_experiments,
+)
 from autoxgb.governance.holdout import (
     HoldoutAlreadyUnsealedError,
     HoldoutSealedError,
@@ -36,5 +40,6 @@ __all__ = [
     "SealedHoldout",
     "check_leakage",
     "data_fingerprint",
+    "experiment_for_model",
     "list_experiments",
 ]

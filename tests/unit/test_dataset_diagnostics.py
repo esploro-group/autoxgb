@@ -249,3 +249,34 @@ def test_perfect_quality_data():
     # Should have high scores
     assert quality["completeness"] == 100.0  # No missing values
     assert quality["uniqueness"] == 100.0  # No duplicates
+
+
+def test_target_correlation_keeps_negative_sign():
+    x = np.arange(20.0)
+    df = pd.DataFrame({"x": x, "y": -2 * x + 1})
+
+    results = DatasetDiagnostics(df, target_column="y").analyze()
+    target_corr = results["correlations"]["target_correlations"]
+
+    assert target_corr[0]["feature"] == "x"
+    assert target_corr[0]["correlation"] == pytest.approx(-1.0)
+
+
+def test_target_correlations_ranked_by_magnitude():
+    rng = np.random.default_rng(0)
+    x = np.arange(100.0)
+    df = pd.DataFrame(
+        {
+            "strong_negative": -x,
+            "weak_positive": x + rng.normal(0, 60, 100),
+            "y": x,
+        }
+    )
+
+    results = DatasetDiagnostics(df, target_column="y").analyze()
+    target_corr = results["correlations"]["target_correlations"]
+
+    assert target_corr[0]["feature"] == "strong_negative"
+    assert target_corr[0]["correlation"] < 0
+    assert target_corr[1]["feature"] == "weak_positive"
+    assert target_corr[1]["correlation"] > 0

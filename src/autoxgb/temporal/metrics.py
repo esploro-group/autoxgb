@@ -1,10 +1,48 @@
 """Specialized metrics for time-series forecasting."""
 
-from typing import Dict, Optional, Union, cast
+import warnings
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+MetricInput = Union[np.ndarray, pd.Series, List[float]]
+
+
+def _as_array(values: MetricInput) -> np.ndarray:
+    """Convert a metric input to a float array."""
+    return np.asarray(values, dtype=float)
+
+
+def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.ndarray]:
+    """Convert a true/predicted pair, requiring matching, non-zero lengths."""
+    true_array = _as_array(y_true)
+    pred_array = _as_array(y_pred)
+    if len(true_array) != len(pred_array):
+        raise ValueError(
+            f"y_true and y_pred have different lengths: " f"{len(true_array)} != {len(pred_array)}"
+        )
+    if len(true_array) == 0:
+        raise ValueError("need at least one value")
+    return true_array, pred_array
+
+
+def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Return actual and lagged values for the seasonal naive forecast."""
+    if (
+        isinstance(seasonal_period, bool)
+        or not isinstance(seasonal_period, (int, np.integer))
+        or seasonal_period < 1
+    ):
+        raise ValueError("seasonal_period must be an integer >= 1")
+    period = int(seasonal_period)
+    train = _as_array(y_train)
+    if len(train) <= period:
+        raise ValueError(
+            f"y_train length ({len(train)}) must be greater than seasonal_period ({period})"
+        )
+    return train[period:], train[:-period]
 
 
 class TemporalMetrics:
@@ -21,9 +59,9 @@ class TemporalMetrics:
 
     @staticmethod
     def mase(
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
-        y_train: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        y_pred: MetricInput,
+        y_train: MetricInput,
         seasonal_period: int = 1,
     ) -> float:
         """Calculate Mean Absolute Scaled Error (MASE).
@@ -39,20 +77,13 @@ class TemporalMetrics:
         Returns:
             MASE score (lower is better, < 1 means better than naive)
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(y_pred, pd.Series):
-            y_pred = cast(np.ndarray, y_pred.values)
-        if isinstance(y_train, pd.Series):
-            y_train = cast(np.ndarray, y_train.values)
+        y_true, y_pred = _as_pair(y_true, y_pred)
+        naive_actual, naive_forecast = _seasonal_pair(y_train, seasonal_period)
 
         # Calculate MAE of forecast
         mae_forecast = np.mean(np.abs(y_true - y_pred))
 
         # Calculate MAE of naive forecast on training data
-        naive_forecast = y_train[:-seasonal_period] if seasonal_period > 0 else y_train[:-1]
-        naive_actual = y_train[seasonal_period:] if seasonal_period > 0 else y_train[1:]
-
         mae_naive = np.mean(np.abs(naive_actual - naive_forecast))
 
         # Avoid division by zero
@@ -63,8 +94,8 @@ class TemporalMetrics:
 
     @staticmethod
     def smape(
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        y_pred: MetricInput,
     ) -> float:
         """Calculate Symmetric Mean Absolute Percentage Error (SMAPE).
 
@@ -77,10 +108,7 @@ class TemporalMetrics:
         Returns:
             SMAPE score (0-200%, lower is better)
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(y_pred, pd.Series):
-            y_pred = cast(np.ndarray, y_pred.values)
+        y_true, y_pred = _as_pair(y_true, y_pred)
 
         numerator = np.abs(y_true - y_pred)
         denominator = (np.abs(y_true) + np.abs(y_pred)) / 2
@@ -95,10 +123,14 @@ class TemporalMetrics:
 
     @staticmethod
     def mape(
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        y_pred: MetricInput,
     ) -> float:
         """Calculate Mean Absolute Percentage Error (MAPE).
+
+        Rows where ``y_true == 0`` are excluded, because the percentage error
+        is undefined there. A ``UserWarning`` reports how many rows were
+        skipped; consider SMAPE or MASE for data with zero actuals.
 
         Args:
             y_true: True values
@@ -107,13 +139,18 @@ class TemporalMetrics:
         Returns:
             MAPE score (percentage, lower is better)
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(y_pred, pd.Series):
-            y_pred = cast(np.ndarray, y_pred.values)
+        y_true, y_pred = _as_pair(y_true, y_pred)
 
         # Avoid division by zero
         mask = y_true != 0
+        skipped = int((~mask).sum())
+        if skipped > 0:
+            warnings.warn(
+                f"MAPE ignored {skipped} of {len(y_true)} rows where y_true == 0; "
+                "consider smape or mase",
+                UserWarning,
+                stacklevel=2,
+            )
         if not np.any(mask):
             return float("inf")
 
@@ -122,9 +159,9 @@ class TemporalMetrics:
 
     @staticmethod
     def rmsse(
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
-        y_train: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        y_pred: MetricInput,
+        y_train: MetricInput,
         seasonal_period: int = 1,
     ) -> float:
         """Calculate Root Mean Squared Scaled Error (RMSSE).
@@ -140,21 +177,14 @@ class TemporalMetrics:
         Returns:
             RMSSE score (lower is better, < 1 means better than naive)
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(y_pred, pd.Series):
-            y_pred = cast(np.ndarray, y_pred.values)
-        if isinstance(y_train, pd.Series):
-            y_train = cast(np.ndarray, y_train.values)
+        y_true, y_pred = _as_pair(y_true, y_pred)
+        naive_actual, naive_forecast = _seasonal_pair(y_train, seasonal_period)
 
         # Calculate RMSE of forecast
         mse_forecast = np.mean((y_true - y_pred) ** 2)
         rmse_forecast = np.sqrt(mse_forecast)
 
         # Calculate RMSE of naive forecast on training data
-        naive_forecast = y_train[:-seasonal_period] if seasonal_period > 0 else y_train[:-1]
-        naive_actual = y_train[seasonal_period:] if seasonal_period > 0 else y_train[1:]
-
         mse_naive = np.mean((naive_actual - naive_forecast) ** 2)
         rmse_naive = np.sqrt(mse_naive)
 
@@ -166,8 +196,8 @@ class TemporalMetrics:
 
     @staticmethod
     def forecast_bias(
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        y_pred: MetricInput,
     ) -> float:
         """Calculate forecast bias (mean error).
 
@@ -181,18 +211,15 @@ class TemporalMetrics:
         Returns:
             Forecast bias
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(y_pred, pd.Series):
-            y_pred = cast(np.ndarray, y_pred.values)
+        y_true, y_pred = _as_pair(y_true, y_pred)
 
         return float(np.mean(y_pred - y_true))
 
     @staticmethod
     def prediction_interval_coverage(
-        y_true: Union[np.ndarray, pd.Series],
-        lower_bound: Union[np.ndarray, pd.Series],
-        upper_bound: Union[np.ndarray, pd.Series],
+        y_true: MetricInput,
+        lower_bound: MetricInput,
+        upper_bound: MetricInput,
     ) -> float:
         """Calculate prediction interval coverage.
 
@@ -206,12 +233,24 @@ class TemporalMetrics:
         Returns:
             Coverage percentage (0-100%)
         """
-        if isinstance(y_true, pd.Series):
-            y_true = cast(np.ndarray, y_true.values)
-        if isinstance(lower_bound, pd.Series):
-            lower_bound = cast(np.ndarray, lower_bound.values)
-        if isinstance(upper_bound, pd.Series):
-            upper_bound = cast(np.ndarray, upper_bound.values)
+        y_true = _as_array(y_true)
+        lower_bound = _as_array(lower_bound)
+        upper_bound = _as_array(upper_bound)
+        if not (len(y_true) == len(lower_bound) == len(upper_bound)):
+            raise ValueError(
+                "y_true, lower_bound and upper_bound have different lengths: "
+                f"{len(y_true)}, {len(lower_bound)}, {len(upper_bound)}"
+            )
+        if len(y_true) == 0:
+            raise ValueError("need at least one value")
+
+        crossed = np.flatnonzero(lower_bound > upper_bound)
+        if len(crossed) > 0:
+            idx = int(crossed[0])
+            raise ValueError(
+                f"lower_bound exceeds upper_bound at index {idx}: "
+                f"{lower_bound[idx]} > {upper_bound[idx]}"
+            )
 
         within_interval = (y_true >= lower_bound) & (y_true <= upper_bound)
         coverage = np.mean(within_interval)
@@ -220,12 +259,12 @@ class TemporalMetrics:
 
     def calculate_all(
         self,
-        y_true: Union[np.ndarray, pd.Series],
-        y_pred: Union[np.ndarray, pd.Series],
-        y_train: Optional[Union[np.ndarray, pd.Series]] = None,
+        y_true: MetricInput,
+        y_pred: MetricInput,
+        y_train: Optional[MetricInput] = None,
         seasonal_period: int = 1,
-        lower_bound: Optional[Union[np.ndarray, pd.Series]] = None,
-        upper_bound: Optional[Union[np.ndarray, pd.Series]] = None,
+        lower_bound: Optional[MetricInput] = None,
+        upper_bound: Optional[MetricInput] = None,
     ) -> Dict[str, float]:
         """Calculate all available metrics.
 
@@ -240,6 +279,7 @@ class TemporalMetrics:
         Returns:
             Dictionary of all metrics
         """
+        y_true, y_pred = _as_pair(y_true, y_pred)
         metrics = {}
 
         # Standard metrics

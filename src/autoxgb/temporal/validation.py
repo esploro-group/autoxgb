@@ -39,11 +39,22 @@ class WalkForwardValidator:
         max_folds: Optional[int] = None,
         keep: str = "first",
     ):
-        self.initial_train_size = initial_train_size
-        self.horizon = horizon
-        self.step_size = step_size
+        for name, value in (
+            ("initial_train_size", initial_train_size),
+            ("horizon", horizon),
+            ("step_size", step_size),
+            ("max_folds", max_folds),
+        ):
+            if name == "max_folds" and value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1")
+
+        self.initial_train_size = int(initial_train_size)
+        self.horizon = int(horizon)
+        self.step_size = int(step_size)
         self.window_type = window_type
-        self.max_folds = max_folds
+        self.max_folds = int(max_folds) if max_folds is not None else None
         self.keep = keep
 
         if window_type not in ["expanding", "sliding"]:
@@ -136,6 +147,12 @@ class WalkForwardValidator:
 
         # Get splits
         splits = self.split(data)
+        if not splits:
+            required = self.initial_train_size + self.horizon
+            raise ValueError(
+                "walk-forward validation needs at least initial_train_size + horizon"
+                f" = {required} rows, got {len(data)}"
+            )
 
         # Storage for results
         fold_metrics = []

@@ -51,8 +51,10 @@ def test_held_out_rows_cannot_change_the_reference(tmp_path):
     assert "outcomes" in report["markdown"]
     assert reloaded.monitor(changed.iloc[160:])["features"]["amount"] > 0
     assert reloaded.stability_reference == ref
-    with pytest.raises(ValueError, match="Missing model inputs.*channel"):
-        reloaded.monitor(frame.drop(columns="channel"))
+    incomplete = frame.drop(columns="channel")
+    for score in (reloaded.predict, reloaded.predict_proba, reloaded.monitor):
+        with pytest.raises(ValueError, match="Missing model inputs.*channel"):
+            score(incomplete)
     with pytest.raises(ValueError, match="empty"):
         reloaded.monitor(frame.iloc[:0])
 

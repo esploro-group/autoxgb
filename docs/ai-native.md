@@ -106,9 +106,34 @@ claude mcp add autoxgb-governed -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
 | `model_card(experiment_id, model_id, intended_use?, limitations?)` | Card and inventory record with the governance section |
 
 The governed server shares `AUTOXGB_HOME` with `autoxgb mcp`, so a governed
-model can be explained or scored there. Scoring a governed model on sealed rows
-through the main server is not yet blocked
-([#129](https://github.com/esploro-group/autoxgb/issues/129)).
+model can be explained or scored there. The seal goes with the model.
+
+### Scoring a governed model outside its experiment
+
+`Workspace.governed_experiment(model_id)` finds the experiment whose ledger
+records the fit of that model, or returns `None`. When a governed model is
+scored on a file or on inline records, autoxgb places each row with the
+experiment's own `time_column` and out-of-time window, exactly as `start` did:
+
+| Scoring | Rows in the window, holdout sealed | Rows in the window, after the unseal |
+| --- | --- | --- |
+| With labels: `compare_models` (MCP), `autoxgb compare`, `autoxgb validate` | Refused with `HOLDOUT_SEALED`; nothing is scored or saved | Allowed; a `holdout_evaluated` entry is written |
+| Without labels: `predict`, `check_stability`, `explain_model` (MCP), `autoxgb monitor`, `autoxgb explain` | Allowed; a `holdout_scored` entry is written | Allowed; a `holdout_scored` entry is written |
+
+Rows outside the window are scored as before, with no ledger entry. Each entry
+names the model, the tool (`source`), the number of rows in the window, the total
+rows scored and the SHA-256 of the rows in the window. `holdout_scored` also
+says whether the holdout was still sealed and whether the file held the target
+column. For labelled scoring, a missing or unparseable time column is refused
+with `COLUMN_NOT_FOUND` or `UNPARSEABLE_TIME`, so a row cannot hide its date.
+`experiment_report` counts these entries in `holdout_evaluations` and
+`holdout.unlabelled_scorings`.
+
+The CLI loads models by file. It applies the seal when the file is
+`$AUTOXGB_HOME/models/<model_id>/model.pkl`. A copy of the file elsewhere is
+not recognised: as the non-goals below say, these guards make the honest path
+easy and are not access control. Models trained outside a governed experiment
+behave exactly as before.
 
 ### Group metrics on the out-of-time holdout
 
@@ -133,7 +158,7 @@ aggregates. A missing table is no evidence of fairness.
 | `LEAKAGE_DETECTED` | A fit was blocked; `details.findings` lists the errors | Refit with `drop_columns=details.columns_to_drop`, or `acknowledged={column: reason}` |
 | `FIT_FAILED` | Training failed on fit `details.fit`. `error.message` gives the exception type and reason. | The attempt was counted. Check `experiment_report` and correct the cause before retrying. |
 | `HOLDOUT_REQUIRED` | Time-ordered data without an OOT window | Pass `holdout_start` |
-| `HOLDOUT_SEALED` | Evaluation on the holdout before the unseal | Compare on development metrics; unseal once |
+| `HOLDOUT_SEALED` | Evaluation on the holdout before the unseal, inside the experiment or by scoring a governed model on labelled rows from its window | Compare on development metrics; score rows outside the window; unseal once |
 | `HOLDOUT_ALREADY_UNSEALED` | Second unseal | Use the recorded result; start a new experiment with a later window for a fresh test |
 | `DATA_CHANGED` | The data file's fingerprint changed since `start` | Start a new experiment |
 | `UNKNOWN_MODEL`, `UNKNOWN_EXPERIMENT`, `COLUMN_NOT_FOUND`, `INVALID_DROP`, `INVALID_HOLDOUT_WINDOW`, `NO_HOLDOUT`, `REASON_REQUIRED` | Bad input | Read `message` and `details` |
@@ -144,7 +169,8 @@ aggregates. A missing table is no evidence of fairness.
 $AUTOXGB_HOME/experiments/<experiment_id>/
   experiment.json        declaration, data fingerprint, OOT window, row counts
   ledger.jsonl           experiment_started, leakage_check, fit, fit_blocked, fit_failed,
-                         trial, holdout_unsealed, holdout_evaluated, model_card
+                         trial, holdout_unsealed, holdout_evaluated, holdout_scored,
+                         model_card
   data/<sha256>.csv      the development rows each distinct fit trained on
   cards/<model_id>.md
   inventory/<model_id>.json
@@ -187,7 +213,7 @@ under the `ai-native` label:
 - [#126](https://github.com/esploro-group/autoxgb/issues/126) Declare when each column becomes available, and block fits that use it too early
 - [#127](https://github.com/esploro-group/autoxgb/issues/127) Report entity overlap between development rows and the OOT holdout
 - [#128](https://github.com/esploro-group/autoxgb/issues/128) Record each trial's hyperparameters and score in the ledger
-- [#129](https://github.com/esploro-group/autoxgb/issues/129) Enforce the seal when governed models are scored outside their experiment
+- [#129](https://github.com/esploro-group/autoxgb/issues/129) Enforce the seal when governed models are scored outside their experiment (done)
 - [#130](https://github.com/esploro-group/autoxgb/issues/130) JSON schemas for ledger entries and the inventory governance block
 - [#131](https://github.com/esploro-group/autoxgb/issues/131) Agent evaluation harness for the governed MCP tools
 
@@ -206,7 +232,6 @@ Related issues already open:
 - [#83](https://github.com/esploro-group/autoxgb/issues/83) Threat model for the Studio API and the MCP server
 - [#86](https://github.com/esploro-group/autoxgb/issues/86) Map autoxgb to SR 11-7, EU AI Act and other controls
 - [#19](https://github.com/esploro-group/autoxgb/issues/19) Domain review of the credit-scoring template and model card
-- [#12](https://github.com/esploro-group/autoxgb/issues/12) Domain templates define settings training never uses
 
 ## Non-goals
 
