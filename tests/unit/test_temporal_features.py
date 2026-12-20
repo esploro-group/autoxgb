@@ -141,6 +141,38 @@ class TestAutoTemporalFeatures:
                 # Lag 1 should match shifted values
                 assert pd.isna(df_transformed[lag_1_col].iloc[0])  # First value is NaN
 
+    def test_transform_returns_rows_in_the_callers_order(self):
+        """Transform keeps the input index and row order, not the time order."""
+        rng = np.random.default_rng(7)
+        data = pd.DataFrame(
+            {
+                "date": pd.date_range("2024-01-01", periods=40, freq="D"),
+                "sales": 0.5 * np.arange(40) + rng.normal(scale=0.1, size=40),
+            },
+            index=pd.Index([f"row-{i}" for i in range(40)], name="id"),
+        )
+        shuffled = data.sample(frac=1, random_state=3)
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", max_lags=5)
+        fe.fit(data)
+        assert 1 in fe.selected_lags_
+
+        result = fe.transform(shuffled)
+
+        assert result.index.equals(shuffled.index)
+        # Lag 1 is the previous date's value, not the previous row's.
+        expected = data.sort_values("date")["sales"].shift(1)
+        pd.testing.assert_series_equal(
+            result[f"{fe.target_col}_lag_1"],
+            expected.loc[shuffled.index],
+            check_names=False,
+        )
+        # Sorted input keeps the values it had before the reordering fix.
+        pd.testing.assert_series_equal(
+            fe.transform(data)[f"{fe.target_col}_lag_1"],
+            expected,
+            check_names=False,
+        )
+
     def test_transform_creates_rolling_features(self, simple_timeseries):
         """Test transform creates rolling features."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", rolling_windows=[7, 14])
@@ -388,8 +420,8 @@ class TestAutoTemporalFeatures:
         # Should handle string dates
         assert len(df_transformed) == len(df)
 
-    def test_sorted_by_timestamp(self):
-        """Test data is sorted by timestamp."""
+    def test_unsorted_input_keeps_its_row_order(self):
+        """Transform returns rows in the caller's order, not the time order."""
         # Create unsorted data
         dates = pd.date_range("2024-01-01", periods=10, freq="D")
         shuffled_dates = dates[np.random.permutation(len(dates))]
@@ -400,8 +432,8 @@ class TestAutoTemporalFeatures:
 
         df_transformed = fe.fit_transform(df)
 
-        # Should be sorted
-        assert (df_transformed["date"].diff()[1:] > pd.Timedelta(0)).all()
+        assert df_transformed.index.equals(df.index)
+        assert df_transformed["date"].tolist() == df["date"].tolist()
 
     def test_custom_rolling_windows(self, simple_timeseries):
         """Test custom rolling windows."""

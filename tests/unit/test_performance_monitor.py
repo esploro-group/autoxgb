@@ -133,3 +133,28 @@ def test_trend_with_missing_metric_or_insufficient_history():
 
     assert monitor.calculate_trend("rmse", window=2) is None
     assert monitor.calculate_trend("rmse", window=3) is None
+
+
+def test_metric_failure_marks_the_batch_degraded_without_a_baseline():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance(
+        np.array([1.0, 2.0, 3.0]),
+        np.array([1.0, 2.0]),
+    )
+
+    assert "error" in metrics
+    assert monitor.is_degraded() is True
+    alerts = monitor.get_degradation_alerts()
+    assert alerts.iloc[0]["metric"] == "error"
+    assert metrics["error"] in alerts.iloc[0]["message"]
+    assert metrics["error"] in monitor.generate_report()
+
+
+def test_good_batch_without_a_baseline_is_not_degraded():
+    monitor = PerformanceMonitor("regression")
+
+    monitor.log_performance(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0, 3.0]))
+
+    assert monitor.is_degraded() is False
+    assert monitor.get_degradation_alerts().empty

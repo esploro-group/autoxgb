@@ -85,6 +85,10 @@ class TemporalForecaster:
         self.target_col_ = target_col
         self.exog_cols_ = exog_cols or []
 
+        # The forecaster never exposes the caller's index, and `transform` now keeps
+        # it; a duplicated index would make `loc` align more than one row per X row.
+        data = data.reset_index(drop=True)
+
         # Store a copy for forecasting
         self._last_train_data = data.copy()
 

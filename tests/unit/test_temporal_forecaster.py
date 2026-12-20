@@ -99,6 +99,17 @@ class TestTemporalForecaster:
         assert forecaster.model_upper is not None
         assert forecaster.temporal_features is not None
 
+    def test_fit_resets_a_duplicated_index(self, simple_timeseries):
+        """Fit aligns rows by position, so a repeated index must not expand the target."""
+        data = simple_timeseries.copy()
+        data.index = np.tile(np.arange(50), 2)
+
+        forecaster = TemporalForecaster(horizon=7, frequency="D")
+        forecaster.fit(data=data, timestamp_col="date", target_col="sales")
+
+        assert forecaster.is_fitted_
+        assert isinstance(forecaster._last_train_data.index, pd.RangeIndex)
+
     def test_fit_with_exogenous_variables(self, timeseries_with_exog):
         """Test fit with exogenous variables."""
         forecaster = TemporalForecaster(horizon=7, frequency="D", use_exog=True)

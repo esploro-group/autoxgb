@@ -105,9 +105,14 @@ class PerformanceMonitor:
             "metadata": metadata or {},
         }
 
-        # Check for degradation
+        # A batch whose metrics could not be computed is degraded even without a baseline.
+        degraded_metrics: List[Dict[str, Any]] = []
+        if "error" in metrics:
+            degraded_metrics.append({"metric": "error", "message": metrics["error"]})
         if self.baseline_metrics:
-            degraded_metrics = self._check_degradation(metrics)
+            degraded_metrics.extend(self._check_degradation(metrics))
+
+        if degraded_metrics or self.baseline_metrics:
             record["degraded_metrics"] = degraded_metrics
             record["is_degraded"] = len(degraded_metrics) > 0
 
@@ -274,9 +279,10 @@ class PerformanceMonitor:
                     {
                         "timestamp": alert["timestamp"],
                         "metric": degraded_metric["metric"],
-                        "baseline": degraded_metric["baseline"],
-                        "current": degraded_metric["current"],
-                        "change_pct": degraded_metric["change_pct"],
+                        "baseline": degraded_metric.get("baseline"),
+                        "current": degraded_metric.get("current"),
+                        "change_pct": degraded_metric.get("change_pct"),
+                        "message": degraded_metric.get("message"),
                     }
                 )
 
@@ -362,7 +368,10 @@ class PerformanceMonitor:
 
             sections.append("### Metrics\n")
             for metric, value in recent["metrics"].items():
-                sections.append(f"- **{metric}:** {value:.4f}")
+                if _is_finite_number(value):
+                    sections.append(f"- **{metric}:** {value:.4f}")
+                else:
+                    sections.append(f"- **{metric}:** {value}")
             sections.append("")
 
         # Degradation alerts
@@ -372,6 +381,9 @@ class PerformanceMonitor:
                 sections.append(f"### Alert at {alert['timestamp']}\n")
                 for degraded in alert["degraded_metrics"]:
                     sections.append(f"- **{degraded['metric']}**")
+                    if "message" in degraded:
+                        sections.append(f"  - {degraded['message']}")
+                        continue
                     sections.append(f"  - Baseline: {degraded['baseline']:.4f}")
                     sections.append(f"  - Current: {degraded['current']:.4f}")
                     change_pct = degraded["change_pct"]

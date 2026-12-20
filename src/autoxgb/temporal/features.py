@@ -188,7 +188,8 @@ class AutoTemporalFeatures:
             data: DataFrame with time-series data
 
         Returns:
-            DataFrame with added temporal features
+            DataFrame with added temporal features, in the caller's row order
+            and with the caller's index
         """
         if not self.is_fitted_:
             raise ValueError("AutoTemporalFeatures not fitted. Call fit() first.")
@@ -199,8 +200,11 @@ class AutoTemporalFeatures:
         if not pd.api.types.is_datetime64_any_dtype(df[self.timestamp_col]):
             df[self.timestamp_col] = pd.to_datetime(df[self.timestamp_col])
 
-        # Sort by timestamp
-        df = df.sort_values(self.timestamp_col).reset_index(drop=True)
+        # Lags and rolling windows need time order; a stable sort keeps equal
+        # timestamps in the caller's order. `order` remembers where each row
+        # came from, so the result can be put back in that order at the end.
+        order = df[self.timestamp_col].argsort(kind="stable")
+        df = df.iloc[order]
 
         # 1. Lag features
         for lag in self.selected_lags_:
@@ -242,7 +246,8 @@ class AutoTemporalFeatures:
             for col in holiday_features.columns:
                 df[col] = holiday_features[col].values
 
-        return df
+        # `order` maps sorted rows back to input positions; invert it to undo the sort.
+        return df.iloc[np.argsort(order, kind="stable")]
 
     def fit_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Fit and transform in one step.
