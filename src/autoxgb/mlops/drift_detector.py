@@ -7,6 +7,8 @@ This module provides statistical drift detection to monitor:
 """
 
 from datetime import datetime
+from math import isfinite
+from numbers import Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -43,6 +45,15 @@ class DriftDetector:
         ...     print(f"Drift detected! Score: {drift_report['drift_score']}")
     """
 
+    baseline_data: pd.DataFrame
+    baseline_predictions: Optional[np.ndarray]
+    significance_level: float
+    categorical_method: str
+    numerical_method: str
+    numerical_cols: List[str]
+    categorical_cols: List[str]
+    drift_history: List[Dict[str, Any]]
+
     def __init__(
         self,
         baseline_data: pd.DataFrame,
@@ -51,6 +62,25 @@ class DriftDetector:
         categorical_method: str = "chi2",
         numerical_method: str = "ks",
     ):
+        if categorical_method not in ("chi2", "psi"):
+            raise ValueError(
+                f"categorical_method must be 'chi2' or 'psi', got {categorical_method!r}"
+            )
+        if numerical_method not in ("ks", "wasserstein"):
+            raise ValueError(
+                f"numerical_method must be 'ks' or 'wasserstein', got {numerical_method!r}"
+            )
+        if (
+            not isinstance(significance_level, Real)
+            or isinstance(significance_level, bool)
+            or not isfinite(significance_level)
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a finite number between 0 and 1, "
+                f"got {significance_level!r}"
+            )
+
         self.baseline_data = baseline_data.copy()
         self.baseline_predictions = baseline_predictions
         self.significance_level = significance_level

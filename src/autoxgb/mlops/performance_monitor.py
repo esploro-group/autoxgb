@@ -61,6 +61,16 @@ class PerformanceMonitor:
         baseline_metrics: Optional[Dict[str, float]] = None,
         degradation_threshold: float = 0.05,
     ):
+        if task_type not in ("classification", "regression"):
+            raise ValueError(
+                f"Unknown task_type: {task_type!r}. Expected 'classification' or 'regression'."
+            )
+        if not _is_finite_number(degradation_threshold) or degradation_threshold < 0:
+            raise ValueError(
+                f"Invalid degradation_threshold: {degradation_threshold!r}. "
+                "Expected a finite number greater than or equal to 0."
+            )
+
         self.task_type = task_type
         self.baseline_metrics = baseline_metrics or {}
         self.degradation_threshold = degradation_threshold

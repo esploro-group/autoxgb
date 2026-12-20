@@ -448,3 +448,43 @@ def test_constant_psi_reports_new_values(value):
     ref = numeric_reference(baseline)
     assert population_stability(ref, baseline) == 0.0
     assert 0 < population_stability(ref, np.full(10, 2.0)) < np.inf
+
+
+@pytest.mark.parametrize("method", ["chi", "Chi2", "", "psi2"])
+def test_invalid_categorical_method_is_rejected_at_construction(sample_data, method):
+    with pytest.raises(ValueError, match="categorical_method"):
+        DriftDetector(baseline_data=sample_data, categorical_method=method)
+
+
+@pytest.mark.parametrize("method", ["wassertein", "KS", "", "ks2"])
+def test_invalid_numerical_method_is_rejected_even_without_numerical_columns(method):
+    baseline = pd.DataFrame({"category": ["a", "b"]})
+
+    with pytest.raises(ValueError, match="numerical_method"):
+        DriftDetector(baseline_data=baseline, numerical_method=method)
+
+
+@pytest.mark.parametrize(
+    "level",
+    [0, -0.1, 1, 1.5, float("nan"), float("inf"), True, "0.05", None],
+)
+def test_invalid_significance_level_is_rejected(sample_data, level):
+    with pytest.raises(ValueError, match="significance_level"):
+        DriftDetector(baseline_data=sample_data, significance_level=level)
+
+
+@pytest.mark.parametrize("categorical_method", ["chi2", "psi"])
+@pytest.mark.parametrize("numerical_method", ["ks", "wasserstein"])
+def test_every_valid_method_combination_constructs(
+    sample_data, categorical_method, numerical_method
+):
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        categorical_method=categorical_method,
+        numerical_method=numerical_method,
+        significance_level=0.01,
+    )
+
+    assert detector.categorical_method == categorical_method
+    assert detector.numerical_method == numerical_method
+    assert detector.significance_level == 0.01
