@@ -157,6 +157,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `WalkForwardValidator.validate` now raises a `ValueError` naming both
+  `initial_train_size + horizon` and the actual row count when the data is too
+  short for even one fold (#219).
 - `TemporalMetrics.prediction_interval_coverage` now rejects empty inputs and
   crossed intervals where `lower_bound > upper_bound`, naming the first offending
   index (#217).

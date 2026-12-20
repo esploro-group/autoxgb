@@ -455,6 +455,15 @@ class TestWalkForwardValidator:
         assert results["n_folds"] > 0
         assert "mae" in results["overall_metrics"]
 
+    def test_validate_raises_when_data_too_short_for_one_fold(self):
+        """Test validate raises a clear ValueError when no folds can be formed."""
+        df = pd.DataFrame({"x": np.arange(10.0), "y": np.arange(10.0)})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5)
+
+        assert validator.split(df) == []
+        with pytest.raises(ValueError, match=r"25.*10"):
+            validator.validate(df, "y", LinearRegression())
+
 
 def most_common_value(lst):
     """Helper function to find most common value in list."""
