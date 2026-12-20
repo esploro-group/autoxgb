@@ -168,6 +168,8 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - ModelEvaluator accepts string class labels (#298).
+
+- DatasetDiagnostics keeps the sign of target correlations (#296).
 - CI workflows pin third-party actions to immutable commit SHAs and add an
   OpenSSF Scorecard analysis with SARIF upload (#73).
 - CI now audits locked Python dependencies with `pip-audit` and production
