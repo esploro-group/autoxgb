@@ -7,6 +7,41 @@ import pytest
 from autoxgb.preprocessing.encoder import AutoEncoder
 
 
+@pytest.mark.parametrize(
+    "argument, value, allowed",
+    [
+        ("categorical_strategy", "one-hot", ("auto", "onehot", "target", "label")),
+        ("numerical_strategy", "min-max", ("standard", "minmax", "robust")),
+    ],
+)
+def test_rejects_unknown_strategy(argument, value, allowed):
+    with pytest.raises(ValueError, match=argument) as exc:
+        AutoEncoder(**{argument: value})
+    for choice in allowed:
+        assert choice in str(exc.value)
+
+
+@pytest.mark.parametrize("argument", ["categorical_strategy", "numerical_strategy"])
+def test_fit_rejects_unknown_strategy_after_set_params(argument):
+    encoder = AutoEncoder().set_params(**{argument: "invalid"})
+    with pytest.raises(ValueError, match=argument):
+        encoder.fit(pd.DataFrame({"city": ["A", "B"], "price": [1.0, 2.0]}))
+
+
+@pytest.mark.parametrize("categorical", ["auto", "onehot", "target", "label"])
+@pytest.mark.parametrize("numerical", ["standard", "minmax", "robust"])
+def test_accepts_valid_strategies(categorical, numerical):
+    encoder = AutoEncoder(categorical_strategy=categorical, numerical_strategy=numerical)
+    assert encoder.categorical_strategy == categorical
+    assert encoder.numerical_strategy == numerical
+
+
+def test_target_without_y_preserves_label_encoding():
+    encoder = AutoEncoder(categorical_strategy="target")
+    encoded = encoder.fit_transform(pd.DataFrame({"city": ["B", "A", "B"]}))
+    assert encoded["city"].tolist() == [1, 0, 1]
+
+
 def test_autoencoder_fit_transform(sample_classification_data):
     """Test basic fit_transform functionality."""
     df = sample_classification_data
