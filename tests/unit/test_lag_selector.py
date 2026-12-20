@@ -328,3 +328,45 @@ class TestAutoLagSelector:
         assert selector.get_pacf_values() is None
         assert selector.acf_values_ is None
         assert selector.pacf_values_ is None
+
+
+class TestAutoLagSelectorArgumentValidation:
+    """Constructor arguments are validated before they can select bad lags."""
+
+    @pytest.mark.parametrize("max_lags", [-3, 0, True, 2.5, "30", None])
+    def test_invalid_max_lags_rejected(self, max_lags):
+        with pytest.raises(ValueError, match="max_lags must be an integer >= 1"):
+            AutoLagSelector(max_lags=max_lags)
+
+    @pytest.mark.parametrize("min_lags", [-1, 0, True, 2.5, "1", None])
+    def test_invalid_min_lags_rejected(self, min_lags):
+        with pytest.raises(ValueError, match="min_lags must be an integer >= 1"):
+            AutoLagSelector(min_lags=min_lags)
+
+    @pytest.mark.parametrize("seasonal_period", [-4, 0, True, 2.5, "7"])
+    def test_invalid_seasonal_period_rejected(self, seasonal_period):
+        with pytest.raises(ValueError, match="seasonal_period must be None or an integer >= 1"):
+            AutoLagSelector(seasonal_period=seasonal_period)
+
+    @pytest.mark.parametrize(
+        "significance_level", [-0.1, 0, 1, 1.5, True, "0.05", None, float("nan")]
+    )
+    def test_invalid_significance_level_rejected(self, significance_level):
+        with pytest.raises(
+            ValueError, match="significance_level must be a number with 0 < value < 1"
+        ):
+            AutoLagSelector(significance_level=significance_level)
+
+    def test_numpy_integer_arguments_accepted(self):
+        selector = AutoLagSelector(
+            max_lags=np.int64(30), min_lags=np.int32(2), seasonal_period=np.int64(7)
+        )
+        assert selector.max_lags == 30
+        assert selector.min_lags == 2
+        assert selector.seasonal_period == 7
+        assert type(selector.seasonal_period) is int
+
+    def test_negative_seasonal_period_cannot_produce_negative_lags(self):
+        noise = np.random.default_rng(0).normal(size=300)
+        with pytest.raises(ValueError, match="seasonal_period"):
+            AutoLagSelector(seasonal_period=-4).fit(noise)

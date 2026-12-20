@@ -53,6 +53,33 @@ class AutoLagSelector:
         if method not in valid_methods:
             raise ValueError(f"method must be one of {valid_methods}, got '{method}'")
 
+        # A negative seasonal_period would select negative lags, i.e.
+        # features built from future values of the target (look-ahead).
+        for name, value in (("max_lags", max_lags), ("min_lags", min_lags)):
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
+        if seasonal_period is not None and (
+            isinstance(seasonal_period, bool)
+            or not isinstance(seasonal_period, (int, np.integer))
+            or seasonal_period < 1
+        ):
+            raise ValueError(
+                f"seasonal_period must be None or an integer >= 1, got {seasonal_period!r}"
+            )
+        if (
+            isinstance(significance_level, bool)
+            or not isinstance(significance_level, (int, float, np.integer, np.floating))
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a number with 0 < value < 1, "
+                f"got {significance_level!r}"
+            )
+
+        self.max_lags = int(max_lags)
+        self.min_lags = int(min_lags)
+        self.seasonal_period = None if seasonal_period is None else int(seasonal_period)
+
     def fit(self, data: Union[pd.Series, np.ndarray]) -> "AutoLagSelector":
         """Fit lag selector to data.
 
