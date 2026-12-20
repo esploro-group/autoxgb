@@ -157,6 +157,7 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `NotificationService` rejects an unknown channel name when it is created, instead of silently never sending on it.
 - `ModelRegistry.register_model` and `promote_model` now reject unsupported stage
   names before registry metadata or model files are changed (#228).
 - Temporal forecast metrics, including `calculate_all`, raise `ValueError` when
