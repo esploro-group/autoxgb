@@ -139,9 +139,9 @@ class AutoLagSelector:
         if len(self.selected_lags_) < self.min_lags:
             self.selected_lags_ = list(range(1, self.min_lags + 1))
 
-        assert all(isinstance(lag, (int, np.integer)) and lag > 0 for lag in self.selected_lags_), (
-            "All selected lags must be positive integers"
-        )
+        assert all(
+            isinstance(lag, (int, np.integer)) and lag > 0 for lag in self.selected_lags_
+        ), "All selected lags must be positive integers"
 
         self.is_fitted_ = True
         return self
