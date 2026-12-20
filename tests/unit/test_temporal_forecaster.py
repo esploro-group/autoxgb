@@ -489,3 +489,32 @@ class TestNoLookAhead:
         assert all(t.dayofweek == 4 for t in ts)  # Fridays, like the input
         # A smooth weekly series: the first step stays near the last observation.
         assert abs(r["point_forecast"][0] - df["y"].iloc[-1]) < 0.5
+
+
+@pytest.mark.parametrize("bad_steps", [0, -1, 2.5, True, False, "3"])
+def test_predict_rejects_invalid_steps(bad_steps):
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {
+            "date": pd.date_range("2024-01-01", periods=40, freq="D"),
+            "sales": np.linspace(1.0, 40.0, 40) + rng.normal(0, 0.1, 40),
+        }
+    )
+    forecaster = TemporalForecaster(horizon=7, frequency="D")
+    forecaster.fit(data=df, timestamp_col="date", target_col="sales")
+    with pytest.raises(ValueError, match="steps"):
+        forecaster.predict(bad_steps)
+
+
+def test_predict_accepts_numpy_integer_steps():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {
+            "date": pd.date_range("2024-01-01", periods=40, freq="D"),
+            "sales": np.linspace(1.0, 40.0, 40) + rng.normal(0, 0.1, 40),
+        }
+    )
+    forecaster = TemporalForecaster(horizon=7, frequency="D")
+    forecaster.fit(data=df, timestamp_col="date", target_col="sales")
+    preds = forecaster.predict(np.int64(3))
+    assert len(preds) == 3
