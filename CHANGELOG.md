@@ -157,10 +157,6 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
-- `RetrainingWorkflow.retrain` records the replayed `current_time` (when given)
-  as the retraining time and history timestamp, so a monitoring replay keeps
-  retraining on schedule; `should_retrain` raises when `current_time` goes
-  backwards instead of reporting negative hours (#201).
 - `PerformanceMonitor.calculate_trend` now reports rising MAE, MSE, RMSE and
   MAPE as negative trends. It rejects windows shorter than two periods and
   returns `None` for missing, non-numeric or non-finite values (#205).
@@ -170,6 +166,8 @@ package and the command stay `autoxgb`.
 - `PerformanceMonitor._check_degradation` scales the change by `abs(baseline)`, so a
   negative `r2` baseline no longer flips the verdict and a zero baseline no longer raises
   `ZeroDivisionError`; non-numeric metric entries are skipped (#204).
+- `RetrainingWorkflow.retrain` records the replay timestamp in its history and
+  schedule. Both retraining and trigger checks reject backwards timestamps (#201).
 - `RetrainingWorkflow` averages only the numeric `change_pct` values and reports a
   zero-baseline alert when none are left, instead of raising on the all-`None` column (#204).
 - `RetrainingWorkflow` now rejects unknown strategies, negative or non-finite

@@ -1,6 +1,6 @@
 """Validate retraining settings before the workflow checks its triggers."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -116,7 +116,7 @@ def test_retrain_replay_uses_current_time(monkeypatch):
 
     first = datetime(2024, 1, 1, 9, 0)
     assert workflow.should_retrain(current_time=first)[0] is True
-    workflow.retrain(X, y, current_time=first)
+    workflow.retrain(X, y, n_trials=1, current_time=first)
 
     assert workflow.last_retraining_time == first
     assert workflow.retraining_history[-1]["timestamp"] == first
@@ -128,14 +128,36 @@ def test_retrain_replay_uses_current_time(monkeypatch):
     assert "Scheduled retraining" in reason
 
 
-def test_should_retrain_rejects_time_before_last_retraining(monkeypatch):
+def test_replay_rejects_invalid_times_before_training(monkeypatch):
     monkeypatch.setattr(AutoXGBTrainer, "fit", _fake_fit)
     workflow = RetrainingWorkflow("credit", retraining_strategy="schedule")
     X = pd.DataFrame({"feature": [1.0]})
     y = pd.Series([0])
+    last = datetime.now(UTC) - timedelta(days=31)
+    workflow.retrain(X, y, n_trials=1, current_time=last)
 
-    last = datetime(2024, 6, 1, 12, 0)
-    workflow.retrain(X, y, current_time=last)
+    for invalid in (last - timedelta(hours=1), last.replace(tzinfo=None)):
+        with pytest.raises(ValueError, match="current_time"):
+            workflow.should_retrain(current_time=invalid)
+        with pytest.raises(ValueError, match="current_time"):
+            workflow.retrain(X, y, n_trials=1, current_time=invalid)
+
+    assert workflow.last_retraining_time == last
+    assert len(workflow.retraining_history) == 1
+    assert workflow.should_retrain()[0] is True
+    assert str(last) in workflow.generate_report()
+    workflow.retrain(X, y, n_trials=1)
+    assert workflow.last_retraining_time.tzinfo == UTC
+
+
+def test_retrain_cannot_reset_a_future_replay_to_wall_time(monkeypatch):
+    monkeypatch.setattr(AutoXGBTrainer, "fit", _fake_fit)
+    workflow = RetrainingWorkflow("credit")
+    future = datetime.now(UTC) + timedelta(days=1)
+    workflow.last_retraining_time = future
 
     with pytest.raises(ValueError, match="current_time"):
-        workflow.should_retrain(current_time=last - timedelta(hours=1))
+        workflow.retrain(pd.DataFrame({"feature": [1.0]}), pd.Series([0]), n_trials=1)
+
+    assert workflow.last_retraining_time == future
+    assert workflow.retraining_history == []
