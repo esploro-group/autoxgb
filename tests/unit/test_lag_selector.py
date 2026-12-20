@@ -352,5 +352,7 @@ class TestAutoLagSelector:
         monkeypatch.setattr(AutoLagSelector, "_select_from_acf", lambda self: [])
         monkeypatch.setattr(AutoLagSelector, "_select_from_pacf", lambda self: [])
         noise = np.random.default_rng(0).normal(size=300)
-        selector = AutoLagSelector(max_lags=30, seasonal_period=12).fit(noise)
+        selector = AutoLagSelector(
+            max_lags=30, seasonal_period=12, include_seasonal_lags=False
+        ).fit(noise)
         assert selector.selected_lags_ == [1, 12]
