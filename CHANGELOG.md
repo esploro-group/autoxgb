@@ -162,6 +162,7 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- AutoLagSelector's no-significant-lag fallback respects max_lags instead of returning lags 2, 3 or the seasonal period above it (#277).
 - TemporalMetrics.mase and rmsse reject a seasonal_period that is not an integer >= 1 and a training series no longer than it, instead of returning nan (#272).
 - `TemporalForecaster.predict` rejects a `steps` value that is not an integer >= 1 with a clear `ValueError`.
 - `NotificationService` uses the `timestamp` passed to `send_*` for the history record, the log entry and the log file's date, so replayed alerts are logged at their own time (#251).

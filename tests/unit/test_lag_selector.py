@@ -328,3 +328,22 @@ class TestAutoLagSelector:
         assert selector.get_pacf_values() is None
         assert selector.acf_values_ is None
         assert selector.pacf_values_ is None
+
+    @pytest.mark.parametrize(
+        "max_lags, seasonal_period, expected_lags",
+        [
+            (2, None, [1, 2]),
+            (1, None, [1]),
+            (5, 12, [1]),
+            (30, 12, [1, 12]),
+        ],
+    )
+    def test_no_significant_lag_fallback_respects_max_lags(
+        self, max_lags, seasonal_period, expected_lags
+    ):
+        """Fallback lags must not exceed max_lags when no lag is significant."""
+        noise = np.random.default_rng(0).normal(size=300)
+        selector = AutoLagSelector(max_lags=max_lags, seasonal_period=seasonal_period).fit(noise)
+
+        assert selector.selected_lags_ == expected_lags
+        assert max(selector.selected_lags_) <= max_lags
