@@ -9,18 +9,16 @@ from autoxgb.mlops import ModelRegistry
 @pytest.mark.parametrize(
     ("metric", "metrics1", "metrics2", "diff", "pct_change"),
     [
-        # A zero is a real value: the difference is defined, the percentage change is not.
         ("rmse", {"rmse": 0.0}, {"rmse": 1.0}, 1.0, None),
         ("accuracy", {"accuracy": 0.5}, {"accuracy": 0.0}, -0.5, -100.0),
-        # A metric missing on one side has no difference or percentage change.
+        ("both_zero", {"both_zero": 0}, {"both_zero": 0}, 0, None),
         ("auc", {"auc": 0.7}, {}, None, None),
-        # The normal case.
         ("f1", {"f1": 0.8}, {"f1": 0.9}, pytest.approx(0.1), pytest.approx(12.5)),
-        # Non-numeric values are reported as they are, without crashing the comparison.
+        ("missing", {}, {"missing": 0}, None, None),
         ("label", {"label": "a"}, {"label": "b"}, None, None),
-        # Booleans are not numbers for comparison purposes.
         ("passed", {"passed": True}, {"passed": False}, None, None),
-        # Numpy scalars from pandas or sklearn metrics are numbers.
+        ("count", {"count": np.uint64(5)}, {"count": np.uint64(2)}, -3, -60.0),
+        ("loss", {"loss": np.float32(0.5)}, {"loss": np.float32(0.25)}, -0.25, -50.0),
         ("score", {"score": np.int64(3)}, {"score": np.int64(5)}, 2, pytest.approx(200 / 3)),
     ],
 )
@@ -31,6 +29,7 @@ def test_compare_models(tmp_path, metric, metrics1, metrics2, diff, pct_change):
     version1 = registry.register_model(model_file, metrics=metrics1)
     version2 = registry.register_model(model_file, metrics=metrics2)
 
+    registry = ModelRegistry(tmp_path / "registry", "credit")
     comparison = registry.compare_models(version1, version2)["metrics_comparison"][metric]
 
     assert comparison["version1"] == metrics1.get(metric)
