@@ -167,7 +167,10 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+
 - DatasetDiagnostics keeps the sign of target correlations (#296).
+- CI workflows pin third-party actions to immutable commit SHAs and add an
+  OpenSSF Scorecard analysis with SARIF upload (#73).
 - CI now audits locked Python dependencies with `pip-audit` and production
   Studio dependencies with `npm audit`, and Dependabot tracks Python lockfile
   updates (#72).
