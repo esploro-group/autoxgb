@@ -157,6 +157,10 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `PerformanceMonitor` raises `ValueError` when it is created with a `task_type`
+  other than `"classification"` or `"regression"`, or with a negative or
+  non-finite `degradation_threshold`, instead of silently computing the wrong
+  metrics (#239).
 - Temporal forecast metrics, including `calculate_all`, raise `ValueError` when
   both the actual and predicted series are empty (#235).
 - `PerformanceMonitor` marks a batch whose metrics fail to compute as degraded and

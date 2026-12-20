@@ -158,3 +158,36 @@ def test_good_batch_without_a_baseline_is_not_degraded():
 
     assert monitor.is_degraded() is False
     assert monitor.get_degradation_alerts().empty
+
+
+@pytest.mark.parametrize("task_type", ["Classification", "classifier", "binary", ""])
+def test_unknown_task_type_rejected_at_construction(task_type):
+    with pytest.raises(ValueError, match="task_type") as excinfo:
+        PerformanceMonitor(task_type)
+
+    message = str(excinfo.value)
+    assert repr(task_type) in message
+    assert "classification" in message and "regression" in message
+
+
+@pytest.mark.parametrize("threshold", [-0.1, np.nan, np.inf, -np.inf])
+def test_invalid_degradation_threshold_rejected_at_construction(threshold):
+    with pytest.raises(ValueError, match="degradation_threshold") as excinfo:
+        PerformanceMonitor("regression", degradation_threshold=threshold)
+
+    assert str(threshold) in str(excinfo.value)
+
+
+def test_valid_task_types_construct_and_log_as_before():
+    classifier = PerformanceMonitor("classification", baseline_metrics={"accuracy": 0.9})
+    metrics = classifier.log_performance(np.array([0, 1, 1, 0]), np.array([0, 1, 1, 0]))
+    assert metrics["accuracy"] == 1.0
+    assert classifier.performance_history[-1]["is_degraded"] is False
+
+    regressor = PerformanceMonitor("regression", degradation_threshold=0.0)
+    metrics = regressor.log_performance(
+        np.array([1.0, 2.0, 3.0]),
+        np.array([2.0, 3.0, 4.0]),
+    )
+    assert metrics["mae"] == 1.0
+    assert regressor.degradation_threshold == 0.0
