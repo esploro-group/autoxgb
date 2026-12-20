@@ -59,11 +59,17 @@ class ModelRegistry:
         """Load registry metadata."""
         if self.metadata_file.exists():
             with open(self.metadata_file, "r") as f:
-                return json.load(f)
+                metadata: Dict[str, Any] = json.load(f)
+            # Recover the counter before a deletion can remove the highest legacy version.
+            if "next_version" not in metadata:
+                numbers = (int(v["version"][1:]) for v in metadata["versions"])
+                metadata["next_version"] = max(numbers, default=0) + 1
+            return metadata
         else:
             return {
                 "model_name": self.model_name,
                 "versions": [],
+                "next_version": 1,
                 "stages": {},
             }
 
@@ -96,7 +102,7 @@ class ModelRegistry:
             raise FileNotFoundError(f"Model file not found: {model_path}")
 
         # Generate version
-        version = f"v{len(self.metadata['versions']) + 1}"
+        version = f"v{self.metadata['next_version']}"
         timestamp = datetime.now()
 
         # Copy model file
@@ -117,6 +123,7 @@ class ModelRegistry:
 
         # Add to metadata
         self.metadata["versions"].append(version_record)
+        self.metadata["next_version"] += 1
 
         # Set stage
         if stage not in self.metadata["stages"]:
