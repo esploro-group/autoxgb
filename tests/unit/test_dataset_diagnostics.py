@@ -259,7 +259,7 @@ def test_target_correlation_keeps_negative_sign():
     target_corr = results["correlations"]["target_correlations"]
 
     assert target_corr[0]["feature"] == "x"
-    assert target_corr[0]["correlation"] == pytest.approx(____)
+    assert target_corr[0]["correlation"] == pytest.approx(-1.0)
 
 
 def test_target_correlations_ranked_by_magnitude():
@@ -276,7 +276,7 @@ def test_target_correlations_ranked_by_magnitude():
     results = DatasetDiagnostics(df, target_column="y").analyze()
     target_corr = results["correlations"]["target_correlations"]
 
-    assert target_corr[0]["feature"] == "____"
+    assert target_corr[0]["feature"] == "strong_negative"
     assert target_corr[0]["correlation"] < 0
-    assert target_corr[1]["feature"] == "____"
-    assert target_corr[1]["correlation"] ____ 0
+    assert target_corr[1]["feature"] == "weak_positive"
+    assert target_corr[1]["correlation"] > 0
