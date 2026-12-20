@@ -163,6 +163,9 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - AutoLagSelector's no-significant-lag fallback respects max_lags instead of returning lags 2, 3 or the seasonal period above it (#277).
+- `TemporalForecaster.predict` raises `ValueError` when a model fitted with
+  exogenous columns receives missing, too-short or misnamed `exog_future` values,
+  instead of silently forecasting with missing inputs.
 - TemporalMetrics.mase and rmsse reject a seasonal_period that is not an integer >= 1 and a training series no longer than it, instead of returning nan (#272).
 - `TemporalForecaster.predict` rejects a `steps` value that is not an integer >= 1 with a clear `ValueError`.
 - `NotificationService` uses the `timestamp` passed to `send_*` for the history record, the log entry and the log file's date, so replayed alerts are logged at their own time (#251).

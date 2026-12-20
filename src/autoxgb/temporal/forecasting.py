@@ -191,6 +191,20 @@ class TemporalForecaster:
             raise ValueError("Forecaster not fitted. Call fit() first.")
         if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
             raise ValueError(f"steps must be an integer >= 1, got {steps!r}")
+        if self.use_exog and self.exog_cols_:
+            if exog_future is None:
+                raise ValueError(
+                    "exog_future is required when the forecaster is fitted with exogenous columns"
+                )
+            missing_columns = [
+                column for column in self.exog_cols_ if column not in exog_future.columns
+            ]
+            if missing_columns:
+                raise ValueError(
+                    "exog_future is missing exogenous columns: " + ", ".join(missing_columns)
+                )
+            if len(exog_future) < steps:
+                raise ValueError(f"exog_future needs at least {steps} rows; got {len(exog_future)}")
         temporal_features = self.temporal_features
         model_point, model_lower, model_upper = (
             self.model_point,

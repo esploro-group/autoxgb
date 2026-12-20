@@ -153,6 +153,74 @@ class TestTemporalForecaster:
         assert isinstance(forecast, np.ndarray)
         assert len(forecast) == 7
 
+    def test_predict_exog_future_is_required(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match="exog_future"):
+            forecaster.predict(3)
+
+    def test_predict_exog_future_must_have_enough_rows(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match=r"3.*1"):
+            forecaster.predict(3, exog_future=pd.DataFrame({"price": [10.0]}))
+
+    def test_predict_exog_future_must_have_expected_columns(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match="price"):
+            forecaster.predict(
+                3,
+                exog_future=pd.DataFrame({"Price": [10.0, 11.0, 12.0]}),
+            )
+
+    def test_predict_exog_future_three_rows(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        forecast = forecaster.predict(
+            3,
+            exog_future=pd.DataFrame({"price": [10.0, 11.0, 12.0]}),
+        )
+
+        assert isinstance(forecast, np.ndarray)
+        assert len(forecast) == 3
+
+    def test_predict_without_exog_ignores_exog_future(self, simple_timeseries):
+        forecaster = TemporalForecaster(use_exog=False, n_estimators=10)
+        forecaster.fit(simple_timeseries, "date", "sales")
+
+        forecast = forecaster.predict(
+            3,
+            exog_future=pd.DataFrame({"unexpected": [1.0, 2.0, 3.0]}),
+        )
+
+        assert isinstance(forecast, np.ndarray)
+        assert len(forecast) == 3
+
     def test_predict_with_intervals(self, simple_timeseries):
         """Test prediction with intervals."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
