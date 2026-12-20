@@ -77,18 +77,16 @@ class SeasonalityDetector:
         if isinstance(data, pd.Series):
             data = cast(np.ndarray, data.values)
 
-        # Remove NaN values
-        data = cast(np.ndarray, data[~np.isnan(data)])
+        # Dropping interior gaps would shorten the periods measured by FFT and ACF.
+        if np.isnan(data).any():
+            filled = pd.Series(data).interpolate(limit_area="inside").dropna()
+            data = cast(np.ndarray, filled.to_numpy())
 
-        # Check for constant or near-constant series
-        if np.std(data) < 1e-10:
+        if len(data) < self.min_period * 2 or np.std(data) < 1e-10:
             return self._no_seasonality_result()
 
         # Set max_period based on data length if not specified
         max_period = self.max_period if self.max_period is not None else min(len(data) // 2, 365)
-
-        if len(data) < self.min_period * 2:
-            return self._no_seasonality_result()
 
         # Detect using selected method
         if method == "auto":

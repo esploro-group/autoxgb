@@ -215,6 +215,16 @@ class TemporalMetrics:
                 "y_true, lower_bound and upper_bound have different lengths: "
                 f"{len(y_true)}, {len(lower_bound)}, {len(upper_bound)}"
             )
+        if len(y_true) == 0:
+            raise ValueError("need at least one value")
+
+        crossed = np.flatnonzero(lower_bound > upper_bound)
+        if len(crossed) > 0:
+            idx = int(crossed[0])
+            raise ValueError(
+                f"lower_bound exceeds upper_bound at index {idx}: "
+                f"{lower_bound[idx]} > {upper_bound[idx]}"
+            )
 
         within_interval = (y_true >= lower_bound) & (y_true <= upper_bound)
         coverage = np.mean(within_interval)

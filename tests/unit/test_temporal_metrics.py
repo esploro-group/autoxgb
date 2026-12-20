@@ -491,3 +491,15 @@ class TestTemporalMetricsListInputs:
     def test_mismatched_interval_lengths_raise(self):
         with pytest.raises(ValueError, match="different lengths"):
             TemporalMetrics.prediction_interval_coverage([1.0, 2.0], [0.0, 1.0], [2.0])
+
+    def test_empty_interval_raises(self):
+        with pytest.raises(ValueError, match="need at least one value"):
+            TemporalMetrics.prediction_interval_coverage([], [], [])
+
+    def test_crossed_interval_bounds_raise_with_index(self):
+        with pytest.raises(ValueError, match="index 1"):
+            TemporalMetrics.prediction_interval_coverage(
+                [1.0, 5.0, 2.0],
+                [0.0, 6.0, 3.0],
+                [2.0, 4.0, 1.0],
+            )
