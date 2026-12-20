@@ -260,12 +260,11 @@ class ModelEvaluator:
         # callers that already read it.
         metrics["r2"] = metrics["r2_score"] = float(r2_score(y_true, y_pred))
 
-        # MAPE (avoid division by zero)
-        try:
+        # MAPE is undefined when y_true contains zeros. sklearn does not
+        # raise there: it divides by a tiny epsilon and returns a huge
+        # number, so check for zeros first and omit the metric.
+        if not np.any(np.asarray(y_true) == 0):
             metrics["mape"] = float(mean_absolute_percentage_error(y_true, y_pred))
-        except (ValueError, ZeroDivisionError):
-            # MAPE undefined when y_true contains zeros
-            pass
 
         return metrics
 

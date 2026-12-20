@@ -167,6 +167,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- ModelEvaluator omits MAPE when an actual value is 0 instead of reporting a huge number (#295).
 - AutoLagSelector never returns a lag of the series length or more on short series, and checks every selected lag is a positive integer (#161).
 - ModelEvaluator accepts string class labels (#298).
 

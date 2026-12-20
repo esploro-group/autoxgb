@@ -81,6 +81,24 @@ def test_evaluator_regression_metrics():
     assert -1.0 <= metrics["r2"] <= 1.0
 
 
+def test_evaluator_regression_mape_omitted_when_actual_is_zero():
+    """MAPE is undefined when an actual value is 0, so it is left out."""
+    evaluator = ModelEvaluator(task="regression")
+    metrics = evaluator.evaluate(np.array([0.0, 10.0, 20.0]), np.array([1.0, 10.0, 20.0]))
+
+    assert "mape" not in metrics
+    assert "MAPE" not in evaluator.generate_report()
+
+
+def test_evaluator_regression_mape_present_without_zero_actuals():
+    """Without zero actuals, MAPE is reported and finite."""
+    evaluator = ModelEvaluator(task="regression")
+    metrics = evaluator.evaluate(np.array([10.0, 20.0, 30.0]), np.array([11.0, 19.0, 30.0]))
+
+    assert "mape" in metrics
+    assert np.isfinite(metrics["mape"])
+
+
 def test_evaluator_auto_task_detection():
     """Test automatic task type detection."""
     # Classification data (integers, limited unique values)
