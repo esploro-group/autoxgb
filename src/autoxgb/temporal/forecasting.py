@@ -189,6 +189,8 @@ class TemporalForecaster:
             or self._last_train_data is None
         ):
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
+            raise ValueError(f"steps must be an integer >= 1, got {steps!r}")
         temporal_features = self.temporal_features
         model_point, model_lower, model_upper = (
             self.model_point,
