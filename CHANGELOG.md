@@ -157,6 +157,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- Temporal forecast metrics, including `calculate_all`, raise `ValueError` when
+  both the actual and predicted series are empty (#235).
 - `AutoTemporalFeatures.transform` always creates the 7/14/30 EMA columns, so a
   short scoring batch has the same feature columns as training (#232).
 - `AutoLagSelector` interpolates interior gaps and trims missing values at the edges

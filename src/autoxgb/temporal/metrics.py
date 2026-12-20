@@ -15,13 +15,15 @@ def _as_array(values: MetricInput) -> np.ndarray:
 
 
 def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.ndarray]:
-    """Convert a true/predicted pair, rejecting mismatched lengths."""
+    """Convert a true/predicted pair, requiring matching, non-zero lengths."""
     true_array = _as_array(y_true)
     pred_array = _as_array(y_pred)
     if len(true_array) != len(pred_array):
         raise ValueError(
             f"y_true and y_pred have different lengths: " f"{len(true_array)} != {len(pred_array)}"
         )
+    if len(true_array) == 0:
+        raise ValueError("need at least one value")
     return true_array, pred_array
 
 

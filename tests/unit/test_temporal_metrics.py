@@ -488,6 +488,25 @@ class TestTemporalMetricsListInputs:
         with pytest.raises(ValueError, match="different lengths"):
             call()
 
+    @pytest.mark.parametrize(
+        ("metric", "kwargs"),
+        [
+            ("mase", {"y_train": [1.0, 2.0]}),
+            ("smape", {}),
+            ("mape", {}),
+            ("rmsse", {"y_train": [1.0, 2.0]}),
+            ("forecast_bias", {}),
+            ("calculate_all", {}),
+        ],
+    )
+    def test_empty_pair_raises(self, metric, kwargs):
+        with pytest.raises(ValueError, match="^need at least one value$"):
+            getattr(TemporalMetrics(), metric)([], [], **kwargs)
+
+    def test_one_empty_input_raises_length_error(self):
+        with pytest.raises(ValueError, match="different lengths: 0 != 1"):
+            TemporalMetrics.forecast_bias([], [1.0])
+
     def test_mismatched_interval_lengths_raise(self):
         with pytest.raises(ValueError, match="different lengths"):
             TemporalMetrics.prediction_interval_coverage([1.0, 2.0], [0.0, 1.0], [2.0])
