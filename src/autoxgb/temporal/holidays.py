@@ -243,8 +243,8 @@ class HolidayCalendar:
         is_holiday_list = [bool(self.is_holiday(d)) for d in dates]
         features[f"{prefix}is_holiday"] = pd.Series(is_holiday_list, dtype=object)
 
-        # Custom event indicator - include if custom events exist or include_custom is True
-        if self.include_custom or len(self.custom_events) > 0:
+        # Custom event indicator - controlled solely by include_custom
+        if self.include_custom:
             is_custom_list = [bool(self.is_custom_event(d)) for d in dates]
             features[f"{prefix}is_custom_event"] = pd.Series(is_custom_list, dtype=object)
 
