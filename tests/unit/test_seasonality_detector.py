@@ -332,6 +332,28 @@ class TestSeasonalityDetector:
         # Should detect period close to 365
         assert 350 <= result["dominant_period"] <= 380
 
+    def test_missing_values_preserve_weekly_period(self):
+        data = np.sin(2 * np.pi * np.arange(364) / 7)
+        data[::5] = np.nan
+
+        result = SeasonalityDetector().detect(pd.Series(data))
+
+        assert result["dominant_period"] == 7
+
+    def test_trim_missing_edges_and_interpolate_interior(self):
+        detector = SeasonalityDetector()
+        complete = np.tile([0.0, 1.0, 2.0, 1.0], 20)
+        data = np.pad(complete, (2, 3), constant_values=np.nan)
+        data[3::4] = np.nan
+
+        assert detector.detect(data) == detector.detect(complete)
+
+    def test_all_missing_values_have_no_seasonality(self):
+        result = SeasonalityDetector().detect(np.full(20, np.nan))
+
+        assert result["has_seasonality"] is False
+        assert result["dominant_period"] is None
+
     def test_series_with_missing_values(self):
         """Test handling of series with NaN values."""
         np.random.seed(42)
