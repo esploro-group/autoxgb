@@ -1,5 +1,7 @@
 """Tests for SeasonalityDetector."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -178,6 +180,34 @@ class TestSeasonalityDetector:
 
         assert "seasonality_type" in result
         assert result["seasonality_type"] in ["additive", "multiplicative", "none"]
+
+    def test_detect_multiplicative_cycles(self):
+        levels = np.arange(1, 21, dtype=float)
+        pattern = np.array([1.0, 2.0, 3.0, 2.0])
+        data = (levels[:, None] * pattern).ravel()
+
+        result = SeasonalityDetector().detect(data)
+
+        assert result["dominant_period"] == 4
+        assert result["seasonality_type"] == "multiplicative"
+
+    @pytest.mark.parametrize(
+        "cycles",
+        [
+            (np.arange(1, 9)[:, None] * [-1.0, 0.0, 1.0, 0.0]) + 10,
+            np.arange(8)[:, None] + [1.0, 2.0, 3.0, 2.0],
+            np.array([[1.0, 2.0, 3.0, 2.0]]),
+        ],
+        ids=["constant-level", "constant-spread", "one-full-cycle"],
+    )
+    def test_undefined_correlation_is_additive_without_warnings(self, cycles):
+        data = np.append(cycles.ravel(), 1.0)  # Ignore the incomplete final cycle.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            result = SeasonalityDetector()._determine_seasonality_type(data, 4)
+
+        assert result == "additive"
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
 
     def test_additive_seasonality(self):
         """Test detection of additive seasonality."""
