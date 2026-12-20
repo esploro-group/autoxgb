@@ -185,6 +185,29 @@ def test_check_leakage_finds_planted_leaks():
     assert err.value.to_dict()["error"]["code"] == "LEAKAGE_DETECTED"
 
 
+@pytest.mark.parametrize(
+    "as_of, closed_dates",
+    [
+        ("2024-01-01 10:00+02:00", ["2024-01-01 08:00", "2024-01-01 09:00"]),
+        ("2024-01-01 08:00", ["2024-01-01 10:00+02:00", "2024-01-01 11:00+02:00"]),
+    ],
+)
+@pytest.mark.parametrize("as_strings", [False, True])
+def test_check_leakage_compares_aware_and_naive_dates(as_of, closed_dates, as_strings):
+    df = pd.DataFrame({"as_of": as_of, "closed_date": closed_dates, "y": [0, 1]})
+    if not as_strings:
+        df["as_of"] = pd.to_datetime(df["as_of"])
+        df["closed_date"] = pd.to_datetime(df["closed_date"])
+
+    report = check_leakage(df, "y", time_column="as_of")
+
+    # The first date is the same instant as the as-of time. Only the second is later.
+    by_column = {(f.column, f.code): f for f in report.errors}
+    assert by_column[("closed_date", "future_dated_column")].evidence == {
+        "share_after_time_column": 0.5
+    }
+
+
 def test_check_leakage_clean_data_passes():
     df = credit_frame().drop(columns=LEAKS)
     report = check_leakage(df, "default", time_column="application_date")

@@ -167,6 +167,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- check_leakage compares timezone-aware and naive date columns instead of crashing (#315).
 - AutoEncoder rejects unknown categorical_strategy and numerical_strategy values instead of silently falling back (#316).
 - SchemaValidator no longer counts repeated nulls as duplicates in a unique column (#314).
 - ModelEvaluator omits MAPE when an actual value is 0 instead of reporting a huge number (#295).
