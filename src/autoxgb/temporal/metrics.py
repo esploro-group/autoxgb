@@ -1,5 +1,6 @@
 """Specialized metrics for time-series forecasting."""
 
+import warnings
 from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -113,6 +114,10 @@ class TemporalMetrics:
     ) -> float:
         """Calculate Mean Absolute Percentage Error (MAPE).
 
+        Rows where ``y_true == 0`` are excluded, because the percentage error
+        is undefined there. A ``UserWarning`` reports how many rows were
+        skipped; consider SMAPE or MASE for data with zero actuals.
+
         Args:
             y_true: True values
             y_pred: Predicted values
@@ -124,6 +129,14 @@ class TemporalMetrics:
 
         # Avoid division by zero
         mask = y_true != 0
+        skipped = int((~mask).sum())
+        if skipped > 0:
+            warnings.warn(
+                f"MAPE ignored {skipped} of {len(y_true)} rows where y_true == 0; "
+                "consider smape or mase",
+                UserWarning,
+                stacklevel=2,
+            )
         if not np.any(mask):
             return float("inf")
 

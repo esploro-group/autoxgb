@@ -164,6 +164,19 @@ class TestTemporalMetrics:
         # Should handle zeros by masking or returning inf
         assert isinstance(mape, float)
 
+    def test_mape_warns_when_zero_actuals_skipped(self):
+        """Test MAPE warns when rows with zero actuals are excluded."""
+        with pytest.warns(UserWarning, match="3 of 4"):
+            result = TemporalMetrics.mape([0, 0, 0, 100], [50, 50, 50, 100])
+
+        assert result == 0.0
+
+    def test_mape_no_warning_without_zero_actuals(self, recwarn):
+        """Test MAPE emits no warning when no actuals are zero."""
+        TemporalMetrics.mape([10, 20, 30, 100], [12, 18, 33, 100])
+
+        assert len(recwarn) == 0
+
     def test_rmsse_perfect_predictions(self, perfect_predictions, training_data):
         """Test RMSSE with perfect predictions."""
         y_true, y_pred = perfect_predictions

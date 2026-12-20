@@ -16,6 +16,15 @@ from typing import Any, Dict, Optional, Union
 import pandas as pd
 
 
+STAGES = ("development", "staging", "production")
+
+
+def _validate_stage(stage: str) -> None:
+    """Validate a model stage before registry state is changed."""
+    if stage not in STAGES:
+        raise ValueError(f"Invalid stage {stage!r}; allowed stages are: {', '.join(STAGES)}")
+
+
 class ModelRegistry:
     """File-based model registry for tracking model versions.
 
@@ -96,6 +105,7 @@ class ModelRegistry:
         Returns:
             Version identifier
         """
+        _validate_stage(stage)
         model_path = Path(model_path)
 
         if not model_path.exists():
@@ -181,6 +191,7 @@ class ModelRegistry:
         Returns:
             True if successful, False otherwise
         """
+        _validate_stage(stage)
         # Find version
         version_record = None
         for v in self.metadata["versions"]:

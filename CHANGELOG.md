@@ -161,6 +161,8 @@ package and the command stay `autoxgb`.
   other than `"classification"` or `"regression"`, or with a negative or
   non-finite `degradation_threshold`, instead of silently computing the wrong
   metrics (#239).
+- `ModelRegistry.register_model` and `promote_model` now reject unsupported stage
+  names before registry metadata or model files are changed (#228).
 - Temporal forecast metrics, including `calculate_all`, raise `ValueError` when
   both the actual and predicted series are empty (#235).
 - `PerformanceMonitor` marks a batch whose metrics fail to compute as degraded and
@@ -174,6 +176,8 @@ package and the command stay `autoxgb`.
   cannot misalign its rows.
 - `AutoTemporalFeatures.transform` always creates the 7/14/30 EMA columns, so a
   short scoring batch has the same feature columns as training (#232).
+- `TemporalMetrics.mape` now emits a `UserWarning` naming how many rows with
+  `y_true == 0` were excluded, so a poor forecast no longer scores 0% silently (#230).
 - `AutoLagSelector` interpolates interior gaps and trims missing values at the edges
   before computing ACF/PACF, so missing observations no longer shift the seasonal
   correlation (#224).
