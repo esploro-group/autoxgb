@@ -150,10 +150,10 @@ class AutoLagSelector:
 
         # If no significant lags found, use default strategy
         if len(selected) == 0:
-            if self.seasonal_period:
+            if self.seasonal_period and self.seasonal_period <= self.max_lags:
                 selected = [1, self.seasonal_period]
             else:
-                selected = [1, 2, 3]
+                selected = [lag for lag in [1, 2, 3] if lag <= self.max_lags]
 
         return selected
 
