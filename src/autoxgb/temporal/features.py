@@ -82,7 +82,6 @@ class AutoTemporalFeatures:
 
     @property
     def _intraday(self) -> bool:
-        """Whether the frequency carries a time of day (hourly, minute or second)."""
         return self._frequency_alias in ("H", "T", "S")
 
     def analyze(self, data: pd.DataFrame) -> Dict[str, Any]:
@@ -307,7 +306,7 @@ class AutoTemporalFeatures:
             df["day_of_year_cos"] = np.cos(2 * np.pi * df["day_of_year"] / 365.25)
 
         # Hour (0-23) for intraday data
-        if "hour" in df.columns:
+        if self._intraday:
             df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24)
             df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24)
 

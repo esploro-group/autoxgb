@@ -155,9 +155,6 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
-- `AutoTemporalFeatures.get_feature_names` now lists the intraday `hour`, `minute`,
-  `hour_sin` and `hour_cos` features that `transform` creates, and the EMA features are
-  always generated, so the names match the columns for hourly and short series.
 - `AutoXGBTrainer` now rejects invalid `task`, `n_trials` and `test_size` values before
   training. A non-positive test fraction no longer creates a one-row or one-period
   holdout on time-ordered data (#188).
@@ -187,6 +184,8 @@ package and the command stay `autoxgb`.
   dates with an error identifying the event (#172).
 - `WalkForwardValidator` rejects invalid numeric fold arguments at construction,
   preventing hangs and empty training or test windows (#170).
+- `AutoTemporalFeatures.get_feature_names` includes intraday time features, and
+  short series now produce all three advertised exponential moving averages (#195).
 - Temporal features recognise pandas intraday frequency aliases `h`, `min` and `s`
   alongside legacy aliases when generating calendar features and selecting default periods (#169).
 - `TimeSeriesSplitter` rejects invalid `n_splits` and `test_size` values at
