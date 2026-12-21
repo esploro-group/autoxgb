@@ -184,6 +184,7 @@ package and the command stay `autoxgb`.
 - The healthcare template puts patients with a Charlson comorbidity score of 0 in the "low" cci_category instead of leaving it blank (#333).
 - The retail template puts customers who bought today or have zero lifetime value in the first recency and value segments instead of leaving them blank (#322).
 - The narrative performance summary reads the model's ROC AUC instead of always reporting 0.000 (#321).
+- DriftDetector reports prediction drift when every new prediction is missing, as it already does for features (#361).
 - DriftDetector ignores NaN predictions instead of reporting no drift with a nan p-value (#313).
 - check_leakage compares timezone-aware and naive date columns instead of crashing (#315).
 - AutoEncoder rejects unknown categorical_strategy and numerical_strategy values instead of silently falling back (#316).

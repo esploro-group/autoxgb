@@ -112,8 +112,9 @@ class DriftDetector:
             Dictionary containing drift detection results. Features and predictions report
             the missing fraction for each input, or None for inputs with zero rows.
             Prediction drift uses non-missing values for both method selection and testing.
-            A feature with baseline values and only missing values in a non-empty batch
-            is drifted and listed in empty_features without a test statistic.
+            A feature or prediction with baseline values and only missing values in a
+            non-empty batch is drifted without a test statistic. Affected features
+            are listed in empty_features.
         """
         if timestamp is None:
             timestamp = datetime.now()
@@ -301,15 +302,18 @@ class DriftDetector:
         if baseline_series.nunique() <= 20 and new_series.nunique() <= 20:
             # Treat as categorical (classification)
             method = self.categorical_method
-            drift_detected, p_value, statistic = self._detect_categorical_drift(
-                baseline_series, new_series
-            )
+            detect = self._detect_categorical_drift
         else:
             # Treat as numerical (regression)
             method = self.numerical_method
-            drift_detected, p_value, statistic = self._detect_numerical_drift(
-                baseline_series, new_series
-            )
+            detect = self._detect_numerical_drift
+
+        p_value: Optional[float]
+        statistic: Optional[float]
+        if new_size > 0 and new_series.empty and not baseline_series.empty:
+            drift_detected, p_value, statistic = True, None, None
+        else:
+            drift_detected, p_value, statistic = detect(baseline_series, new_series)
 
         return {
             "drift_detected": bool(drift_detected),

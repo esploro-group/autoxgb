@@ -258,6 +258,33 @@ def test_missing_prediction_is_not_a_twenty_first_class():
     assert prediction["missing_rate_new"] == 0
 
 
+@pytest.mark.parametrize(
+    "baseline, method",
+    [(np.linspace(0, 1, 100), "ks"), (np.array([0.0, 1.0, np.nan]), "chi2")],
+)
+def test_all_new_predictions_missing_signals_drift(baseline, method):
+    data = pd.DataFrame({"amount": np.arange(len(baseline))})
+    detector = DriftDetector(data, baseline_predictions=baseline)
+
+    result = detector.detect_drift(data, new_predictions=np.full(len(baseline), np.nan))
+
+    prediction = result["prediction_drift"]
+    assert prediction["drift_detected"] is True
+    assert prediction["p_value"] is None
+    assert prediction["statistic"] is None
+    assert prediction["method"] == method
+    assert prediction["missing_rate_new"] == 1.0
+
+
+@pytest.mark.parametrize("baseline, new", [([1.0], []), ([np.nan], [np.nan])])
+def test_no_prediction_drift_without_rows_or_usable_baseline(baseline, new):
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.array(baseline))
+
+    result = detector.detect_drift(pd.DataFrame(), new_predictions=np.array(new))
+
+    assert result["prediction_drift"]["drift_detected"] is False
+
+
 def test_empty_and_all_missing_predictions_have_distinct_missing_rates():
     detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.array([]))
     prediction = detector.detect_drift(pd.DataFrame(), new_predictions=np.array([np.nan]))[
