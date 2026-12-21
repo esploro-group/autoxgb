@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
-
 from research.leakage.benchmark import generate_benchmark_dataset, run_benchmark
 from research.leakage.detector import TimeSeriesLeakageDetector
 
