@@ -260,7 +260,10 @@ class ModelCardGenerator:
         sections.append(self._generate_header())
 
         # Model Details
-        sections.append(self._generate_model_details())
+        details = self._generate_model_details()
+        if self.model_format in ("native", "pickle"):
+            details += f"- **Saved format:** {self.model_format}\n"
+        sections.append(details)
 
         # Intended Use
         if self.intended_use:
@@ -322,16 +325,13 @@ class ModelCardGenerator:
 
     def _generate_model_details(self) -> str:
         """Generate model details section."""
-        details = f"""## Model Details
+        return f"""## Model Details
 
 - **Algorithm:** {self.model_type}
 - **Task Type:** {self.task_type}
 - **Version:** {self.model_version}
 - **Created:** {self.created_date}
 """
-        if self.model_format in ("native", "pickle"):
-            details += f"- **Saved format:** {self.model_format}\n"
-        return details
 
     def _generate_intended_use(self) -> str:
         """Generate intended use section."""
