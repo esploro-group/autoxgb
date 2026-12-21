@@ -140,7 +140,9 @@ class AutoLagSelector:
             pacf_lags = self._select_from_pacf()
             self.selected_lags_ = sorted(list(set(acf_lags + pacf_lags)))
 
-        self.selected_lags_ = self._ensure_min_lags(self.selected_lags_)
+        self.selected_lags_ = [
+            lag for lag in self._ensure_min_lags(self.selected_lags_) if lag < len(data)
+        ] or [1]
         self._check_lags()
         self.is_fitted_ = True
         return self

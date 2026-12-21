@@ -238,6 +238,7 @@ class SeasonalityDetector:
             "strength": 0.0,
             "seasonality_type": "additive",
             "detected_periods": [],
+            "periods": [],  # Backward compatibility
             "has_seasonality": False,
         }
 

@@ -90,6 +90,14 @@ class TestSeasonalityDetector:
         with pytest.raises(ValueError, match="method must be one of"):
             SeasonalityDetector().detect(data, method="fftt")
 
+    @pytest.mark.parametrize("data", [np.ones(50), np.arange(3)])
+    def test_no_seasonality_result_includes_periods_key(self, data):
+        result = SeasonalityDetector().detect(data)
+        assert result["has_seasonality"] is False
+        assert "periods" in result
+        assert result["periods"] == []
+        assert result["detected_periods"] == []
+
     def test_detect_period_seven_with_defaults(self):
         data = np.sin(np.arange(200) * 2 * np.pi / 7)
         result = SeasonalityDetector().detect(data)
