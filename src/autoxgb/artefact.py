@@ -135,9 +135,8 @@ def refresh_artefact(model: Path, *, experiment_id: str | None = None) -> None:
         folder = _experiment(model, experiment_id)
         record["ledger_head_sha256"] = _ledger_head(folder / "ledger.jsonl")
         record["governed_reports"] = (
-            (folder / "cards" / (model.parent.name + ".json")).is_file()
-            and (folder / "inventory" / (model.parent.name + ".json")).is_file()
-        )
+            folder / "cards" / (model.parent.name + ".json")
+        ).is_file() and (folder / "inventory" / (model.parent.name + ".json")).is_file()
     card, inventory = _reports(model, record)
     record["model_card_sha256"] = _optional_sha(card)
     record["inventory_sha256"] = _optional_sha(inventory)
