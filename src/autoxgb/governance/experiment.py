@@ -733,13 +733,18 @@ class GovernedExperiment:
             note = "See [Governance](#governance) for this model's out-of-time holdout results."
         else:
             note = "The out-of-time holdout was unsealed for another model, not this one."
-        text = self.workspace._render_model_card(
-            model_id, intended_use, limitations, development_note=note
-        )
-        markdown = text.rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
         cards = self.dir / "cards"
         cards.mkdir(exist_ok=True)
         card_path = cards / f"{model_id}.md"
+        text = self.workspace._render_model_card(
+            model_id,
+            intended_use,
+            limitations,
+            development_note=note,
+            json_path=card_path.with_suffix(".json"),
+            governance=governance,
+        )
+        markdown = text.rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
         card_path.write_text(markdown, encoding="utf-8")
 
         inventory = self.workspace.inventory(model_id) | {"governance": governance}
