@@ -22,6 +22,9 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- Add opt-in native XGBoost save and load with a versioned JSON preprocessing
+  specification for uncalibrated tabular models. Model cards can record the save
+  format. Pickle remains the default (#375).
 - Add `--mlflow-experiment` and `--mlflow-tracking-uri` flags to `autoxgb train` for optional MLflow run tracking (#39).
 - A governed model keeps its out-of-time holdout sealed outside its experiment:
   `compare_models`, `autoxgb compare` and `autoxgb validate` refuse labelled rows from
