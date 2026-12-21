@@ -370,6 +370,31 @@ class TestAutoTemporalFeatures:
         pd.testing.assert_series_equal(transformed["minute"], df["ts"].dt.minute, check_names=False)
         assert fe.frequency == alias
 
+    @pytest.mark.parametrize(
+        "frequency, pandas_frequency",
+        [("4h", "4h"), ("15min", "15min"), ("30s", "30s"), ("30T", "30min")],
+    )
+    def test_multiple_unit_intraday_frequencies(self, frequency, pandas_frequency, monkeypatch):
+        """A leading number does not hide the time-of-day features or change the period."""
+        dates = pd.date_range("2024-01-01", periods=96, freq=pandas_frequency)
+        df = pd.DataFrame({"ts": dates, "value": np.random.default_rng(42).normal(size=96)})
+        fe = AutoTemporalFeatures(
+            timestamp_col="ts",
+            target_col="value",
+            frequency=frequency,
+            max_lags=6,
+            include_holidays=False,
+        )
+        # Exercise the frequency-based fallback independently of seasonality.
+        monkeypatch.setattr(
+            fe.seasonality_detector, "detect", lambda *args, **kwargs: {"has_seasonality": False}
+        )
+        transformed = fe.fit_transform(df)
+
+        assert {"hour", "minute", "hour_sin", "hour_cos"} <= set(transformed.columns)
+        assert fe.get_feature_names() == [col for col in transformed if col not in df]
+        assert fe.detected_period_ == 7
+
     def test_cyclical_encoding_properties(self, simple_timeseries):
         """Test cyclical encoding mathematical properties."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")

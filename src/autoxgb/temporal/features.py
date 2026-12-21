@@ -85,7 +85,9 @@ class AutoTemporalFeatures:
 
     @property
     def _intraday(self) -> bool:
-        return self._frequency_alias in ("H", "T", "S")
+        """Whether the frequency is in hours, minutes or seconds, e.g. "h" or "15min"."""
+        unit = self.frequency.lstrip("0123456789")
+        return unit in ("H", "h", "T", "min", "S", "s")
 
     def analyze(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze time-series characteristics.
