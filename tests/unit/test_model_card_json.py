@@ -134,3 +134,15 @@ def test_random_holdout_has_no_out_of_time_claim(saved_model):
     assert record["holdout_window"] is None
     assert record["out_of_time_metrics"] is None
     assert record["performance_metrics"] == {"holdout": {"roc_auc": None}}
+
+
+def test_standalone_governed_card_preserves_markdown(saved_model, monkeypatch):
+    ws, folder, _ = saved_model
+    monkeypatch.setattr(ws, "governed_experiment", lambda model_id: object())
+
+    result = ws.model_card("example")
+    assert "### Out-of-time holdout" in result["markdown"]
+    record = _read_card(folder / "model_card.json")
+    assert record["validation"]["scope"] == "development"
+    assert record["out_of_time_metrics"] is None
+    assert record["performance_metrics"]["development validation slice"]["roc_auc"] == 0.875
