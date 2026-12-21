@@ -171,6 +171,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- AutoLagSelector no longer selects seasonal lags as long as or longer than the fitted series, which produced all-NaN lag columns (#360).
 - AutoTemporalFeatures now falls back to 12 months for MS and ME and 4 weeks for anchored weekly frequencies such as W-SUN when no seasonality is detected (#353).
 - NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
 - The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
@@ -184,7 +185,6 @@ package and the command stay `autoxgb`.
 - The healthcare template puts patients with a Charlson comorbidity score of 0 in the "low" cci_category instead of leaving it blank (#333).
 - The retail template puts customers who bought today or have zero lifetime value in the first recency and value segments instead of leaving them blank (#322).
 - The narrative performance summary reads the model's ROC AUC instead of always reporting 0.000 (#321).
-- DriftDetector reports prediction drift when every new prediction is missing, as it already does for features (#361).
 - DriftDetector ignores NaN predictions instead of reporting no drift with a nan p-value (#313).
 - check_leakage compares timezone-aware and naive date columns instead of crashing (#315).
 - AutoEncoder rejects unknown categorical_strategy and numerical_strategy values instead of silently falling back (#316).
