@@ -78,7 +78,10 @@ class AutoTemporalFeatures:
     @property
     def _frequency_alias(self) -> str:
         """Use the legacy internal aliases for modern pandas frequencies."""
-        return {"h": "H", "min": "T", "s": "S"}.get(self.frequency, self.frequency)
+        freq = self.frequency.split("-", 1)[0]
+        if freq in ("ME", "MS"):
+            return "M"
+        return {"h": "H", "min": "T", "s": "S"}.get(freq, freq)
 
     @property
     def _intraday(self) -> bool:
