@@ -150,13 +150,21 @@ class DatasetDiagnostics:
 
             # Distribution test (normality)
             if len(series) > 8:  # Shapiro-Wilk requires at least 8 samples
-                try:
-                    _, p_value = stats.shapiro(series[:5000])  # Limit to 5000 samples
-                    col_stats["normality_p_value"] = float(p_value)
-                    col_stats["is_normal"] = p_value > 0.05
-                except Exception:
+                if series.nunique() == 1:
                     col_stats["normality_p_value"] = None
                     col_stats["is_normal"] = None
+                else:
+                    try:
+                        _, p_value = stats.shapiro(series[:5000])  # Limit to 5000 samples
+                        if np.isnan(p_value):
+                            col_stats["normality_p_value"] = None
+                            col_stats["is_normal"] = None
+                        else:
+                            col_stats["normality_p_value"] = float(p_value)
+                            col_stats["is_normal"] = p_value > 0.05
+                    except Exception:
+                        col_stats["normality_p_value"] = None
+                        col_stats["is_normal"] = None
 
             stats_list.append(col_stats)
 

@@ -108,6 +108,19 @@ def test_analyze_numerical_features(sample_data):
     assert "kurtosis" in feature
 
 
+def test_constant_numeric_column_has_no_normality_result():
+    diagnostics = DatasetDiagnostics(pd.DataFrame({"flag": [1.0] * 20, "x": range(20)}))
+    diagnostics.analyze()
+    features = {
+        item["column"]: item for item in diagnostics.analysis_results["numerical_stats"]["features"]
+    }
+
+    assert features["flag"]["is_normal"] is None
+    assert features["flag"]["normality_p_value"] is None
+    assert isinstance(features["x"]["normality_p_value"], float)
+    assert "p=nan" not in diagnostics.generate_report()
+
+
 def test_analyze_categorical_features(sample_data):
     """Test categorical features analysis."""
     diagnostics = DatasetDiagnostics(sample_data)
