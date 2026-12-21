@@ -434,3 +434,13 @@ def test_holdout_report_suppresses_comparison_group_and_undefined_ratios():
     assert "FPR gap: N/A" in report
     assert "Selection-rate ratio: N/A" in analyzer.holdout_report(min_group_size=4)
     assert "| large |" not in analyzer.holdout_report(min_group_size=6)
+
+
+def test_undefined_tpr_and_ppv_groups_treated_as_none():
+    y = np.array([1, 1, 0, 0, 0, 0, 0, 0])
+    res = BiasAnalyzer(y.copy(), y, pd.DataFrame({"g": list("AAAABBBB")})).analyze()["g"]
+    assert res["group_metrics"]["B"]["true_positive_rate"] is None
+    assert res["group_metrics"]["B"]["positive_predictive_value"] is None
+    assert "equal_opportunity_ratio" not in res["fairness_metrics"]
+    assert "predictive_parity_ratio" not in res["fairness_metrics"]
+    assert "equal opportunity" not in res["summary"]

@@ -172,6 +172,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - AutoTemporalFeatures adds hour and minute features for multiple-unit intraday frequencies such as "15min" and "4h" (#363).
+- BiasAnalyzer treats a true-positive rate or precision with no cases as undefined instead of 0, so it no longer flags perfect classifiers as unfair (#294).
 - AutoTemporalFeatures now falls back to 12 months for MS and ME and 4 weeks for anchored weekly frequencies such as W-SUN when no seasonality is detected (#353).
 - NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
 - The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
