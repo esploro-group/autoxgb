@@ -396,6 +396,7 @@ def test_workspace_score_bands_use_the_final_holdout(tmp_path):
     path = ws.models_dir / meta["model_id"] / "meta.json"
     assert json.loads(path.read_text())["gains_table"] == bands
     card = ws.model_card(meta["model_id"])["markdown"]
+    assert "**Saved format:** pickle" in card
     assert card.index("## Performance Metrics") < card.index("## Score bands (holdout)")
     assert "yes" in card.split("## Score bands (holdout)")[1].split("\n## ")[0]
     assert "Band KS" in card and "10 rows" in card
