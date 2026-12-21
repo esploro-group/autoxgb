@@ -162,6 +162,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `HolidayCalendar(include_custom=False)` never adds the `is_custom_event`
+  column, even after custom events are added, so feature columns no longer
+  depend on calendar state (#263).
 - `TimeSeriesDecomposer` rejects a period that is not an integer >= 2, and
   `decompose(period=0)` no longer falls back to the constructor's period (#254).
 - `AutoLagSelector.fit` clears stored ACF and PACF values at the start of each

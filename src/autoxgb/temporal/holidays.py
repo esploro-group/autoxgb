@@ -23,7 +23,9 @@ class HolidayCalendar:
     Args:
         country: Country code (e.g., 'US', 'UK', 'CA')
         years: List of years to include holidays for
-        include_custom: Whether to include custom events
+        include_custom: If True, always add the ``is_custom_event`` column
+            (all False when no custom events exist). If False, never add it,
+            whatever custom events have been added.
 
     Raises:
         ValueError: If the country is not supported, or if the optional
