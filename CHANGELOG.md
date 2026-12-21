@@ -167,6 +167,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- NotificationService sends performance alerts for zero-baseline and failed-metric entries from PerformanceMonitor instead of crashing while formatting them (#330).
 - The logistics template puts zero-distance shipments in the "local" distance_category instead of leaving it blank (#338).
 - SuggestionsEngine.analyze no longer crashes on DataFrames with integer or other non-string column names (#324).
 - ModelRegistry.generate_report prints non-numeric metric values such as None as text instead of crashing (#331).

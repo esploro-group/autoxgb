@@ -1,4 +1,4 @@
-"""Tests for NotificationService channel validation."""
+"""Tests for NotificationService."""
 
 import pytest
 
@@ -21,3 +21,29 @@ def test_all_supported_channels_construct_without_error():
 def test_default_channel_is_file():
     service = NotificationService(use_narrative=False)
     assert service.enabled_channels == ["file"]
+
+
+def _file_notifier(tmp_path):
+    return NotificationService(
+        enabled_channels=["file"],
+        config={"file": {"log_dir": str(tmp_path)}},
+        use_narrative=False,
+    )
+
+
+def test_performance_alert_with_zero_baseline_is_sent(tmp_path):
+    notifier = _file_notifier(tmp_path)
+    degraded = [
+        {"metric": "r2", "baseline": 0.0, "current": -2.0, "change": None, "change_pct": None}
+    ]
+
+    assert notifier.send_performance_alert(degraded) == {"file": True}
+    assert "n/a (zero baseline)" in notifier.notification_history[-1]["message"]
+
+
+def test_performance_alert_with_error_only_entry_is_sent(tmp_path):
+    notifier = _file_notifier(tmp_path)
+    degraded = [{"metric": "error", "message": "Failed to calculate metrics: bad input"}]
+
+    assert notifier.send_performance_alert(degraded) == {"file": True}
+    assert "Failed to calculate metrics: bad input" in notifier.notification_history[-1]["message"]

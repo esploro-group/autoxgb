@@ -459,9 +459,16 @@ class NotificationService:
 
         for metric_info in degraded_metrics:
             lines.append(f"  - {metric_info['metric']}")
+            if "message" in metric_info:
+                lines.append(f"    {metric_info['message']}")
+                continue
             lines.append(f"    Baseline: {metric_info['baseline']:.4f}")
             lines.append(f"    Current: {metric_info['current']:.4f}")
-            lines.append(f"    Change: {metric_info['change_pct']:.2f}%")
+            change_pct = metric_info["change_pct"]
+            if change_pct is None:
+                lines.append("    Change: n/a (zero baseline)")
+            else:
+                lines.append(f"    Change: {change_pct:.2f}%")
 
         if additional_info:
             lines.append("")
