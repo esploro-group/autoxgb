@@ -69,7 +69,7 @@ class LLMNarrativeGenerator:
         precision = metrics.get("precision", 0.0)
         recall = metrics.get("recall", 0.0)
         f1 = metrics.get("f1_score", 0.0)
-        auc = metrics.get("auc_roc", 0.0)
+        auc = metrics.get("roc_auc", metrics.get("auc_roc", 0.0))
 
         # Determine performance level
         if accuracy >= 0.9:

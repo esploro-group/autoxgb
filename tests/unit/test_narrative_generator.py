@@ -25,7 +25,7 @@ def test_classification_performance_summary(generator):
         "precision": 0.89,
         "recall": 0.85,
         "f1_score": 0.87,
-        "auc_roc": 0.95,
+        "roc_auc": 0.95,
     }
 
     summary = generator.generate_performance_summary(
@@ -38,6 +38,21 @@ def test_classification_performance_summary(generator):
     assert "precision" in summary.lower()
     assert "recall" in summary.lower()
     assert "auc" in summary.lower()
+    assert "0.950" in summary
+    assert "exceptional discrimination ability" in summary
+    assert "0.000" not in summary
+
+
+def test_classification_performance_summary_accepts_legacy_auc_roc(generator):
+    """Test that callers passing the old auc_roc key still get the real score."""
+    summary = generator.generate_performance_summary(
+        metrics={"accuracy": 0.92, "auc_roc": 0.91},
+        task_type="classification",
+    )
+
+    assert "0.910" in summary
+    assert "exceptional discrimination ability" in summary
+    assert "0.000" not in summary
 
 
 def test_regression_performance_summary(generator):

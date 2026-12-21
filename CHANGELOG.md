@@ -167,6 +167,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- The narrative performance summary reads the model's ROC AUC instead of always reporting 0.000 (#321).
 - DriftDetector ignores NaN predictions instead of reporting no drift with a nan p-value (#313).
 - check_leakage compares timezone-aware and naive date columns instead of crashing (#315).
 - AutoEncoder rejects unknown categorical_strategy and numerical_strategy values instead of silently falling back (#316).
