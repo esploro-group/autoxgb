@@ -1,0 +1,41 @@
+"""Tests for SuggestionsEngine."""
+
+import numpy as np
+import pandas as pd
+
+from autoxgb.assistant.suggestions import Suggestion, SuggestionsEngine
+
+
+def test_analyze_handles_integer_column_names():
+    df = pd.DataFrame(np.arange(30.0).reshape(10, 3))
+    suggestions = SuggestionsEngine().analyze(df)
+
+    assert isinstance(suggestions, list)
+    assert all(isinstance(suggestion, Suggestion) for suggestion in suggestions)
+    assert not any(suggestion.id.startswith("temporal_") for suggestion in suggestions)
+
+
+def test_analyze_handles_other_non_string_column_names():
+    df = pd.DataFrame(
+        {
+            (0, "a"): [1.0, 2.0, 3.0],
+            1.5: [4.0, 5.0, 6.0],
+            "value": [7.0, 8.0, 9.0],
+        }
+    )
+    suggestions = SuggestionsEngine().analyze(df)
+
+    assert isinstance(suggestions, list)
+    assert not any(suggestion.id.startswith("temporal_") for suggestion in suggestions)
+
+
+def test_analyze_still_detects_string_date_column():
+    df = pd.DataFrame(
+        {
+            "trade_date": ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"],
+            "value": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    suggestions = SuggestionsEngine().analyze(df)
+
+    assert any(suggestion.id == "temporal_trade_date" for suggestion in suggestions)
