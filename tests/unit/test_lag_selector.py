@@ -246,6 +246,17 @@ class TestAutoLagSelector:
         # Should include lag 7 (seasonal period)
         assert 7 in selector.selected_lags_
 
+    def test_seasonal_lags_are_shorter_than_fitted_series(self):
+        """Seasonal lags must leave at least one historical observation."""
+        series = pd.Series(np.random.default_rng(0).normal(size=20), name="value")
+        selector = AutoLagSelector(max_lags=30, seasonal_period=7).fit(series)
+
+        assert all(lag < len(series) for lag in selector.selected_lags_)
+
+        transformed = selector.transform(series.to_frame(), target_col="value")
+        lag_columns = [f"value_lag_{lag}" for lag in selector.selected_lags_]
+        assert not transformed[lag_columns].isna().all().any()
+
     def test_short_series_handling(self):
         """Test handling of short time-series."""
         short_series = pd.Series(np.random.randn(10))
