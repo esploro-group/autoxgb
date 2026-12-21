@@ -204,6 +204,7 @@ class AutoXGBTrainer:
         self.best_params: Optional[Dict[str, Any]] = None
         self.training_metrics: Optional[Dict[str, float]] = None
         self.manifest: dict[str, Any] | None = None
+        self.saved_format_: str | None = None
         self.stability_reference: dict[str, Any] | None = None
         self.label_encoder: Optional[LabelEncoder] = None
         self.classes_: Optional[np.ndarray] = None
@@ -678,6 +679,7 @@ class AutoXGBTrainer:
             }
 
         # Fit preprocessor on the training window only
+        self.saved_format_ = None
         self.preprocessor = AutoEncoder()
         X_train_encoded = self.preprocessor.fit_transform(
             X_train, y_train, require_numeric=constraints
@@ -1158,6 +1160,7 @@ class AutoXGBTrainer:
             )
 
         self.holdout_group_report_ = None
+        self.saved_format_ = None
         self.task = "forecasting"
         self.stability_reference = None
         self.is_temporal = True
@@ -1316,12 +1319,13 @@ class AutoXGBTrainer:
             return_intervals=return_intervals,
         )
 
-    def save(self, path: Union[str, Path]) -> None:
+    def save(self, path: Union[str, Path], *, format: str = "pickle") -> None:
         """
         Save the trained model and preprocessor.
 
         Args:
-            path: Path to save the model
+            path: Path to save the model.
+            format: "pickle" (default) or "native" for a UBJSON model with a JSON companion.
         """
         if self.model is None and self.temporal_forecaster is None:
             raise ValueError("No model to save. Call fit() or fit_temporal() first.")
@@ -1329,7 +1333,6 @@ class AutoXGBTrainer:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Save everything as a pickle
         save_dict = {
             "model": self.model,
             "calibration": self.calibration,
@@ -1367,15 +1370,26 @@ class AutoXGBTrainer:
             "validation_info": self.validation_info,
         }
 
-        write_model(path, pickle.dumps(save_dict))
+        if format == "native":
+            from autoxgb.training.native import save_native
+
+            save_native(path, save_dict)
+        elif format == "pickle":
+            write_model(path, pickle.dumps(save_dict))
+        else:
+            raise ValueError("format must be 'pickle' or 'native'")
+        self.saved_format_ = format
 
     @classmethod
-    def load(cls, path: Union[str, Path], *, verify: bool = True) -> "AutoXGBTrainer":
+    def load(
+        cls, path: Union[str, Path], *, verify: bool = True, format: str = "pickle"
+    ) -> "AutoXGBTrainer":
         """
         Load a trained model.
 
         Args:
             path: Path to the saved model from a trusted source.
+            format: "pickle" (default) or "native". Native loading never falls back to pickle.
             verify: Require a signature when a signing key is configured. Set to
                 False only for trusted unsigned legacy files. Mismatches always fail.
 
@@ -1386,8 +1400,15 @@ class AutoXGBTrainer:
         if not path.exists():
             raise FileNotFoundError(f"Model file not found: {path}")
 
-        # Deserialise the same bytes we checked, without reopening the file.
-        save_dict = pickle.load(BytesIO(read_model(path, verify=verify)))
+        if format == "native":
+            from autoxgb.training.native import load_native
+
+            save_dict = load_native(path, verify=verify)
+        elif format == "pickle":
+            # Deserialise the same bytes we checked, without reopening the file.
+            save_dict = pickle.load(BytesIO(read_model(path, verify=verify)))
+        else:
+            raise ValueError("format must be 'pickle' or 'native'")
 
         # Create new instance
         trainer = cls(
@@ -1409,6 +1430,7 @@ class AutoXGBTrainer:
         )
 
         # Restore state
+        trainer.saved_format_ = format
         trainer.model = save_dict["model"]
         trainer.calibrator_ = save_dict.get("calibrator")
         trainer.preprocessor = save_dict["preprocessor"]
