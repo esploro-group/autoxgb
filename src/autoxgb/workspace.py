@@ -621,15 +621,12 @@ class Workspace:
     ) -> dict[str, Any]:
         """Generate and save Markdown and JSON cards from the stored training record."""
         path = self._model_dir(model_id) / "model_card.md"
-        note = None
-        if self.governed_experiment(model_id) is not None:
-            note = "Development validation results only; not the out-of-time holdout."
         text = self._render_model_card(
             model_id,
             intended_use,
             limitations,
-            development_note=note,
             json_path=path.with_suffix(".json"),
+            standalone_development=self.governed_experiment(model_id) is not None,
         )
         path.write_text(text, encoding="utf-8")
         return {"model_id": model_id, "path": str(path), "markdown": text}
@@ -643,6 +640,7 @@ class Workspace:
         development_note: str | None = None,
         json_path: Path | None = None,
         governance: dict[str, Any] | None = None,
+        standalone_development: bool = False,
     ) -> str:
         """Render without overwriting the standalone card when an experiment calls us."""
         from autoxgb.reporting.model_card import ModelCardGenerator
@@ -752,23 +750,27 @@ class Workspace:
                 )
             return text
 
-        card.development_note = development_note
-
         def write_json(path: Path, evidence: dict[str, Any] | None = None) -> None:
             path.write_text(
                 json.dumps(_jsonable(card.to_dict(evidence)), indent=2, allow_nan=False) + "\n",
                 encoding="utf-8",
             )
 
-        if governance is not None:
-            # Do not overwrite a previously generated standalone card.
+        if development_note:
+            # Preserve the legacy standalone Markdown wording for governed models.
             path = self._model_dir(model_id) / "model_card.md"
             if not path.exists():
                 path.write_text(render(), encoding="utf-8")
+                card.development_note = development_note
                 write_json(path.with_suffix(".json"))
+        card.development_note = development_note
+        text = render()
         if json_path is not None:
+            if standalone_development:
+                # Label the JSON evidence accurately without changing legacy Markdown.
+                card.development_note = "Development results only; not the out-of-time holdout."
             write_json(json_path, governance)
-        return render()
+        return text
 
 
 def scoring_guard_for_file(
