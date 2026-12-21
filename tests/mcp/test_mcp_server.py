@@ -157,10 +157,14 @@ def test_full_tool_flow(tmp_path, credit_csv):
                                 "region": "north",
                             }
                         ],
+                        "id_columns": ["application_date"],
                     },
                 )
             )
             assert pred["n_rows"] == 1 and len(pred["probabilities"][0]) == 2
+            [keyed] = pred["records"]
+            assert keyed["application_date"] == "2020-01-01"
+            assert keyed["prediction"] == pred["predictions"][0]
 
             current = tmp_path / "current.csv"
             pd.read_csv(credit_csv).drop(columns="default").to_csv(current, index=False)

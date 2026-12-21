@@ -20,7 +20,7 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | `cancel_job(job_id)` | write | Request cancellation and return the current job status |
 | `list_models()` | read | Models in the workspace with task, target, validation strategy and holdout metrics |
 | `get_model(model_id)` | read | Full record: train/holdout periods, fold boundaries, per-fold metrics, best hyperparameters, SHAP importance, input columns |
-| `predict(model_id, path? \| records?, max_rows?)` | read | Predictions (and class probabilities) for a file or inline records |
+| `predict(model_id, path? \| records?, max_rows?, id_columns?)` | read | Predictions (and class probabilities) for a file or inline records. With `id_columns`, `records` pairs each prediction with those columns of its input row |
 | `explain_model(model_id, path?, top_k?, row_index?)` | read | Global mean \|SHAP\| importance; with `row_index`, a single-row breakdown |
 | `compare_models(champion, challenger, path, target, time_column?, benchmark_train?)` | read | [Compare two workspace model IDs](model-risk.md#comparing-two-binary-models) on one labelled holdout, with paired intervals and alert counts |
 | `check_stability(model_id, path)` | read | Score and numeric feature [PSI](cli-reference.md#autoxgb-monitor-model-data) for all current rows, with a Markdown report. No target required. |

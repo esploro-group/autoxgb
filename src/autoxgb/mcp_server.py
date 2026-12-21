@@ -336,11 +336,15 @@ def create_server(
         path: str | None = None,
         records: list[dict[str, Any]] | None = None,
         max_rows: int = 100,
+        id_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         """Predict with a trained model. Give either a CSV/Parquet path or inline
         records (list of {column: value}). Classification also returns class
-        probabilities. At most max_rows predictions are returned."""
-        return ws.predict(model_id, data_path=path, records=records, max_rows=max_rows)
+        probabilities. At most max_rows predictions are returned. With id_columns,
+        records in the result pairs each prediction with those input columns."""
+        return ws.predict(
+            model_id, data_path=path, records=records, max_rows=max_rows, id_columns=id_columns
+        )
 
     @mcp.tool(annotations=WRITES)
     @_log_tool
