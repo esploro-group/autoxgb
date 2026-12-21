@@ -36,3 +36,29 @@ def test_compare_models(tmp_path, metric, metrics1, metrics2, diff, pct_change):
     assert comparison["version2"] == metrics2.get(metric)
     assert comparison["diff"] == diff
     assert comparison["pct_change"] == pct_change
+
+
+def test_generate_report_prints_non_numeric_metrics_as_text(tmp_path):
+    model_file = tmp_path / "model.pkl"
+    model_file.write_bytes(b"model")
+    registry = ModelRegistry(tmp_path / "registry", "credit")
+    registry.register_model(
+        model_file, metrics={"accuracy": 0.9, "roc_auc": None, "note": "baseline"}
+    )
+
+    report = registry.generate_report()
+
+    assert "- accuracy: 0.9000" in report
+    assert "- roc_auc: None" in report
+    assert "- note: baseline" in report
+
+
+def test_generate_report_prints_bool_metrics_as_text(tmp_path):
+    model_file = tmp_path / "model.pkl"
+    model_file.write_bytes(b"model")
+    registry = ModelRegistry(tmp_path / "registry", "credit")
+    registry.register_model(model_file, metrics={"passed": True})
+
+    report = registry.generate_report()
+
+    assert "- passed: True" in report

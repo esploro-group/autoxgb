@@ -167,6 +167,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- ModelRegistry.generate_report prints non-numeric metric values such as None as text instead of crashing (#331).
 - The healthcare template assigns BMI values on the WHO cut points (18.5, 25, 30, 35, 40) to the higher category, matching its obesity flags (#323).
 - The retail template puts customers who bought today or have zero lifetime value in the first recency and value segments instead of leaving them blank (#322).
 - The narrative performance summary reads the model's ROC AUC instead of always reporting 0.000 (#321).
