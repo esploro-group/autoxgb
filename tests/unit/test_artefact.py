@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
@@ -12,6 +13,7 @@ from autoxgb._model_files import write_model
 from autoxgb.artefact import create_artefact, refresh_artefact, verify_artefact
 from autoxgb.cli.main import app
 from autoxgb.governance.ledger import ExperimentLedger
+from autoxgb.workspace import Workspace
 
 
 @pytest.fixture
@@ -37,9 +39,8 @@ def test_manifest_schema_and_canonical_digest(model):
     Draft202012Validator(json.loads(schema.read_text())).validate(record)
     assert raw == json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
     digest = record.pop("artefact_sha256")
-    assert digest == hashlib.sha256(
-        json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+    assert digest == hashlib.sha256(payload).hexdigest()
     assert verify_artefact(model.parent) == []
 
 
@@ -98,3 +99,26 @@ def test_nonstandard_model_filename(tmp_path):
     create_artefact(path, None)
     assert (tmp_path / "model-a.pkl.artefact.json").exists()
     assert verify_artefact(path) == []
+
+
+def test_workspace_save_and_card_refresh_manifest(tmp_path, monkeypatch):
+    data = tmp_path / "data.csv"
+    pd.DataFrame({"signal": list(range(80)), "target": [0, 1] * 40}).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "workspace")
+    monkeypatch.setattr(ws, "_shap_importance", lambda *args, **kwargs: [])
+    meta = ws.train(data, "target", n_trials=1, n_jobs=1)
+    model_dir = ws.models_dir / meta["model_id"]
+    manifest = model_dir / "artefact.json"
+    initial = json.loads(manifest.read_text())
+    assert initial["data_sha256"] == meta["manifest"]["data_sha256"]
+    assert initial["model_card_sha256"] is None
+    assert initial["inventory_sha256"] is not None
+    assert verify_artefact(model_dir) == []
+
+    ws.model_card(meta["model_id"])
+    updated = json.loads(manifest.read_text())
+    assert updated["model_sha256"] == initial["model_sha256"]
+    assert updated["data_sha256"] == initial["data_sha256"]
+    card_bytes = (model_dir / "model_card.json").read_bytes()
+    assert updated["model_card_sha256"] == hashlib.sha256(card_bytes).hexdigest()
+    assert verify_artefact(model_dir) == []
