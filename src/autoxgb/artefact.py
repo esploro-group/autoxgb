@@ -146,7 +146,7 @@ def refresh_artefact(model: Path, *, experiment_id: str | None = None) -> None:
 
 def verify_artefact(directory: str | Path) -> list[str]:
     """Return named mismatches; never write files or execute pickled objects."""
-    path = Path(directory)
+    path = Path(directory).absolute()
     model = path / "model.pkl" if path.is_dir() else path
     manifest = _manifest_path(model)
     try:
