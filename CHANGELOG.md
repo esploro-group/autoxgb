@@ -22,6 +22,7 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- Write canonical model artefact manifests and add read-only `autoxgb verify-artefact` (#373).
 - Write versioned JSON model cards alongside Markdown reports, including validation evidence and model/data hashes (#374).
 - Add `--mlflow-experiment` and `--mlflow-tracking-uri` flags to `autoxgb train` for optional MLflow run tracking (#39).
 - A governed model keeps its out-of-time holdout sealed outside its experiment:

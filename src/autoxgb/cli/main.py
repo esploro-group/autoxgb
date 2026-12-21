@@ -437,6 +437,26 @@ def train(
     return None
 
 
+@app.command("verify-artefact")
+def verify_artefact_command(
+    directory: Path = typer.Argument(..., help="Saved model directory or model file"),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> None:
+    """Verify saved evidence without loading a pickle or modifying files."""
+    from autoxgb.artefact import verify_artefact
+
+    problems = verify_artefact(directory)
+    if json_output:
+        typer.echo(json.dumps({"ok": not problems, "mismatches": problems}))
+    elif problems:
+        for problem in problems:
+            typer.echo(problem, err=True)
+    else:
+        typer.echo("Artefact verified")
+    if problems:
+        raise typer.Exit(code=1)
+
+
 @app.command(cls=_JsonUsageCommand)
 @_json_command
 def inventory(

@@ -454,6 +454,7 @@ class GovernedExperiment:
             },
             after_unseal=after_unseal,
         )
+        self.workspace._refresh_artefact(meta["model_id"])
         return {
             "ok": True,
             "experiment_id": self.experiment_id,
@@ -753,6 +754,7 @@ class GovernedExperiment:
         inv_path = inv_dir / f"{model_id}.json"
         inv_path.write_text(json.dumps(_jsonable(inventory), indent=2), encoding="utf-8")
         self.ledger.append("model_card", model_id=model_id, path=str(card_path))
+        self.workspace._refresh_artefact(model_id)
         return {
             "ok": True,
             "model_id": model_id,

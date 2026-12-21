@@ -1368,6 +1368,9 @@ class AutoXGBTrainer:
         }
 
         write_model(path, pickle.dumps(save_dict))
+        from autoxgb.artefact import create_artefact
+
+        create_artefact(path, self.manifest)
 
     @classmethod
     def load(cls, path: Union[str, Path], *, verify: bool = True) -> "AutoXGBTrainer":

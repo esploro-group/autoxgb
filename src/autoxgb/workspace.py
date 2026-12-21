@@ -327,6 +327,7 @@ class Workspace:
             meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
         (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        self._refresh_artefact(model_id)
         return meta
 
     # ------------------------------------------------------------- registry
@@ -368,6 +369,19 @@ class Workspace:
             meta,
             json.loads(monitoring.read_text()) if monitoring.exists() else None,
             [json.loads(p.read_text()) for p in sorted(folder.glob("comparison-*.json"))],
+        )
+
+    def _refresh_artefact(self, model_id: str) -> None:
+        """Record a fresh inventory snapshot and pin the saved reports."""
+        from autoxgb.artefact import refresh_artefact
+
+        folder = self._model_dir(model_id)
+        if not (folder / "artefact.json").exists():
+            return  # Legacy models have no save-time provenance sidecar.
+        self._save_evidence(model_id, "inventory.json", self.inventory(model_id))
+        experiment = self.governed_experiment(model_id)
+        refresh_artefact(
+            folder / "model.pkl", experiment_id=experiment.experiment_id if experiment else None
         )
 
     def _save_evidence(self, model_id: str, filename: str, data: dict[str, Any]) -> None:
@@ -629,6 +643,7 @@ class Workspace:
             standalone_development=self.governed_experiment(model_id) is not None,
         )
         path.write_text(text, encoding="utf-8")
+        self._refresh_artefact(model_id)
         return {"model_id": model_id, "path": str(path), "markdown": text}
 
     def _render_model_card(
