@@ -391,7 +391,11 @@ class ModelRegistry:
             if v.get("metrics"):
                 sections.append("**Metrics:**")
                 for metric, value in v["metrics"].items():
-                    sections.append(f"- {metric}: {value:.4f}")
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        formatted = f"{value:.4f}"
+                    else:
+                        formatted = str(value)
+                    sections.append(f"- {metric}: {formatted}")
                 sections.append("")
 
         return "\n".join(sections)
