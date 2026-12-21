@@ -352,6 +352,8 @@ cannot detect a feature that was computed with future information upstream
 
 Details: [docs/integrations.md](docs/integrations.md).
 
+**Used by [shadowdesk](https://github.com/esploro-group/shadowdesk).** shadowdesk loads a model from an autoxgb workspace (`Workspace.get_model` and `Workspace.predict`), uses its scores to filter trade proposals, and records the model card's SHA-256 with every decision that used the model.
+
 ## Studio
 
 A local web UI over the same engine. Upload a CSV, pick a target and a time
