@@ -177,6 +177,7 @@ package and the command stay `autoxgb`.
 - AutoLagSelector no longer selects seasonal lags as long as or longer than the fitted series, which produced all-NaN lag columns (#360).
 - BiasAnalyzer treats a true-positive rate or precision with no cases as undefined instead of 0, so it no longer flags perfect classifiers as unfair (#294).
 - AutoTemporalFeatures now falls back to 12 months for MS and ME and 4 weeks for anchored weekly frequencies such as W-SUN when no seasonality is detected (#353).
+- DriftDetector now checks boolean feature columns for drift instead of silently skipping them (#352).
 - NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
 - The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
 - DatasetDiagnostics no longer reports constant numeric columns as "not normally distributed (p=nan)"; the normality line is omitted for them (#347).

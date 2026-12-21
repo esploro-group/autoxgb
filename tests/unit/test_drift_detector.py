@@ -562,3 +562,24 @@ def test_every_valid_method_combination_constructs(
     assert detector.categorical_method == categorical_method
     assert detector.numerical_method == numerical_method
     assert detector.significance_level == 0.01
+
+
+@pytest.mark.parametrize("categorical_method", ["chi2", "psi"])
+def test_boolean_column_that_flips_is_reported_as_drift(categorical_method):
+    """A boolean flag is checked like a categorical column (#352)."""
+    baseline = pd.DataFrame({"is_member": [False] * 100})
+    detector = DriftDetector(baseline, categorical_method=categorical_method)
+
+    assert "is_member" in detector.categorical_cols
+
+    report = detector.detect_drift(pd.DataFrame({"is_member": [True] * 100}))
+    assert report["drifted_features"] == ["is_member"]
+    assert report["overall_drift"] is True
+
+
+def test_boolean_column_without_change_reports_no_drift():
+    baseline = pd.DataFrame({"is_member": [False] * 100})
+    detector = DriftDetector(baseline)
+
+    report = detector.detect_drift(pd.DataFrame({"is_member": [False] * 100}))
+    assert report["drifted_features"] == []
