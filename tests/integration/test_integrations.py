@@ -58,6 +58,20 @@ def test_mlflow_roundtrip(fitted, tmp_path, monkeypatch, calibration):
     np.testing.assert_allclose(proba.to_numpy(), trainer.predict_proba(X))
 
 
+def test_model_load_from_uri(fitted, tmp_path):
+    mlflow = pytest.importorskip("mlflow")
+    from autoxgb.integrations.mlflow import log_to_mlflow
+    from autoxgb import AutoXGBTrainer
+
+    trainer, X, y = fitted
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow_uri.db'}")
+    with mlflow.start_run(run_name="uri-test"):
+        info = log_to_mlflow(trainer, input_example=X.head(3))
+
+    loaded = AutoXGBTrainer.load_from_uri(info["model_uri"], verify=False)
+    np.testing.assert_array_equal(loaded.predict(X), trainer.predict(X))
+
+
 def test_onnx_parity(fitted, tmp_path):
     ort = pytest.importorskip("onnxruntime")
     pytest.importorskip("onnxmltools")

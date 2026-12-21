@@ -197,6 +197,8 @@ class Workspace:
         monotone_constraints: dict[str, int] | None = None,
         evaluation_only_columns: list[str] | None = None,
         min_group_size: int = 30,
+        mlflow_experiment: str | None = None,
+        mlflow_tracking_uri: str | None = None,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -325,6 +327,18 @@ class Workspace:
             meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
         (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+
+        if mlflow_experiment:
+            from autoxgb.integrations.mlflow import log_to_mlflow
+            import mlflow
+
+            if mlflow_tracking_uri:
+                mlflow.set_tracking_uri(mlflow_tracking_uri)
+            mlflow.set_experiment(mlflow_experiment)
+            with mlflow.start_run(run_name=name or f"autoxgb-{model_id}"):
+                card_text = self.model_card(model_id)["markdown"]
+                log_to_mlflow(trainer, input_example=df.head(5), model_card=card_text)
+
         return meta
 
     # ------------------------------------------------------------- registry
@@ -401,6 +415,8 @@ class Workspace:
         return experiment.check_scoring(model_id, frame, labelled=labelled, source=source)
 
     def load_trainer(self, model_id: str) -> AutoXGBTrainer:
+        if str(model_id).startswith(("models:/", "runs:/")):
+            return AutoXGBTrainer.load_from_uri(model_id, verify=not self.unsigned)
         return AutoXGBTrainer.load(self._model_dir(model_id) / "model.pkl")
 
     def _model_dir(self, model_id: str) -> Path:
