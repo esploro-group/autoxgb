@@ -178,6 +178,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `NotificationService` retraining methods annotate metric values as `Optional[float]`, matching the None values they accept (#386).
 - AutoTemporalFeatures adds hour and minute features for multiple-unit intraday frequencies such as "15min" and "4h" (#363).
 - `SeasonalityDetector.detect()` now includes the backward-compatible `"periods": []` key when no seasonality is found (#364).
 - AutoLagSelector no longer selects seasonal lags as long as or longer than the fitted series, which produced all-NaN lag columns (#360).
