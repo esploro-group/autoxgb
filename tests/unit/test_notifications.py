@@ -47,3 +47,23 @@ def test_performance_alert_with_error_only_entry_is_sent(tmp_path):
 
     assert notifier.send_performance_alert(degraded) == {"file": True}
     assert "Failed to calculate metrics: bad input" in notifier.notification_history[-1]["message"]
+
+
+def test_retraining_notification_with_none_metric_is_sent(tmp_path):
+    notifier = _file_notifier(tmp_path)
+
+    result = notifier.send_retraining_notification("failed", metrics={"auc": None, "logloss": 0.41})
+
+    assert result == {"file": True}
+    message = notifier.notification_history[-1]["message"]
+    assert "auc: None" in message
+    assert "logloss: 0.4100" in message
+
+
+def test_retraining_notification_with_zero_duration_shows_duration(tmp_path):
+    notifier = _file_notifier(tmp_path)
+
+    result = notifier.send_retraining_notification("success", training_duration=0.0)
+
+    assert result == {"file": True}
+    assert "Duration: 0.0s" in notifier.notification_history[-1]["message"]
