@@ -8,11 +8,9 @@ import io
 
 import pytest
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
-from autoxgb.api import server
 from autoxgb.api.security import LOOPBACK_HOSTS, allowed_hosts_from_env, validate_origins
-from autoxgb.api.server import create_app
+from autoxgb.api.server import create_app, get_app
 
 EVIL = "https://evil.example"
 STUDIO = "http://localhost:3000"
@@ -98,16 +96,6 @@ def test_wildcard_and_malformed_origins_are_rejected(tmp_path, origins):
         create_app(data_dir=str(tmp_path / "data"), cors_origins=origins)
 
 
-def test_websocket_from_other_origin_is_refused(client):
-    with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/ws", headers={"Origin": EVIL}) as ws:
-            ws.send_text("ping")
-            ws.receive_text()
-    with client.websocket_connect("/ws", headers={"Origin": STUDIO}) as ws:
-        ws.send_text("ping")
-        assert ws.receive_text() == "pong"
-
-
 @pytest.mark.parametrize(
     "host, ok",
     [
@@ -130,11 +118,11 @@ def test_get_app_reads_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOXGB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("AUTOXGB_CORS_ORIGINS", "http://localhost:5173, http://studio.lan:3000")
     monkeypatch.delenv("AUTOXGB_ALLOWED_HOSTS", raising=False)
-    client = TestClient(server.get_app(), base_url="http://127.0.0.1:8000")
+    client = TestClient(get_app(), base_url="http://127.0.0.1:8000")
     assert client.get("/api/datasets", headers={"Origin": "http://studio.lan:3000"}).is_success
     assert client.get("/api/datasets", headers={"Origin": STUDIO}).status_code == 403
     # Default Host check: loopback only.
-    other = TestClient(server.get_app(), base_url="http://evil.example:8000")
+    other = TestClient(get_app(), base_url="http://evil.example:8000")
     assert other.get("/api/datasets").status_code == 403
 
 

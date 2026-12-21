@@ -83,6 +83,7 @@ class FinanceTemplate(DomainTemplate):
                 df["income"],
                 bins=[0, 25000, 50000, 75000, 100000, np.inf],
                 labels=["very_low", "low", "medium", "high", "very_high"],
+                include_lowest=True,
             )
 
             # Log income (handle zeros)

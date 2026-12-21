@@ -53,6 +53,33 @@ class AutoLagSelector:
         if method not in valid_methods:
             raise ValueError(f"method must be one of {valid_methods}, got '{method}'")
 
+        # A negative seasonal_period would select negative lags, i.e.
+        # features built from future values of the target (look-ahead).
+        for name, value in (("max_lags", max_lags), ("min_lags", min_lags)):
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
+        if seasonal_period is not None and (
+            isinstance(seasonal_period, bool)
+            or not isinstance(seasonal_period, (int, np.integer))
+            or seasonal_period < 1
+        ):
+            raise ValueError(
+                f"seasonal_period must be None or an integer >= 1, got {seasonal_period!r}"
+            )
+        if (
+            isinstance(significance_level, bool)
+            or not isinstance(significance_level, (int, float, np.integer, np.floating))
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a number with 0 < value < 1, "
+                f"got {significance_level!r}"
+            )
+
+        self.max_lags = int(max_lags)
+        self.min_lags = int(min_lags)
+        self.seasonal_period = None if seasonal_period is None else int(seasonal_period)
+
     def fit(self, data: Union[pd.Series, np.ndarray]) -> "AutoLagSelector":
         """Fit lag selector to data.
 
@@ -89,7 +116,11 @@ class AutoLagSelector:
                 and self.seasonal_period <= self.max_lags
             ):
                 defaults.append(self.seasonal_period)
-            self.selected_lags_ = self._ensure_min_lags(defaults)
+            # A lag of len(data) or more has no history to read from.
+            self.selected_lags_ = [
+                lag for lag in self._ensure_min_lags(defaults) if lag < len(data)
+            ] or [1]
+            self._check_lags()
             self.is_fitted_ = True
             return self
 
@@ -109,9 +140,18 @@ class AutoLagSelector:
             pacf_lags = self._select_from_pacf()
             self.selected_lags_ = sorted(list(set(acf_lags + pacf_lags)))
 
-        self.selected_lags_ = self._ensure_min_lags(self.selected_lags_)
+        self.selected_lags_ = [
+            lag for lag in self._ensure_min_lags(self.selected_lags_) if lag < len(data)
+        ] or [1]
+        self._check_lags()
         self.is_fitted_ = True
         return self
+
+    def _check_lags(self) -> None:
+        """Backstop: a lag below 1 would read the target's current or future values."""
+        bad = [lag for lag in self.selected_lags_ if int(lag) != lag or lag < 1]
+        if bad:
+            raise RuntimeError(f"selected non-positive or non-integer lags {bad}")
 
     def _ensure_min_lags(self, lags: List[int]) -> List[int]:
         """Keep selected lags and fill any shortfall with the smallest missing lags."""
@@ -151,9 +191,10 @@ class AutoLagSelector:
         # If no significant lags found, use default strategy
         if len(selected) == 0:
             if self.seasonal_period:
-                selected = [1, self.seasonal_period]
+                fallback = [1, self.seasonal_period]
             else:
-                selected = [1, 2, 3]
+                fallback = [1, 2, 3]
+            selected = [lag for lag in fallback if lag <= self.max_lags] or [1]
 
         return selected
 

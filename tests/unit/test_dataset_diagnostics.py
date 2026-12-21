@@ -108,6 +108,19 @@ def test_analyze_numerical_features(sample_data):
     assert "kurtosis" in feature
 
 
+def test_constant_numeric_column_has_no_normality_result():
+    diagnostics = DatasetDiagnostics(pd.DataFrame({"flag": [1.0] * 20, "x": range(20)}))
+    diagnostics.analyze()
+    features = {
+        item["column"]: item for item in diagnostics.analysis_results["numerical_stats"]["features"]
+    }
+
+    assert features["flag"]["is_normal"] is None
+    assert features["flag"]["normality_p_value"] is None
+    assert isinstance(features["x"]["normality_p_value"], float)
+    assert "p=nan" not in diagnostics.generate_report()
+
+
 def test_analyze_categorical_features(sample_data):
     """Test categorical features analysis."""
     diagnostics = DatasetDiagnostics(sample_data)
@@ -249,3 +262,34 @@ def test_perfect_quality_data():
     # Should have high scores
     assert quality["completeness"] == 100.0  # No missing values
     assert quality["uniqueness"] == 100.0  # No duplicates
+
+
+def test_target_correlation_keeps_negative_sign():
+    x = np.arange(20.0)
+    df = pd.DataFrame({"x": x, "y": -2 * x + 1})
+
+    results = DatasetDiagnostics(df, target_column="y").analyze()
+    target_corr = results["correlations"]["target_correlations"]
+
+    assert target_corr[0]["feature"] == "x"
+    assert target_corr[0]["correlation"] == pytest.approx(-1.0)
+
+
+def test_target_correlations_ranked_by_magnitude():
+    rng = np.random.default_rng(0)
+    x = np.arange(100.0)
+    df = pd.DataFrame(
+        {
+            "strong_negative": -x,
+            "weak_positive": x + rng.normal(0, 60, 100),
+            "y": x,
+        }
+    )
+
+    results = DatasetDiagnostics(df, target_column="y").analyze()
+    target_corr = results["correlations"]["target_correlations"]
+
+    assert target_corr[0]["feature"] == "strong_negative"
+    assert target_corr[0]["correlation"] < 0
+    assert target_corr[1]["feature"] == "weak_positive"
+    assert target_corr[1]["correlation"] > 0

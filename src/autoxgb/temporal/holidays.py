@@ -93,10 +93,7 @@ class HolidayCalendar:
         Returns:
             dates converted to datetime if needed
         """
-        # Convert to datetime if needed (handles PeriodIndex from monthly data)
-        if isinstance(dates, pd.PeriodIndex):
-            dates = dates.to_timestamp()
-        elif isinstance(dates, pd.Series):
+        if isinstance(dates, pd.Series):
             # Check if series contains Period objects
             if len(dates) > 0 and isinstance(dates.iloc[0], pd.Period):
                 dates = dates.dt.to_timestamp()
@@ -220,19 +217,21 @@ class HolidayCalendar:
 
     def generate_features(
         self,
-        dates: Union[pd.Series, pd.DatetimeIndex, List],
+        dates: Union[pd.Series, pd.DatetimeIndex, pd.PeriodIndex, List],
         prefix: str = "",
     ) -> pd.DataFrame:
         """Generate holiday features for dates.
 
         Args:
-            dates: Dates to generate features for
+            dates: Dates to generate features for. Period inputs use the start of each period.
             prefix: Prefix for feature names
 
         Returns:
             DataFrame with holiday features
         """
-        if not isinstance(dates, (pd.Series, pd.DatetimeIndex)):
+        if isinstance(dates, pd.PeriodIndex):
+            dates = dates.to_timestamp()
+        elif not isinstance(dates, (pd.Series, pd.DatetimeIndex)):
             dates = pd.to_datetime(dates)
 
         # Ensure we have holidays for all years in the date range

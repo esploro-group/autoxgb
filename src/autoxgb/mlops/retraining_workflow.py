@@ -9,6 +9,7 @@ This module provides automated model retraining workflows:
 
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Union
 
 import numpy as np
@@ -99,6 +100,21 @@ class RetrainingWorkflow:
         self.retraining_history: List[Dict[str, Any]] = []
         self.last_retraining_time: Optional[datetime] = None
 
+    def _now(self) -> datetime:
+        last = self.last_retraining_time
+        return datetime.now(tz=last.tzinfo if last is not None else None)
+
+    def _validate_time(self, current_time: datetime) -> None:
+        last = self.last_retraining_time
+        if last is None:
+            return
+        if (current_time.utcoffset() is None) != (last.utcoffset() is None):
+            raise ValueError(
+                "current_time and the last retraining time must both be naive or aware"
+            )
+        if current_time < last:
+            raise ValueError(f"current_time ({current_time}) precedes the last retraining ({last})")
+
     def should_retrain(
         self,
         drift_detector: Optional[DriftDetector] = None,
@@ -116,7 +132,8 @@ class RetrainingWorkflow:
             Tuple of (should_retrain: bool, reason: str)
         """
         if current_time is None:
-            current_time = datetime.now()
+            current_time = self._now()
+        self._validate_time(current_time)
 
         # Check minimum interval
         if self.last_retraining_time is not None:
@@ -173,6 +190,7 @@ class RetrainingWorkflow:
         test_size: float = 0.2,
         random_seed: int = 42,
         callback: Optional[Callable] = None,
+        current_time: Optional[datetime] = None,
     ) -> AutoXGBTrainer:
         """Execute model retraining.
 
@@ -184,11 +202,14 @@ class RetrainingWorkflow:
             test_size: Validation set size
             random_seed: Random seed for reproducibility
             callback: Optional callback function called after training
+            current_time: Timestamp recorded for this run, for replays
+                (defaults to now)
 
         Returns:
             Trained AutoXGBTrainer instance
         """
-        start_time = datetime.now()
+        self._validate_time(current_time if current_time is not None else self._now())
+        start_time = perf_counter()
 
         # Train new model
         trainer = AutoXGBTrainer(
@@ -199,12 +220,12 @@ class RetrainingWorkflow:
 
         trainer.fit(X_train, y_train, test_size=test_size)
 
-        end_time = datetime.now()
-        training_duration = (end_time - start_time).total_seconds()
+        training_duration = perf_counter() - start_time
+        record_time = current_time if current_time is not None else self._now()
 
         # Record retraining
         record = {
-            "timestamp": end_time,
+            "timestamp": record_time,
             "training_duration": training_duration,
             "n_samples": len(X_train),
             "n_features": len(X_train.columns),
@@ -215,7 +236,7 @@ class RetrainingWorkflow:
         }
 
         self.retraining_history.append(record)
-        self.last_retraining_time = end_time
+        self.last_retraining_time = record_time
 
         # Call callback if provided
         if callback:
@@ -275,7 +296,7 @@ class RetrainingWorkflow:
         sections.append(f"**Total Retraining Events:** {len(self.retraining_history)}")
         if self.last_retraining_time:
             sections.append(f"**Last Retraining:** {self.last_retraining_time}")
-            hours_since = (datetime.now() - self.last_retraining_time).total_seconds() / 3600
+            hours_since = (self._now() - self.last_retraining_time).total_seconds() / 3600
             sections.append(f"**Time Since Last:** {hours_since:.1f} hours\n")
         else:
             sections.append("**Last Retraining:** Never\n")

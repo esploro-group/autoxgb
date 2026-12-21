@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
 
-
 # Metric names a template may list in ``evaluation_metrics``: keys that
 # ``AutoXGBTrainer`` reports in ``training_metrics``. Binary classification adds
 # the ranking metrics (Gini, KS, Brier, alert budgets); regression the error metrics.

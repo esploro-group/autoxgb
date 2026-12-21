@@ -31,8 +31,7 @@ sends the **current user message** as the message content. It does not append
 the assistant's local dataset, workspace or conversation history to that
 request. Any content you place in the current message is part of the request.
 The model selection and provider configuration determine the destination.
-Studio's built-in chat uses the default local assistant, and the
-[narrative generator](../src/autoxgb/narrative/generator.py#L10) uses local templates.
+The [narrative generator](../src/autoxgb/narrative/generator.py#L10) uses local templates.
 
 ## Artifacts to review before sharing
 

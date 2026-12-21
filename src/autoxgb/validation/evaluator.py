@@ -99,13 +99,29 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
 
 
 def calibration_report(y_true: np.ndarray, scores: np.ndarray, bands: pd.DataFrame) -> dict:
-    """Use the same tie-preserving deciles as the holdout gains table."""
+    """Use the same tie-preserving deciles as the holdout gains table.
+
+    ``ece`` is the count-weighted mean of ``|expected - observed|`` over the bands and
+    ``mce`` the largest gap. Empty bands are skipped; with none left both are nan.
+    """
+    rows = [
+        {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
+        for row in bands.itertuples()
+    ]
+    counts = bands["count"].to_numpy(dtype=float)
+    gaps = np.abs(
+        bands["mean_score"].to_numpy(dtype=float) - bands["bad_rate"].to_numpy(dtype=float)
+    )
+    filled = counts > 0
     return {
         "brier_score": float(np.mean((scores.astype(float) - y_true) ** 2)),
-        "bands": [
-            {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
-            for row in bands.itertuples()
-        ],
+        "ece": (
+            float(np.sum(counts[filled] * gaps[filled]) / np.sum(counts[filled]))
+            if filled.any()
+            else float("nan")
+        ),
+        "mce": float(np.max(gaps[filled])) if filled.any() else float("nan"),
+        "bands": rows,
     }
 
 
@@ -132,8 +148,10 @@ class ModelEvaluator:
 
     def _detect_task(self, y_true: np.ndarray) -> str:
         """Detect whether task is classification or regression."""
-        # Check if values are all integers and limited in range
         unique_values = np.unique(y_true)
+        if unique_values.size and isinstance(unique_values[0], str):
+            return "classification"
+        # Keep the low-cardinality integer heuristic for numeric targets.
         if len(unique_values) <= 20 and np.all(y_true == y_true.astype(int)):
             return "classification"
         return "regression"
@@ -191,14 +209,21 @@ class ModelEvaluator:
         metrics["accuracy"] = float(accuracy_score(y_true, y_pred))
 
         # Check if binary or multiclass
-        n_classes = len(np.unique(y_true))
+        classes = np.unique(y_true)
+        n_classes = len(classes)
+        # Match the second probability column and the confusion matrix ordering.
+        pos_label = classes[1] if n_classes == 2 else 1
         average = "binary" if n_classes == 2 else "weighted"
 
         metrics["precision"] = float(
-            precision_score(y_true, y_pred, average=average, zero_division=0)
+            precision_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
         )
-        metrics["recall"] = float(recall_score(y_true, y_pred, average=average, zero_division=0))
-        metrics["f1_score"] = float(f1_score(y_true, y_pred, average=average, zero_division=0))
+        metrics["recall"] = float(
+            recall_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
+        )
+        metrics["f1_score"] = float(
+            f1_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
+        )
 
         # AUC-ROC (only for binary or if probabilities provided)
         if y_pred_proba is not None:
@@ -208,7 +233,7 @@ class ModelEvaluator:
                     pos_proba = y_pred_proba[:, 1] if y_pred_proba.ndim == 2 else y_pred_proba
                     metrics["roc_auc"] = float(roc_auc_score(y_true, pos_proba))
                     metrics["gini_coefficient"] = float(2.0 * metrics["roc_auc"] - 1.0)
-                    fpr, tpr, _ = roc_curve(y_true, pos_proba)
+                    fpr, tpr, _ = roc_curve(y_true, pos_proba, pos_label=pos_label)
                     metrics["ks_statistic"] = float(np.max(tpr - fpr))
                 else:
                     # Multiclass - use one-vs-rest
@@ -251,12 +276,11 @@ class ModelEvaluator:
         # callers that already read it.
         metrics["r2"] = metrics["r2_score"] = float(r2_score(y_true, y_pred))
 
-        # MAPE (avoid division by zero)
-        try:
+        # MAPE is undefined when y_true contains zeros. sklearn does not
+        # raise there: it divides by a tiny epsilon and returns a huge
+        # number, so check for zeros first and omit the metric.
+        if not np.any(np.asarray(y_true) == 0):
             metrics["mape"] = float(mean_absolute_percentage_error(y_true, y_pred))
-        except (ValueError, ZeroDivisionError):
-            # MAPE undefined when y_true contains zeros
-            pass
 
         return metrics
 

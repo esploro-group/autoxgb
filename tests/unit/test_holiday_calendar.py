@@ -136,6 +136,18 @@ class TestHolidayCalendar:
 
         assert calendar.custom_events["promo"] == {date(2024, 11, 29)}
 
+    @pytest.mark.parametrize("as_series", [False, True], ids=["index", "series"])
+    def test_monthly_period_inputs_match_timestamps(self, as_series):
+        calendar = HolidayCalendar(country="US", years=[2024])
+        months = pd.period_range("2026-01", periods=3, freq="M")
+        periods = pd.Series(months) if as_series else months
+
+        features = calendar.generate_features(periods, prefix="us_")
+        expected = calendar.generate_features(months.to_timestamp(), prefix="us_")
+
+        pd.testing.assert_frame_equal(features, expected)
+        assert features["us_is_holiday"].tolist() == [True, False, False]
+
     def test_generate_features_basic(self):
         """Test basic feature generation."""
         calendar = HolidayCalendar(country="US", years=[2024])

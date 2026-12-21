@@ -1,9 +1,10 @@
 """Unit tests for ModelEvaluator."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from autoxgb.validation.evaluator import ModelEvaluator, gains_table
+from autoxgb.validation.evaluator import ModelEvaluator, calibration_report, gains_table
 
 
 def test_evaluator_classification_metrics():
@@ -39,6 +40,23 @@ def test_evaluator_classification_metrics():
             assert 0.0 <= value <= 1.0
 
 
+@pytest.mark.parametrize("task", ["classification", "auto"])
+@pytest.mark.parametrize("labels", [[0, 1], ["no", "yes"]])
+def test_binary_class_labels(task, labels):
+    classes = np.array(labels)
+    y_true = classes[[0, 1, 0, 1]]
+    y_pred = classes[[0, 1, 1, 1]]
+    scores = np.array([0.1, 0.9, 0.6, 0.8])
+
+    metrics = ModelEvaluator(task).evaluate(y_true, y_pred, scores)
+
+    assert metrics["precision"] == pytest.approx(2 / 3)
+    assert metrics["recall"] == 1.0
+    assert metrics["f1_score"] == pytest.approx(0.8)
+    assert metrics["roc_auc"] == 1.0
+    assert metrics["ks_statistic"] == 1.0
+
+
 def test_evaluator_regression_metrics():
     """Test regression metrics calculation."""
     y_true = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
@@ -62,6 +80,24 @@ def test_evaluator_regression_metrics():
 
     # Check R² is reasonable
     assert -1.0 <= metrics["r2"] <= 1.0
+
+
+def test_evaluator_regression_mape_omitted_when_actual_is_zero():
+    """MAPE is undefined when an actual value is 0, so it is left out."""
+    evaluator = ModelEvaluator(task="regression")
+    metrics = evaluator.evaluate(np.array([0.0, 10.0, 20.0]), np.array([1.0, 10.0, 20.0]))
+
+    assert "mape" not in metrics
+    assert "MAPE" not in evaluator.generate_report()
+
+
+def test_evaluator_regression_mape_present_without_zero_actuals():
+    """Without zero actuals, MAPE is reported and finite."""
+    evaluator = ModelEvaluator(task="regression")
+    metrics = evaluator.evaluate(np.array([10.0, 20.0, 30.0]), np.array([11.0, 19.0, 30.0]))
+
+    assert "mape" in metrics
+    assert np.isfinite(metrics["mape"])
 
 
 def test_evaluator_auto_task_detection():
@@ -289,3 +325,30 @@ def test_alert_budgets_on_small_holdouts_without_positives():
     assert metrics["alert_rate_at_1pct"] == pytest.approx(1 / 3)
     with pytest.raises(ValueError, match="finite"):
         alert_budget_metrics(np.array([1, 0]), np.array([0.1, np.nan]))
+
+
+def _bands(rows):
+    return pd.DataFrame(rows, columns=["count", "mean_score", "bad_rate"])
+
+
+def test_calibration_report_gives_expected_and_maximum_calibration_error():
+    # #379: two bands of 50 rows, each 0.1 off, so ECE and MCE are both 0.1
+    bands = _bands([(50, 0.2, 0.3), (50, 0.8, 0.7)])
+    report = calibration_report(np.array([0, 1]), np.array([0.2, 0.8]), bands)
+    assert report["ece"] == pytest.approx(0.1)
+    assert report["mce"] == pytest.approx(0.1)
+    assert isinstance(report["ece"], float) and isinstance(report["mce"], float)
+
+
+def test_ece_weights_the_gaps_by_band_count_and_mce_takes_the_largest():
+    bands = _bands([(30, 0.5, 0.4), (10, 0.9, 0.5)])
+    report = calibration_report(np.array([0, 1]), np.array([0.5, 0.9]), bands)
+    assert report["ece"] == pytest.approx((30 * 0.1 + 10 * 0.4) / 40)
+    assert report["mce"] == pytest.approx(0.4)
+
+
+def test_empty_bands_are_left_out_of_ece_and_mce():
+    bands = _bands([(0, 0.9, np.nan), (40, 0.3, 0.25)])
+    report = calibration_report(np.array([0, 1]), np.array([0.3, 0.3]), bands)
+    assert report["ece"] == pytest.approx(0.05)
+    assert report["mce"] == pytest.approx(0.05)

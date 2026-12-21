@@ -46,6 +46,20 @@ def hourly_timeseries():
 class TestAutoTemporalFeatures:
     """Test AutoTemporalFeatures functionality."""
 
+    @pytest.mark.parametrize(
+        "freq, expected",
+        [("M", 12), ("MS", 12), ("ME", 12), ("W", 4), ("W-SUN", 4), ("D", 7), ("h", 24)],
+    )
+    def test_fallback_seasonal_period(self, freq, expected):
+        # A constant series leaves the seasonal period up to the frequency default.
+        df = pd.DataFrame(
+            {"date": pd.date_range("2015-01-01", periods=60, freq="MS"), "y": [100.0] * 60}
+        )
+        fe = AutoTemporalFeatures("date", "y", frequency=freq, include_holidays=False).fit(df)
+
+        assert fe.detected_period_ == expected
+        assert fe.lag_selector.seasonal_period == expected
+
     def test_initialization_default(self):
         """Test default initialization."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
@@ -350,10 +364,36 @@ class TestAutoTemporalFeatures:
         transformed = fe.fit_transform(df)
 
         assert fe.detected_period_ == expected_period
+        assert fe.get_feature_names() == [col for col in transformed if col not in df]
         assert {"hour", "minute", "hour_sin", "hour_cos"} <= set(transformed.columns)
         pd.testing.assert_series_equal(transformed["hour"], df["ts"].dt.hour, check_names=False)
         pd.testing.assert_series_equal(transformed["minute"], df["ts"].dt.minute, check_names=False)
         assert fe.frequency == alias
+
+    @pytest.mark.parametrize(
+        "frequency, pandas_frequency",
+        [("4h", "4h"), ("15min", "15min"), ("30s", "30s"), ("30T", "30min")],
+    )
+    def test_multiple_unit_intraday_frequencies(self, frequency, pandas_frequency, monkeypatch):
+        """A leading number does not hide the time-of-day features or change the period."""
+        dates = pd.date_range("2024-01-01", periods=96, freq=pandas_frequency)
+        df = pd.DataFrame({"ts": dates, "value": np.random.default_rng(42).normal(size=96)})
+        fe = AutoTemporalFeatures(
+            timestamp_col="ts",
+            target_col="value",
+            frequency=frequency,
+            max_lags=6,
+            include_holidays=False,
+        )
+        # Exercise the frequency-based fallback independently of seasonality.
+        monkeypatch.setattr(
+            fe.seasonality_detector, "detect", lambda *args, **kwargs: {"has_seasonality": False}
+        )
+        transformed = fe.fit_transform(df)
+
+        assert {"hour", "minute", "hour_sin", "hour_cos"} <= set(transformed.columns)
+        assert fe.get_feature_names() == [col for col in transformed if col not in df]
+        assert fe.detected_period_ == 7
 
     def test_cyclical_encoding_properties(self, simple_timeseries):
         """Test cyclical encoding mathematical properties."""
@@ -494,18 +534,14 @@ class TestAutoTemporalFeatures:
             if lag_col in df_transformed.columns:
                 assert pd.isna(df_transformed[lag_col].iloc[0])
 
-    def test_ema_short_series_handling(self):
-        """Test EMA handling for short series."""
-        short_df = pd.DataFrame(
-            {
-                "date": pd.date_range("2024-01-01", periods=10, freq="D"),
-                "value": np.random.randn(10),
-            }
-        )
+    def test_ema_short_series_handling(self, simple_timeseries):
+        df = simple_timeseries.head(3).assign(hour=12)
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", include_holidays=False)
 
-        fe = AutoTemporalFeatures(timestamp_col="date", target_col="value")
+        generated = fe.fit_transform(df)
 
-        df_transformed = fe.fit_transform(short_df)
-
-        # Should handle short series (some EMAs may not be calculated)
-        assert df_transformed is not None
+        assert fe.get_feature_names() == [col for col in generated if col not in df]
+        for span in (7, 14, 30):
+            ema = generated[f"sales_ema_{span}"]
+            assert pd.isna(ema.iloc[0])
+            assert ema.iloc[1] == df["sales"].iloc[0]

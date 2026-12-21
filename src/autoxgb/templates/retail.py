@@ -79,6 +79,7 @@ class RetailTemplate(DomainTemplate):
                 df["days_since_last_purchase"],
                 bins=[0, 30, 90, 180, 365, np.inf],
                 labels=["very_recent", "recent", "moderate", "at_risk", "churned"],
+                include_lowest=True,
             )
             df["inactive_customer"] = (df["days_since_last_purchase"] > 180).astype(int)
 
@@ -98,6 +99,7 @@ class RetailTemplate(DomainTemplate):
                 df["customer_lifetime_value"],
                 bins=[0, 100, 500, 1000, 5000, np.inf],
                 labels=["low", "medium", "high", "very_high", "vip"],
+                include_lowest=True,
             )
 
         if "average_order_value" in df.columns:

@@ -187,6 +187,7 @@ class PredictiveMaintenanceTemplate(DomainTemplate):
             df["age_category"] = pd.cut(
                 df["equipment_age_hours"],
                 bins=[0, 1000, 5000, 10000, 20000, np.inf],
+                include_lowest=True,
                 labels=["new", "young", "mature", "old", "very_old"],
             )
 

@@ -162,9 +162,10 @@ class SchemaValidator:
                 )
             )
 
-        # Check uniqueness
+        # Check uniqueness (nulls are governed by nullable, not unique,
+        # matching infer_schema, which decides uniqueness on non-null values)
         if schema.unique:
-            duplicate_count = series.duplicated().sum()
+            duplicate_count = series.dropna().duplicated().sum()
             if duplicate_count > 0:
                 errors.append(
                     ValidationError(

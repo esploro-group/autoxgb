@@ -153,6 +153,74 @@ class TestTemporalForecaster:
         assert isinstance(forecast, np.ndarray)
         assert len(forecast) == 7
 
+    def test_predict_exog_future_is_required(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match="exog_future"):
+            forecaster.predict(3)
+
+    def test_predict_exog_future_must_have_enough_rows(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match=r"3.*1"):
+            forecaster.predict(3, exog_future=pd.DataFrame({"price": [10.0]}))
+
+    def test_predict_exog_future_must_have_expected_columns(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        with pytest.raises(ValueError, match="price"):
+            forecaster.predict(
+                3,
+                exog_future=pd.DataFrame({"Price": [10.0, 11.0, 12.0]}),
+            )
+
+    def test_predict_exog_future_three_rows(self, timeseries_with_exog):
+        forecaster = TemporalForecaster(use_exog=True, n_estimators=10)
+        forecaster.fit(
+            timeseries_with_exog,
+            "date",
+            "sales",
+            exog_cols=["price"],
+        )
+
+        forecast = forecaster.predict(
+            3,
+            exog_future=pd.DataFrame({"price": [10.0, 11.0, 12.0]}),
+        )
+
+        assert isinstance(forecast, np.ndarray)
+        assert len(forecast) == 3
+
+    def test_predict_without_exog_ignores_exog_future(self, simple_timeseries):
+        forecaster = TemporalForecaster(use_exog=False, n_estimators=10)
+        forecaster.fit(simple_timeseries, "date", "sales")
+
+        forecast = forecaster.predict(
+            3,
+            exog_future=pd.DataFrame({"unexpected": [1.0, 2.0, 3.0]}),
+        )
+
+        assert isinstance(forecast, np.ndarray)
+        assert len(forecast) == 3
+
     def test_predict_with_intervals(self, simple_timeseries):
         """Test prediction with intervals."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
@@ -489,3 +557,44 @@ class TestNoLookAhead:
         assert all(t.dayofweek == 4 for t in ts)  # Fridays, like the input
         # A smooth weekly series: the first step stays near the last observation.
         assert abs(r["point_forecast"][0] - df["y"].iloc[-1]) < 0.5
+
+
+class TestPredictStepsValidation:
+    """``predict`` rejects a ``steps`` value that is not an integer >= 1 (#269)."""
+
+    @pytest.fixture
+    def fitted(self, simple_timeseries):
+        forecaster = TemporalForecaster(horizon=7, n_estimators=20)
+        forecaster.fit(simple_timeseries, timestamp_col="date", target_col="sales")
+        return forecaster
+
+    @pytest.mark.parametrize(
+        "steps",
+        [0, -1, 2.5, True, False, 3.0, np.float64(3.0), "3", None, np.bool_(True)],
+    )
+    def test_predict_rejects_invalid_steps(self, fitted, steps):
+        with pytest.raises(ValueError, match="steps must be an integer >= 1"):
+            fitted.predict(steps)
+
+    def test_predict_error_message_shows_the_value(self, fitted):
+        with pytest.raises(ValueError, match=r"got 2\.5"):
+            fitted.predict(2.5)
+
+    @pytest.mark.parametrize("steps", [3, np.int64(3), np.int32(3)])
+    def test_predict_accepts_positive_integers(self, fitted, steps):
+        forecast = fitted.predict(steps)
+        assert len(forecast) == 3
+
+    @pytest.mark.parametrize("steps", [0, -1, 2.5, True])
+    def test_predict_proba_rejects_invalid_steps(self, fitted, steps):
+        with pytest.raises(ValueError, match="steps must be an integer >= 1"):
+            fitted.predict_proba(steps, n_samples=5)
+
+    def test_predict_proba_accepts_numpy_integer(self, fitted):
+        samples = fitted.predict_proba(np.int64(3), n_samples=5)
+        assert samples.shape == (5, 3)
+
+    def test_not_fitted_error_comes_before_steps_validation(self):
+        forecaster = TemporalForecaster()
+        with pytest.raises(ValueError, match="not fitted"):
+            forecaster.predict(-1)

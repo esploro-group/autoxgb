@@ -144,9 +144,11 @@ class LeakageError(GovernanceError):
 
 
 def _parse_dates(series: pd.Series) -> pd.Series | None:
-    """Parse a column as dates if most non-null values parse, else ``None``."""
+    """Return UTC dates if most non-null values parse, else ``None``."""
     if pd.api.types.is_datetime64_any_dtype(series):
-        return series
+        if series.dt.tz is None:
+            return series.dt.tz_localize("UTC")
+        return series.dt.tz_convert("UTC")
     if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
         return None
     sample = series.dropna()
@@ -154,7 +156,7 @@ def _parse_dates(series: pd.Series) -> pd.Series | None:
         return None
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        parsed = pd.to_datetime(series, errors="coerce")
+        parsed = pd.to_datetime(series, errors="coerce", utc=True)
     if parsed.notna().sum() < 0.9 * len(sample):
         return None
     return parsed
@@ -210,7 +212,8 @@ def check_leakage(
     Args:
         frame: The rows you plan to fit on, including the target.
         target: The label column.
-        time_column: The row's as-of time. Enables the time checks.
+        time_column: The row's as-of time. Date comparisons assume naive timestamps
+            in both the time column and feature columns are in UTC.
         id_columns: Columns you have already declared as identifiers (for example
             an entity column). They are skipped, not reported.
         proxy_error: Single-column AUC (binary target) or absolute Spearman
@@ -247,7 +250,7 @@ def check_leakage(
     if time_column is not None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            times = pd.to_datetime(frame[time_column], errors="coerce")
+            times = pd.to_datetime(frame[time_column], errors="coerce", utc=True)
 
     target_tokens = _tokens(str(target))
     for col in features:

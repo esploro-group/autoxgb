@@ -39,13 +39,27 @@ signature fails with a key configured. For a trusted unsigned legacy model,
 A mismatch still fails. Without a key, loading checks the `.sha256` digest
 and warns if it is missing. A digest alone cannot establish who wrote the file.
 
+### Choosing a format
+
+The Python trainer defaults to pickle for compatibility. Use the default
+only for trusted files, including calibrated models and temporal forecasters.
+For uncalibrated tabular models, use [the native option](docs/quickstart.md#save-a-tabular-model-without-pickle)
+to avoid unpickling. Select `format="native"` on both save and load.
+File extensions do not select the loader.
+
+The native model contains the SHA-256 digest of the exact JSON companion
+bytes. The existing model checks cover the booster, including that digest.
+Editing or swapping the JSON causes loading to fail. The digest alone does
+not authenticate the pair. Keep using a trusted source and verify signatures
+when sharing models. Native loading still parses model data in XGBoost.
+
 ## Things to know when deploying
 
 See [data handling](docs/data-handling.md) for storage, deletion and optional network integrations.
 
 | Area | What to know |
 | --- | --- |
-| **Model files are pickles** | `AutoXGBTrainer.load()` and the Studio API unpickle model files, and unpickling can execute code. Only load models you trained yourself or got from a trusted source. The MCP server loads models only by id from its own workspace directory, never from a path supplied by the client. |
+| **Default model format** | By default, `AutoXGBTrainer.load()` and the Studio API unpickle model files, and unpickling can execute code. Only load models you trained yourself or got from a trusted source. The MCP server loads models only by id from its own workspace directory, never from a path supplied by the client. |
 | **MCP server file access** | The MCP tools read CSV/Parquet files at paths the client supplies, with the permissions of the user running the server. Set `AUTOXGB_ALLOWED_DIRS` (colon-separated on Linux/macOS) to restrict reads to specific directories. |
 | **MCP over HTTP** | `autoxgb mcp --transport streamable-http` binds to `127.0.0.1` by default and has **no authentication**. Do not expose it on a network interface without an authenticating reverse proxy. |
 | **Studio API** | `autoxgb serve` binds to `127.0.0.1` by default and has no authentication. It refuses browser requests from origins other than the Studio's (`http://localhost:3000`, `http://127.0.0.1:3000`; change with `--cors-origin`) and, on loopback, `Host` headers other than `localhost`, `127.0.0.1` and `::1` (DNS rebinding). It is a single-user, local tool. Put it behind an authenticating proxy before sharing it. Uploaded datasets and models are stored unencrypted under `--data-dir`. |

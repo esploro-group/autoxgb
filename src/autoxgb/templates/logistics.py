@@ -72,6 +72,7 @@ class LogisticsTemplate(DomainTemplate):
                 df["distance"],
                 bins=[0, 10, 50, 100, 500, np.inf],
                 labels=["local", "short", "medium", "long", "very_long"],
+                include_lowest=True,
             )
             df["long_distance"] = (df["distance"] > 100).astype(int)
 

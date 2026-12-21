@@ -221,6 +221,80 @@ def test_prediction_drift_detection(sample_data):
     assert result["prediction_drift"]["drift_detected"]
 
 
+@pytest.mark.parametrize("missing_in", ["baseline", "new"])
+def test_prediction_drift_ignores_nan_in_either_sample(missing_in):
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame({"x": rng.normal(size=200)})
+    baseline = rng.normal(size=200)
+    new = rng.normal(loc=5, size=200)
+    if missing_in == "baseline":
+        baseline[0] = np.nan
+    else:
+        new[0] = np.nan
+    detector = DriftDetector(data, baseline_predictions=baseline)
+
+    prediction = detector.detect_drift(data, new_predictions=new)["prediction_drift"]
+
+    expected = stats.ks_2samp(baseline[~np.isnan(baseline)], new[~np.isnan(new)])
+    assert prediction["method"] == "ks"
+    assert prediction["drift_detected"] is True
+    assert np.isfinite(prediction["p_value"])
+    assert prediction["p_value"] == expected.pvalue
+    assert prediction["statistic"] == expected.statistic
+    assert prediction["missing_rate_baseline"] == (1 / 200 if missing_in == "baseline" else 0)
+    assert prediction["missing_rate_new"] == (1 / 200 if missing_in == "new" else 0)
+
+
+def test_missing_prediction_is_not_a_twenty_first_class():
+    classes = np.tile(np.arange(20), 10)
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.append(classes, np.nan))
+
+    prediction = detector.detect_drift(pd.DataFrame(), new_predictions=classes)["prediction_drift"]
+
+    assert prediction["method"] == "chi2"
+    assert not prediction["drift_detected"]
+    assert prediction["p_value"] == 1.0
+    assert prediction["missing_rate_baseline"] == 1 / 201
+    assert prediction["missing_rate_new"] == 0
+
+
+@pytest.mark.parametrize(
+    "baseline, method",
+    [(np.linspace(0, 1, 100), "ks"), (np.array([0.0, 1.0, np.nan]), "chi2")],
+)
+def test_all_new_predictions_missing_signals_drift(baseline, method):
+    data = pd.DataFrame({"amount": np.arange(len(baseline))})
+    detector = DriftDetector(data, baseline_predictions=baseline)
+
+    result = detector.detect_drift(data, new_predictions=np.full(len(baseline), np.nan))
+
+    prediction = result["prediction_drift"]
+    assert prediction["drift_detected"] is True
+    assert prediction["p_value"] is None
+    assert prediction["statistic"] is None
+    assert prediction["method"] == method
+    assert prediction["missing_rate_new"] == 1.0
+
+
+@pytest.mark.parametrize("baseline, new", [([1.0], []), ([np.nan], [np.nan])])
+def test_no_prediction_drift_without_rows_or_usable_baseline(baseline, new):
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.array(baseline))
+
+    result = detector.detect_drift(pd.DataFrame(), new_predictions=np.array(new))
+
+    assert result["prediction_drift"]["drift_detected"] is False
+
+
+def test_empty_and_all_missing_predictions_have_distinct_missing_rates():
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.array([]))
+    prediction = detector.detect_drift(pd.DataFrame(), new_predictions=np.array([np.nan]))[
+        "prediction_drift"
+    ]
+
+    assert prediction["missing_rate_baseline"] is None
+    assert prediction["missing_rate_new"] == 1.0
+
+
 def test_prediction_drift_reports_psi_for_class_predictions(sample_data):
     """The reported method is the categorical method that actually ran."""
     rng = np.random.default_rng(7)
@@ -488,3 +562,24 @@ def test_every_valid_method_combination_constructs(
     assert detector.categorical_method == categorical_method
     assert detector.numerical_method == numerical_method
     assert detector.significance_level == 0.01
+
+
+@pytest.mark.parametrize("categorical_method", ["chi2", "psi"])
+def test_boolean_column_that_flips_is_reported_as_drift(categorical_method):
+    """A boolean flag is checked like a categorical column (#352)."""
+    baseline = pd.DataFrame({"is_member": [False] * 100})
+    detector = DriftDetector(baseline, categorical_method=categorical_method)
+
+    assert "is_member" in detector.categorical_cols
+
+    report = detector.detect_drift(pd.DataFrame({"is_member": [True] * 100}))
+    assert report["drifted_features"] == ["is_member"]
+    assert report["overall_drift"] is True
+
+
+def test_boolean_column_without_change_reports_no_drift():
+    baseline = pd.DataFrame({"is_member": [False] * 100})
+    detector = DriftDetector(baseline)
+
+    report = detector.detect_drift(pd.DataFrame({"is_member": [False] * 100}))
+    assert report["drifted_features"] == []

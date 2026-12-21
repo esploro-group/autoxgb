@@ -191,3 +191,77 @@ def test_valid_task_types_construct_and_log_as_before():
     )
     assert metrics["mae"] == 1.0
     assert regressor.degradation_threshold == 0.0
+
+
+@pytest.mark.parametrize("two_columns", [False, True])
+def test_binary_probabilities_record_roc_auc_and_log_loss(two_columns):
+    monitor = PerformanceMonitor("classification")
+    y_true = np.array([0, 0, 1, 1])
+    y_pred = np.array([0, 0, 1, 1])
+    positive = np.array([0.1, 0.2, 0.8, 0.9])
+    proba = np.column_stack([1 - positive, positive]) if two_columns else positive
+
+    metrics = monitor.log_performance(y_true, y_pred, y_pred_proba=proba)
+
+    assert metrics["roc_auc"] == pytest.approx(1.0)
+    assert metrics["log_loss"] == pytest.approx(-np.mean(np.log([0.9, 0.8, 0.8, 0.9])))
+
+
+def test_classification_without_probabilities_skips_probability_metrics():
+    monitor = PerformanceMonitor("classification")
+
+    metrics = monitor.log_performance(np.array([0, 0, 1, 1]), np.array([0, 0, 1, 1]))
+
+    assert "roc_auc" not in metrics
+    assert "log_loss" not in metrics
+
+
+def test_worse_ranking_and_log_loss_are_degraded():
+    monitor = PerformanceMonitor(
+        "classification", baseline_metrics={"roc_auc": 0.9, "log_loss": 0.2}
+    )
+
+    monitor.log_performance(
+        np.array([0, 0, 1, 1]),
+        np.array([0, 0, 1, 1]),
+        y_pred_proba=np.array([0.9, 0.8, 0.2, 0.1]),
+    )
+
+    alerts = monitor.get_degradation_alerts()
+    assert set(alerts["metric"]) == {"roc_auc", "log_loss"}
+    assert (alerts["change_pct"] > 0).all()
+
+
+def test_single_class_batch_records_accuracy_without_probability_metrics():
+    monitor = PerformanceMonitor("classification")
+
+    metrics = monitor.log_performance(
+        np.array([0, 0, 0]),
+        np.array([0, 0, 0]),
+        y_pred_proba=np.array([0.1, 0.2, 0.3]),
+    )
+
+    assert metrics["accuracy"] == 1.0
+    assert "error" not in metrics
+    assert "roc_auc" not in metrics
+
+
+def test_multiclass_probabilities_use_weighted_ovr_auc():
+    monitor = PerformanceMonitor("classification")
+    proba = np.array(
+        [
+            [0.8, 0.1, 0.1],
+            [0.1, 0.8, 0.1],
+            [0.1, 0.1, 0.8],
+            [0.1, 0.7, 0.2],
+        ]
+    )
+
+    metrics = monitor.log_performance(
+        np.array([0, 1, 2, 2]),
+        np.array([0, 1, 2, 1]),
+        y_pred_proba=proba,
+    )
+
+    assert metrics["roc_auc"] == pytest.approx(1.0)
+    assert metrics["log_loss"] == pytest.approx(-np.mean(np.log([0.8, 0.8, 0.8, 0.2])))

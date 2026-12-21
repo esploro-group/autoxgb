@@ -48,13 +48,11 @@ def _terminal(db: sqlite3.Connection, job_id: str, status: str, error: str | Non
 
 
 def create_job_table(db: sqlite3.Connection) -> None:
-    db.execute(
-        """CREATE TABLE IF NOT EXISTS training_jobs (
+    db.execute("""CREATE TABLE IF NOT EXISTS training_jobs (
             job_id TEXT PRIMARY KEY, experiment_id INTEGER UNIQUE,
             params TEXT NOT NULL, status TEXT NOT NULL, progress TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, result TEXT, error TEXT
-        )"""
-    )
+        )""")
 
 
 class _Stopped(Exception):

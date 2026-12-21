@@ -9,7 +9,6 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-
 FOLD_TUNING_NOTE = (
     "These folds were used for tuning, so their scores may be optimistic. "
     "Use the out-of-time holdout to assess performance."
@@ -35,6 +34,7 @@ class ModelCardGenerator:
         model_version: Version identifier
         model_type: Type of model (e.g., "XGBoost Classifier")
         task_type: ML task type ("classification" or "regression")
+        model_format: Saved format from trainer.saved_format_, when known
 
     Example:
         >>> generator = ModelCardGenerator(
@@ -54,12 +54,17 @@ class ModelCardGenerator:
         model_version: str = "1.0.0",
         model_type: str = "XGBoost",
         task_type: str = "classification",
+        model_format: str | None = None,
     ):
         self.model_name = model_name
         self.model_version = model_version
         self.model_type = model_type
         self.task_type = task_type
+        self.model_format = model_format
         self.development_note: Optional[str] = None
+        self.target: Optional[str] = None
+        self.template: Optional[str] = None
+        self.model_sha256: Optional[str] = None
 
         self.training_details: Dict[str, Any] = {}
         self.holdout_intervals: dict[str, Any] | None = None
@@ -258,7 +263,10 @@ class ModelCardGenerator:
         sections.append(self._generate_header())
 
         # Model Details
-        sections.append(self._generate_model_details())
+        details = self._generate_model_details()
+        if self.model_format in ("native", "pickle"):
+            details += f"- **Saved format:** {self.model_format}\n"
+        sections.append(details)
 
         # Intended Use
         if self.intended_use:
@@ -308,6 +316,79 @@ class ModelCardGenerator:
 
         return "\n\n".join(sections)
 
+    def to_dict(self, governance: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Project the same card data onto the versioned JSON representation."""
+        info = self.training_details.get("validation_info") or {}
+        manifest = self.training_details.get("manifest") or {}
+        label = info.get("holdout_label", "holdout")
+        metrics = self.performance_metrics.get(label)
+        development = self.development_note is not None
+        out_of_time = not development and label == "out-of-time holdout"
+        holdout = (governance or {}).get("holdout")
+        period = info.get("holdout_period")
+        holdout_window = period if out_of_time else None
+        oot_metrics = metrics if out_of_time else None
+        holdout_state = "evaluated" if out_of_time else None
+        if holdout:
+            window = holdout["window"]
+            holdout_window = [window["start"], window.get("end")]
+            if holdout["state"] == "sealed":
+                holdout_state = "sealed"
+            elif holdout.get("unsealed_for") == self.model_version:
+                holdout_state = "evaluated"
+                oot_metrics = {
+                    key: value
+                    for key, value in (holdout.get("metrics") or {}).items()
+                    if isinstance(value, (int, float))
+                }
+            else:
+                holdout_state = "unsealed_for_other_model"
+        datasets = {
+            (
+                "development validation slice" + name[len(label) :]
+                if development and (name == label or name.startswith(label + ","))
+                else name
+            ): values
+            for name, values in self.performance_metrics.items()
+        }
+        return {
+            "schema_version": 1,
+            "model_id": self.model_version,
+            "model_name": self.model_name,
+            "task": self.task_type,
+            "target": self.target,
+            "template": self.template,
+            "created_date": self.created_date,
+            "training_rows": manifest.get("n_rows"),
+            "input_rows": self.training_details.get("n_samples"),
+            "validation": {
+                "strategy": info.get("strategy"),
+                "description": self.training_details.get("validation_strategy"),
+                "split_by": info.get("split_by"),
+                "n_splits": info.get("n_splits"),
+                "gap": info.get("gap"),
+                "label_horizon": info.get("label_horizon"),
+                "embargo": info.get("embargo"),
+                "folds": info.get("folds", []),
+                "validation_period": period,
+                "scope": "development" if development else "validation",
+            },
+            "holdout_window": holdout_window,
+            "holdout_state": holdout_state,
+            "training_metrics": self.performance_metrics.get(
+                "training", self.performance_metrics.get("train")
+            ),
+            "out_of_time_metrics": oot_metrics,
+            "performance_metrics": datasets,
+            "features": self.feature_info.get("feature_names"),
+            "time_column": self.feature_info.get("time_column"),
+            "data_sha256": manifest.get("data_sha256"),
+            "model_sha256": self.model_sha256,
+            "intended_use": self.intended_use,
+            "limitations": self.limitations,
+            "development_note": self.development_note,
+        }
+
     def _generate_header(self) -> str:
         """Generate header section."""
         return f"""# Model Card: {self.model_name}
@@ -320,13 +401,20 @@ class ModelCardGenerator:
 
     def _generate_model_details(self) -> str:
         """Generate model details section."""
-        return f"""## Model Details
+        details = f"""## Model Details
 
 - **Algorithm:** {self.model_type}
 - **Task Type:** {self.task_type}
 - **Version:** {self.model_version}
 - **Created:** {self.created_date}
 """
+        if self.target is not None:
+            details += f"- **Target:** `{self.target}`\n"
+        if self.template is not None:
+            details += f"- **Template:** `{self.template}`\n"
+        if self.model_sha256 is not None:
+            details += f"- **Model SHA-256:** `{self.model_sha256}`\n"
+        return details
 
     def _generate_intended_use(self) -> str:
         """Generate intended use section."""
@@ -527,17 +615,22 @@ class ModelCardGenerator:
         else:
             lines.append("No calibration was fitted.")
         lines.append(
-            f"Lower Brier scores are better. Each table groups the same {self._validation_sample} "
+            f"Lower Brier scores, ECE and MCE are better. Each table groups the same {self._validation_sample} "
             "by its own predicted probabilities, highest first. Ties stay together."
         )
         for key in ("raw", "calibrated"):
             if key not in info:
                 continue
             result = info[key]
+            summary = f"Brier score {result['brier_score']:.6f}"
+            for name in ("ece", "mce"):
+                value = result.get(name)
+                if value is not None and isfinite(value):
+                    summary += f", {name.upper()} {value:.4f}"
             lines.extend(
                 [
                     "",
-                    f"### {key.title()} probabilities (Brier score {result['brier_score']:.6f})",
+                    f"### {key.title()} probabilities ({summary})",
                     "",
                     "| Count | Mean predicted | Observed positive rate |",
                     "| ---: | ---: | ---: |",

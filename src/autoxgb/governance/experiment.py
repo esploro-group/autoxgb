@@ -76,11 +76,20 @@ def list_experiments(
     for path in sorted(root.glob("*/experiment.json"), reverse=True):
         spec = json.loads(path.read_text(encoding="utf-8"))
         if include_status:
-            counts = ExperimentLedger(path.with_name("ledger.jsonl")).counts()
+            ledger = ExperimentLedger(path.with_name("ledger.jsonl"))
+            try:
+                entries = ledger.entries()
+                counts = ledger.counts(entries)
+                ledger_intact = bool(entries) and not ledger.verify(entries)
+            except (json.JSONDecodeError, KeyError, OSError):
+                entries = []
+                counts = {}
+                ledger_intact = False
+
             state = None
             if spec.get("holdout"):
                 state = "unsealed" if counts.get("holdout_unsealed") else "sealed"
-            spec.update(holdout_state=state, **_fit_counts(counts))
+            spec.update(holdout_state=state, ledger_intact=ledger_intact, **_fit_counts(counts))
         out.append(spec)
     return out
 
@@ -445,6 +454,7 @@ class GovernedExperiment:
             },
             after_unseal=after_unseal,
         )
+        self.workspace._refresh_artefact(meta["model_id"])
         return {
             "ok": True,
             "experiment_id": self.experiment_id,
@@ -724,13 +734,18 @@ class GovernedExperiment:
             note = "See [Governance](#governance) for this model's out-of-time holdout results."
         else:
             note = "The out-of-time holdout was unsealed for another model, not this one."
-        text = self.workspace._render_model_card(
-            model_id, intended_use, limitations, development_note=note
-        )
-        markdown = text.rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
         cards = self.dir / "cards"
         cards.mkdir(exist_ok=True)
         card_path = cards / f"{model_id}.md"
+        text = self.workspace._render_model_card(
+            model_id,
+            intended_use,
+            limitations,
+            development_note=note,
+            json_path=card_path.with_suffix(".json"),
+            governance=governance,
+        )
+        markdown = text.rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
         card_path.write_text(markdown, encoding="utf-8")
 
         inventory = self.workspace.inventory(model_id) | {"governance": governance}
@@ -739,6 +754,7 @@ class GovernedExperiment:
         inv_path = inv_dir / f"{model_id}.json"
         inv_path.write_text(json.dumps(_jsonable(inventory), indent=2), encoding="utf-8")
         self.ledger.append("model_card", model_id=model_id, path=str(card_path))
+        self.workspace._refresh_artefact(model_id)
         return {
             "ok": True,
             "model_id": model_id,

@@ -103,3 +103,26 @@ class TestSchemaValidator:
         id_schema = validator.infer_schema(id_df)
         assert next(c for c in id_schema.columns if c.name == "user_id").unique is True
         assert next(c for c in id_schema.columns if c.name == "score").unique is False
+
+    def test_repeated_nulls_in_unique_nullable_column_are_not_duplicates(self):
+        df = pd.DataFrame({"id": ["a", "b", None, None], "v": [1, 2, 3, 4]})
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+        id_schema = next(c for c in schema.columns if c.name == "id")
+        assert id_schema.unique is True
+        assert id_schema.nullable is True
+
+        assert validator.validate(df) is True
+        assert validator.get_report()["errors"] == []
+
+    def test_real_duplicate_in_unique_nullable_column_still_fails(self):
+        df = pd.DataFrame({"id": ["a", "b", None, None], "v": [1, 2, 3, 4]})
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        bad = pd.DataFrame({"id": ["a", "a", None, None], "v": [1, 2, 3, 4]})
+        assert validator.validate(bad) is False
+        errors = validator.get_report()["errors"]
+        assert len(errors) == 1
+        assert errors[0]["error_type"] == "duplicates"
+        assert "1 duplicate values" in errors[0]["message"]

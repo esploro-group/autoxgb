@@ -5,7 +5,7 @@ or sensitive groups, calculating fairness metrics, and generating bias reports.
 """
 
 from pathlib import Path
-from typing import Any, Dict, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -214,7 +214,7 @@ class BiasAnalyzer:
                 continue
 
             # Calculate metrics
-            metrics = {
+            metrics: Dict[str, Optional[float]] = {
                 "size": int(len(y_true_group)),
                 "accuracy": float(accuracy_score(y_true_group, y_pred_group)),
                 "precision": float(
@@ -234,12 +234,12 @@ class BiasAnalyzer:
             # Calculate confusion matrix metrics
             try:
                 tn, fp, fn, tp = confusion_matrix(y_true_group, y_pred_group, labels=[0, 1]).ravel()
-                metrics["true_positive_rate"] = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
-                metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
-                metrics["true_negative_rate"] = float(tn / (tn + fp)) if (tn + fp) > 0 else 0.0
-                metrics["false_negative_rate"] = float(fn / (fn + tp)) if (fn + tp) > 0 else 0.0
+                metrics["true_positive_rate"] = float(tp / (tp + fn)) if (tp + fn) > 0 else None
+                metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else None
+                metrics["true_negative_rate"] = float(tn / (tn + fp)) if (tn + fp) > 0 else None
+                metrics["false_negative_rate"] = float(fn / (fn + tp)) if (fn + tp) > 0 else None
                 metrics["positive_predictive_value"] = (
-                    float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
+                    float(tp / (tp + fp)) if (tp + fp) > 0 else None
                 )
             except Exception:
                 # Handle cases with insufficient data
@@ -296,9 +296,17 @@ class BiasAnalyzer:
 
         # Calculate disparities between groups
         selection_rates = [group_metrics[g]["selection_rate"] for g in groups]
-        tpr_values = [group_metrics[g].get("true_positive_rate", 0) for g in groups]
-        fpr_values = [group_metrics[g].get("false_positive_rate", 0) for g in groups]
-        ppv_values = [group_metrics[g].get("positive_predictive_value", 0) for g in groups]
+        tpr_values = [
+            v for g in groups if (v := group_metrics[g].get("true_positive_rate")) is not None
+        ]
+        fpr_values = [
+            v for g in groups if (v := group_metrics[g].get("false_positive_rate")) is not None
+        ]
+        ppv_values = [
+            v
+            for g in groups
+            if (v := group_metrics[g].get("positive_predictive_value")) is not None
+        ]
 
         # Demographic parity (ratio of selection rates)
         fairness["demographic_parity_ratio"] = (
@@ -309,18 +317,20 @@ class BiasAnalyzer:
         )
 
         # Equal opportunity (TPR parity)
-        if max(tpr_values) > 0:
-            fairness["equal_opportunity_ratio"] = float(min(tpr_values) / max(tpr_values))
-        fairness["equal_opportunity_difference"] = float(max(tpr_values) - min(tpr_values))
+        if len(tpr_values) >= 2:
+            if max(tpr_values) > 0:
+                fairness["equal_opportunity_ratio"] = float(min(tpr_values) / max(tpr_values))
+            fairness["equal_opportunity_difference"] = float(max(tpr_values) - min(tpr_values))
+            fairness["tpr_difference"] = float(max(tpr_values) - min(tpr_values))
 
-        # Equalized odds (considers both TPR and FPR)
-        fairness["tpr_difference"] = float(max(tpr_values) - min(tpr_values))
-        fairness["fpr_difference"] = float(max(fpr_values) - min(fpr_values))
+        if len(fpr_values) >= 2:
+            fairness["fpr_difference"] = float(max(fpr_values) - min(fpr_values))
 
         # Predictive parity (PPV parity)
-        if max(ppv_values) > 0:
-            fairness["predictive_parity_ratio"] = float(min(ppv_values) / max(ppv_values))
-        fairness["predictive_parity_difference"] = float(max(ppv_values) - min(ppv_values))
+        if len(ppv_values) >= 2:
+            if max(ppv_values) > 0:
+                fairness["predictive_parity_ratio"] = float(min(ppv_values) / max(ppv_values))
+            fairness["predictive_parity_difference"] = float(max(ppv_values) - min(ppv_values))
 
         # Overall fairness score (simple heuristic)
         fairness["overall_fairness_score"] = self._calculate_overall_fairness_score(fairness)
@@ -445,7 +455,10 @@ class BiasAnalyzer:
                     sections.append(f"- Recall: {metrics.get('recall', 0):.4f}")
                     sections.append(f"- F1 Score: {metrics.get('f1_score', 0):.4f}")
                     sections.append(f"- Selection Rate: {metrics.get('selection_rate', 0):.4f}")
-                    if "true_positive_rate" in metrics:
+                    if (
+                        metrics.get("true_positive_rate") is not None
+                        and metrics.get("false_positive_rate") is not None
+                    ):
                         sections.append(
                             f"- TPR: {metrics['true_positive_rate']:.4f}, FPR: {metrics['false_positive_rate']:.4f}"
                         )

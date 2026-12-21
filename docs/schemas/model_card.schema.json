@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AutoXGBoost model card version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "model_name",
+    "task",
+    "target",
+    "template",
+    "created_date",
+    "training_rows",
+    "validation",
+    "holdout_window",
+    "holdout_state",
+    "training_metrics",
+    "out_of_time_metrics",
+    "performance_metrics",
+    "features",
+    "time_column",
+    "data_sha256",
+    "model_sha256",
+    "intended_use",
+    "limitations",
+    "development_note",
+    "input_rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "model_id": {
+      "type": "string"
+    },
+    "model_name": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "target": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "template": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "created_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "training_rows": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "split_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "n_splits": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "gap": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label_horizon": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "embargo": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "folds": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "validation_period": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "scope": {
+          "enum": [
+            "development",
+            "validation"
+          ]
+        }
+      },
+      "required": [
+        "strategy",
+        "description",
+        "split_by",
+        "n_splits",
+        "gap",
+        "label_horizon",
+        "embargo",
+        "folds",
+        "validation_period",
+        "scope"
+      ]
+    },
+    "holdout_window": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "holdout_state": {
+      "enum": [
+        null,
+        "sealed",
+        "evaluated",
+        "unsealed_for_other_model"
+      ]
+    },
+    "training_metrics": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "out_of_time_metrics": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "performance_metrics": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "features": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "time_column": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "data_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "model_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "intended_use": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "development_note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "input_rows": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "holdout_state": {
+            "enum": [
+              "sealed",
+              "unsealed_for_other_model"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "out_of_time_metrics": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

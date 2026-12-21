@@ -98,7 +98,7 @@ claude mcp add autoxgb-governed -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
 | Tool | What it does |
 | --- | --- |
 | `start_experiment(path, target, time_column?, holdout_start?, holdout_end?, id_columns?, name?)` | Declare the experiment and seal the OOT window |
-| `list_governed_experiments()` | Experiment declarations with `holdout_state` (sealed, unsealed or null for no holdout), `fits` and `fit_attempts` (including blocked and failed fits) |
+| `list_governed_experiments()` | Experiment declarations with `holdout_state` (sealed, unsealed or null for no holdout), `ledger_intact` (false if missing, empty, or corrupted), `fits` and `fit_attempts` (including blocked and failed fits) |
 | `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | Findings on the development rows; recorded |
 | `fit(experiment_id, n_trials?, drop_columns?, acknowledged?, n_splits?, gap?, metric?, template?, calibration?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | Leakage check, then a fit on development rows; recorded. Synchronous for now |
 | `experiment_report(experiment_id)` | Counts, each fit's features and development metrics, holdout state |

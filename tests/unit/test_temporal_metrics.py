@@ -535,3 +535,27 @@ class TestTemporalMetricsListInputs:
                 [0.0, 6.0, 3.0],
                 [2.0, 4.0, 1.0],
             )
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+@pytest.mark.parametrize("period", [0, -2, 2.5, True])
+def test_invalid_seasonal_period(metric, period):
+    with pytest.raises(ValueError, match="seasonal_period"):
+        metric([1, 2], [2, 3], [1, 3, 5, 7], seasonal_period=period)
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+@pytest.mark.parametrize("length", [1, 2])
+def test_insufficient_seasonal_history(metric, length):
+    with pytest.raises(ValueError, match=rf"y_train.*{length}.*seasonal_period.*2"):
+        metric([1, 2], [2, 3], [1] * length, seasonal_period=2)
+
+
+@pytest.mark.parametrize("metric", [TemporalMetrics.mase, TemporalMetrics.rmsse])
+def test_numpy_seasonal_period(metric):
+    assert metric([1, 2], [2, 3], [1, 3, 5], seasonal_period=np.int64(2)) == 0.25
+
+
+def test_calculate_all_rejects_short_history():
+    with pytest.raises(ValueError, match="y_train"):
+        TemporalMetrics().calculate_all([1, 2, 3], [2, 3, 4], y_train=[1])

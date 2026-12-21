@@ -5,13 +5,19 @@ import sys
 from contextlib import redirect_stdout
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, List, NoReturn, Optional, ParamSpec
+from typing import TYPE_CHECKING, Any, Callable, List, NoReturn, Optional, ParamSpec
 
 import typer
-from click import Context, UsageError
 from rich.console import Console
 from rich.panel import Panel
 from typer.core import TyperCommand
+
+# Typer now raises its vendored Click exceptions rather than standalone Click's.
+if TYPE_CHECKING or hasattr(typer, "_click"):
+    from typer._click.core import Context
+    from typer._click.exceptions import UsageError
+else:
+    from click import Context, UsageError
 
 app = typer.Typer(
     name="autoxgb",
@@ -167,6 +173,10 @@ def train(
         None, "--monotone", help="Numeric FEATURE:+1 or FEATURE:-1. Repeat for each feature."
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
+    mlflow_experiment: Optional[str] = typer.Option(
+        None, help="Log run to MLflow under the specified experiment name."
+    ),
+    mlflow_tracking_uri: Optional[str] = typer.Option(None, help="MLflow tracking URI."),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """
@@ -192,6 +202,28 @@ def train(
     console.print(f"[green]✓[/green] Task type: {task}")
     console.print(f"[green]✓[/green] Output directory: {output_dir}")
     console.print(f"[green]✓[/green] Optimization trials: {n_trials}")
+
+    if mlflow_tracking_uri and not mlflow_experiment:
+        console.print("\n[red]✗[/red] Error: --mlflow-tracking-uri requires --mlflow-experiment")
+        _fail(
+            json_output,
+            "mlflow_experiment_required",
+            "--mlflow-tracking-uri requires --mlflow-experiment",
+        )
+
+    if mlflow_experiment:
+        try:
+            import mlflow
+            from autoxgb.integrations.mlflow import log_to_mlflow
+        except ImportError:
+            console.print(
+                "\n[red]✗[/red] MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'."
+            )
+            _fail(
+                json_output,
+                "mlflow_not_installed",
+                "MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'.",
+            )
 
     # Check file exists
     if not data_path.exists():
@@ -365,6 +397,16 @@ def train(
     trainer.save(model_path)
     console.print(f"\n[green]✓[/green] Model saved to: {model_path}")
 
+    if mlflow_experiment:
+        if mlflow_tracking_uri:
+            mlflow.set_tracking_uri(mlflow_tracking_uri)
+        mlflow.set_experiment(mlflow_experiment)
+        with mlflow.start_run(run_name=output_dir.name):
+            card_path = output_dir / "model_card.md"
+            card_text = card_path.read_text(encoding="utf-8") if card_path.exists() else None
+            log_to_mlflow(trainer, input_example=X.head(5), model_card=card_text)
+        console.print(f"[green]✓[/green] Logged run to MLflow experiment: {mlflow_experiment}")
+
     # Generate evaluation report
     report_path: Path | None = None
     if trainer.training_metrics:
@@ -393,6 +435,26 @@ def train(
             "report_path": str(report_path) if report_path is not None else None,
         }
     return None
+
+
+@app.command("verify-artefact")
+def verify_artefact_command(
+    directory: Path = typer.Argument(..., help="Saved model directory or model file"),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> None:
+    """Verify saved evidence without loading a pickle or modifying files."""
+    from autoxgb.artefact import verify_artefact
+
+    problems = verify_artefact(directory)
+    if json_output:
+        typer.echo(json.dumps({"ok": not problems, "mismatches": problems}))
+    elif problems:
+        for problem in problems:
+            typer.echo(problem, err=True)
+    else:
+        typer.echo("Artefact verified")
+    if problems:
+        raise typer.Exit(code=1)
 
 
 @app.command(cls=_JsonUsageCommand)

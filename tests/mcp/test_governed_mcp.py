@@ -64,13 +64,18 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
             item = schema["properties"]["experiments"]["items"]
             if "$ref" in item:
                 item = schema["$defs"][item["$ref"].split("/")[-1]]
-            assert {"holdout_state", "fits", "fit_attempts"} <= item["properties"].keys()
+            assert {"holdout_state", "ledger_intact", "fits", "fit_attempts"} <= item[
+                "properties"
+            ].keys()
 
             async def call(name: str, **args) -> dict:
                 return _payload(await client.call_tool(name, args))
 
             refused = await call(
-                "start_experiment", path=str(data), target="default", time_column="application_date"
+                "start_experiment",
+                path=str(data),
+                target="default",
+                time_column="application_date",
             )
             assert refused["ok"] is False
             assert refused["error"]["code"] == "HOLDOUT_REQUIRED"
@@ -104,11 +109,17 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
             assert "Holdout state: sealed" in card_before["markdown"]
 
             oot = await call(
-                "unseal_holdout", experiment_id=eid, model_id=fit["model_id"], reason="only fit"
+                "unseal_holdout",
+                experiment_id=eid,
+                model_id=fit["model_id"],
+                reason="only fit",
             )
             assert oot["metrics"]["rows"] == 66
             again = await call(
-                "unseal_holdout", experiment_id=eid, model_id=fit["model_id"], reason="again"
+                "unseal_holdout",
+                experiment_id=eid,
+                model_id=fit["model_id"],
+                reason="again",
             )
             assert again["error"]["code"] == "HOLDOUT_ALREADY_UNSEALED"
 
@@ -227,5 +238,66 @@ def test_governed_fit_reports_groups_only_after_unseal(tmp_path: Path):
             assert "small_group" not in json.dumps(card)
             again = await call("unseal_holdout", **model, reason="Again")
             assert again["error"]["code"] == "HOLDOUT_ALREADY_UNSEALED"
+
+    anyio.run(run)
+
+
+def test_list_governed_experiments_ledger_intact(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("AUTOXGB_PROGRESS_BAR", "0")
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    server = create_governed_server(ws)
+
+    async def run() -> None:
+        async with client_for(server) as client:
+
+            async def call(name: str, **args) -> dict:
+                return _payload(await client.call_tool(name, args))
+
+            res = await call(
+                "start_experiment",
+                path=str(data),
+                target="default",
+                time_column="application_date",
+                holdout_start="2019-12-01",
+            )
+            eid = res["experiment_id"]
+
+            listing = await call("list_governed_experiments")
+            exp_item = next(e for e in listing["experiments"] if e["experiment_id"] == eid)
+            assert exp_item["ledger_intact"] is True
+
+            ledger_path = tmp_path / "ws" / "experiments" / eid / "ledger.jsonl"
+            original_text = ledger_path.read_text(encoding="utf-8")
+
+            # 1. Tampered entry -> ledger_intact: false
+            lines = original_text.splitlines()
+            tampered = json.loads(lines[0])
+            tampered["target"] = "tampered_target"
+            lines[0] = json.dumps(tampered)
+            ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            listing_tampered = await call("list_governed_experiments")
+            exp_item_tampered = next(
+                e for e in listing_tampered["experiments"] if e["experiment_id"] == eid
+            )
+            assert exp_item_tampered["ledger_intact"] is False
+
+            # 2. Corrupted non-JSON line -> ledger_intact: false
+            ledger_path.write_text("not json\n", encoding="utf-8")
+            listing_corrupt = await call("list_governed_experiments")
+            exp_item_corrupt = next(
+                e for e in listing_corrupt["experiments"] if e["experiment_id"] == eid
+            )
+            assert exp_item_corrupt["ledger_intact"] is False
+
+            # 3. Deleted/missing ledger -> ledger_intact: false
+            ledger_path.unlink()
+            listing_deleted = await call("list_governed_experiments")
+            exp_item_deleted = next(
+                e for e in listing_deleted["experiments"] if e["experiment_id"] == eid
+            )
+            assert exp_item_deleted["ledger_intact"] is False
 
     anyio.run(run)

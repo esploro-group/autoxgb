@@ -15,6 +15,13 @@ from sklearn.preprocessing import (
     StandardScaler,
 )
 
+_CATEGORICAL_STRATEGIES = ("auto", "onehot", "target", "label")
+_SCALERS = {
+    "standard": StandardScaler,
+    "minmax": MinMaxScaler,
+    "robust": RobustScaler,
+}
+
 
 class AutoEncoder(BaseEstimator, TransformerMixin):
     """
@@ -38,7 +45,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         Initialize the AutoEncoder.
 
         Args:
-            categorical_strategy: Strategy for categorical encoding ('auto', 'onehot', 'target')
+            categorical_strategy: Categorical encoding ('auto', 'onehot', 'target', 'label')
             numerical_strategy: Strategy for numerical scaling ('standard', 'minmax', 'robust')
             handle_missing: Whether to handle missing values
             max_categories: Maximum categories before switching to target encoding
@@ -47,6 +54,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         self.numerical_strategy = numerical_strategy
         self.handle_missing = handle_missing
         self.max_categories = max_categories
+        self._validate_strategies()
 
         self.encoders_: Dict[str, Any] = {}
         self.scalers_: Dict[str, Any] = {}
@@ -56,6 +64,18 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         self.numerical_cols_: List[str] = []
         # col -> {"mapping": {category: mean target}, "global_mean": float}
         self.target_encoding_map_: Dict[str, Dict[str, Any]] = {}
+
+    def _validate_strategies(self) -> None:
+        categorical = self.categorical_strategy
+        numerical = self.numerical_strategy
+        if not isinstance(categorical, str) or categorical not in _CATEGORICAL_STRATEGIES:
+            raise ValueError(
+                f"categorical_strategy must be one of {_CATEGORICAL_STRATEGIES}, got {categorical!r}"
+            )
+        if not isinstance(numerical, str) or numerical not in _SCALERS:
+            raise ValueError(
+                f"numerical_strategy must be one of {tuple(_SCALERS)}, got {numerical!r}"
+            )
 
     def _detect_column_types(self, X: pd.DataFrame) -> None:
         """Detect categorical vs numerical columns."""
@@ -109,6 +129,8 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         Returns:
             self: Fitted encoder
         """
+        # Scikit-learn's set_params can change strategies after construction.
+        self._validate_strategies()
         X = X.copy()
 
         # Detect column types
@@ -149,22 +171,14 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
             elif strategy == "target" and y is not None:
                 self._fit_target_encoding(X, y, col)
                 self.encoders_[col] = {"type": "target"}
-            else:  # label encoding
+            elif strategy == "label" or (strategy == "target" and y is None):
                 encoder = LabelEncoder()
                 encoder.fit(X[col].astype(str))
                 self.encoders_[col] = {"type": "label", "encoder": encoder}
 
         # Fit scalers for numerical columns
         if self.numerical_cols_:
-            if self.numerical_strategy == "standard":
-                scaler_class = StandardScaler
-            elif self.numerical_strategy == "minmax":
-                scaler_class = MinMaxScaler
-            elif self.numerical_strategy == "robust":
-                scaler_class = RobustScaler
-            else:
-                scaler_class = StandardScaler
-
+            scaler_class = _SCALERS[self.numerical_strategy]
             for col in self.numerical_cols_:
                 scaler = scaler_class()
                 scaler.fit(X[[col]])

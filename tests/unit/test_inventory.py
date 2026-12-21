@@ -30,7 +30,9 @@ def test_inventory_trained_model_and_cli(comparison, monkeypatch):
     assert record["features"] == ["value"]
     assert record["validation"]["metrics"] == meta["metrics"]
     assert record["validation"]["tuning"]["mean"] == meta["walk_forward"]["mean"]
-    assert record["calibration"]["raw"] == meta["validation"]["calibration"]["raw"]
+    # the inventory keeps the Brier score and bands; ece and mce stay in the report
+    raw = meta["validation"]["calibration"]["raw"]
+    assert record["calibration"]["raw"] == {key: raw[key] for key in ("brier_score", "bands")}
     assert record["version_history"][0]["xgboost"] == meta["manifest"]["versions"]["xgboost"]
     assert record["monitoring"] is record["challenger_comparisons"] is None
     assert set(record["unavailable"]) == {

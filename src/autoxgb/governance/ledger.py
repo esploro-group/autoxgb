@@ -104,11 +104,12 @@ class ExperimentLedger:
             out = [e for e in out if e.get("event") == event]
         return out
 
-    def verify(self) -> list[str]:
+    def verify(self, entries: list[dict[str, Any]] | None = None) -> list[str]:
         """Return a list of problems with the hash chain; empty means intact."""
         problems = []
         prev = None
-        for i, entry in enumerate(self.entries(), start=1):
+        all_entries = self.entries() if entries is None else entries
+        for i, entry in enumerate(all_entries, start=1):
             if entry.get("seq") != i:
                 problems.append(f"entry {i}: seq is {entry.get('seq')!r}, expected {i}")
             if entry.get("prev_sha256") != prev:
@@ -118,6 +119,7 @@ class ExperimentLedger:
             prev = entry.get("entry_sha256")
         return problems
 
-    def counts(self) -> dict[str, int]:
+    def counts(self, entries: list[dict[str, Any]] | None = None) -> dict[str, int]:
         """Number of entries per event type."""
-        return dict(Counter(e["event"] for e in self.entries()))
+        all_entries = self.entries() if entries is None else entries
+        return dict(Counter(e["event"] for e in all_entries))

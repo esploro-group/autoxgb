@@ -129,6 +129,7 @@ class NotificationService:
             message=message,
             alert_type="drift",
             severity="warning",
+            timestamp=timestamp,
         )
 
     def send_performance_alert(
@@ -157,12 +158,13 @@ class NotificationService:
             message=message,
             alert_type="performance",
             severity="warning",
+            timestamp=timestamp,
         )
 
     def send_retraining_notification(
         self,
         status: str,
-        metrics: Optional[Dict[str, float]] = None,
+        metrics: Optional[Dict[str, Optional[float]]] = None,
         training_duration: Optional[float] = None,
         timestamp: Optional[datetime] = None,
         additional_info: Optional[Dict[str, Any]] = None,
@@ -194,6 +196,7 @@ class NotificationService:
             message=message,
             alert_type="retraining",
             severity=severity,
+            timestamp=timestamp,
         )
 
     def send_custom_alert(
@@ -222,6 +225,7 @@ class NotificationService:
             message=message,
             alert_type="custom",
             severity=severity,
+            timestamp=timestamp,
         )
 
     def _send_notification(
@@ -230,6 +234,7 @@ class NotificationService:
         message: str,
         alert_type: str,
         severity: str,
+        timestamp: datetime,
     ) -> Dict[str, bool]:
         """Send notification through all enabled channels.
 
@@ -238,6 +243,8 @@ class NotificationService:
             message: Notification message
             alert_type: Type of alert
             severity: Alert severity level
+            timestamp: When the alert happened; used for the history record,
+                the log file and the Slack and webhook payloads
 
         Returns:
             Dictionary mapping channel to success status
@@ -246,7 +253,7 @@ class NotificationService:
 
         # Record notification
         record: Dict[str, Any] = {
-            "timestamp": datetime.now(),
+            "timestamp": timestamp,
             "subject": subject,
             "message": message,
             "alert_type": alert_type,
@@ -260,11 +267,11 @@ class NotificationService:
                 if channel == "email":
                     success = self._send_email(subject, message)
                 elif channel == "slack":
-                    success = self._send_slack(subject, message, severity)
+                    success = self._send_slack(subject, message, severity, timestamp)
                 elif channel == "webhook":
-                    success = self._send_webhook(subject, message, alert_type, severity)
+                    success = self._send_webhook(subject, message, alert_type, severity, timestamp)
                 elif channel == "file":
-                    success = self._log_to_file(subject, message, alert_type, severity)
+                    success = self._log_to_file(subject, message, alert_type, severity, timestamp)
                 else:
                     success = False
 
@@ -309,7 +316,7 @@ class NotificationService:
         except Exception:
             return False
 
-    def _send_slack(self, subject: str, message: str, severity: str) -> bool:
+    def _send_slack(self, subject: str, message: str, severity: str, timestamp: datetime) -> bool:
         """Send Slack notification."""
         if "slack" not in self.config:
             return False
@@ -323,14 +330,14 @@ class NotificationService:
             "error": "#f44336",  # Red
         }
 
-        payload = {
+        payload: Dict[str, Any] = {
             "text": subject,
             "attachments": [
                 {
                     "color": color_map.get(severity, "#808080"),
                     "text": message,
                     "footer": "AutoXGBoost MLOps",
-                    "ts": int(datetime.now().timestamp()),
+                    "ts": int(timestamp.timestamp()),
                 }
             ],
         }
@@ -346,7 +353,9 @@ class NotificationService:
         except Exception:
             return False
 
-    def _send_webhook(self, subject: str, message: str, alert_type: str, severity: str) -> bool:
+    def _send_webhook(
+        self, subject: str, message: str, alert_type: str, severity: str, timestamp: datetime
+    ) -> bool:
         """Send webhook notification."""
         if "webhook" not in self.config:
             return False
@@ -358,7 +367,7 @@ class NotificationService:
             "message": message,
             "alert_type": alert_type,
             "severity": severity,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": timestamp.isoformat(),
         }
 
         try:
@@ -373,7 +382,9 @@ class NotificationService:
         except Exception:
             return False
 
-    def _log_to_file(self, subject: str, message: str, alert_type: str, severity: str) -> bool:
+    def _log_to_file(
+        self, subject: str, message: str, alert_type: str, severity: str, timestamp: datetime
+    ) -> bool:
         """Log notification to file."""
         if "file" not in self.config:
             self.config["file"] = {"log_dir": "./logs"}
@@ -383,13 +394,12 @@ class NotificationService:
         log_dir.mkdir(parents=True, exist_ok=True)
 
         # Create log file name with date
-        log_file = log_dir / f"notifications_{datetime.now().strftime('%Y%m%d')}.log"
+        log_file = log_dir / f"notifications_{timestamp.strftime('%Y%m%d')}.log"
 
         try:
             with open(log_file, "a") as f:
-                timestamp = datetime.now().isoformat()
                 log_entry = {
-                    "timestamp": timestamp,
+                    "timestamp": timestamp.isoformat(),
                     "severity": severity,
                     "alert_type": alert_type,
                     "subject": subject,
@@ -449,9 +459,16 @@ class NotificationService:
 
         for metric_info in degraded_metrics:
             lines.append(f"  - {metric_info['metric']}")
+            if "message" in metric_info:
+                lines.append(f"    {metric_info['message']}")
+                continue
             lines.append(f"    Baseline: {metric_info['baseline']:.4f}")
             lines.append(f"    Current: {metric_info['current']:.4f}")
-            lines.append(f"    Change: {metric_info['change_pct']:.2f}%")
+            change_pct = metric_info["change_pct"]
+            if change_pct is None:
+                lines.append("    Change: n/a (zero baseline)")
+            else:
+                lines.append(f"    Change: {change_pct:.2f}%")
 
         if additional_info:
             lines.append("")
@@ -467,7 +484,7 @@ class NotificationService:
     def _format_retraining_message(
         self,
         status: str,
-        metrics: Optional[Dict[str, float]],
+        metrics: Optional[Dict[str, Optional[float]]],
         training_duration: Optional[float],
         timestamp: datetime,
         additional_info: Optional[Dict[str, Any]] = None,
@@ -479,14 +496,17 @@ class NotificationService:
             f"Status: {status.upper()}",
         ]
 
-        if training_duration:
+        if training_duration is not None:
             lines.append(f"Duration: {training_duration:.1f}s")
 
         if metrics:
             lines.append("")
             lines.append("Performance Metrics:")
             for metric, value in metrics.items():
-                lines.append(f"  {metric}: {value:.4f}")
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    lines.append(f"  {metric}: {value:.4f}")
+                else:
+                    lines.append(f"  {metric}: {value}")
 
         if additional_info:
             lines.append("")

@@ -18,7 +18,17 @@ package and the command stay `autoxgb`.
 - Studio schema 1 → 2 adds persistent training jobs and marks legacy running
   experiments as interrupted. Stop the old server before upgrading.
 
+### Removed
+- Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
+
 ### Added
+- `calibration_report` returns expected and maximum calibration error (`ece`, `mce`), and the model card shows them next to the Brier score (#379).
+- Write canonical model artefact manifests and add read-only `autoxgb verify-artefact` (#373).
+- Write versioned JSON model cards alongside Markdown reports, including validation evidence and model/data hashes (#374).
+- Add `--mlflow-experiment` and `--mlflow-tracking-uri` flags to `autoxgb train` for optional MLflow run tracking (#39).
+- Add opt-in native XGBoost save and load with a versioned JSON preprocessing
+  specification for uncalibrated tabular models. Model cards can record the save
+  format. Pickle remains the default (#375).
 - A governed model keeps its out-of-time holdout sealed outside its experiment:
   `compare_models`, `autoxgb compare` and `autoxgb validate` refuse labelled rows from
   the sealed window with `HOLDOUT_SEALED` and record a `holdout_evaluated` ledger entry
@@ -28,6 +38,7 @@ package and the command stay `autoxgb`.
   its folds against the Python splitter (#158).
 - Governed experiment ledgers record each Optuna trial's sampled parameters, objective
   value and state; experiment reports include finite completed trial score summaries (#128).
+- Flag experiments whose ledger hash chain is broken in `list_experiments(include_status=True)` and `list_governed_experiments` (#155).
 - `profile_dataset` reports date ranges, unparseable counts and 75th/80th percentile
   timestamps for likely time columns (#144).
 - The governed MCP tool `list_governed_experiments` now shows each experiment's
@@ -160,11 +171,61 @@ package and the command stay `autoxgb`.
   than `localhost`, `127.0.0.1` and `::1`, which blocks DNS rebinding. Use
   `autoxgb serve --cors-origin URL` (repeatable) or `AUTOXGB_CORS_ORIGINS` to allow another
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
+- Upgrade locked Python dependencies and Studio npm dependencies with known advisories
+  (Python: anyio, black, fastapi/starlette, filelock, fonttools, mako, pillow, pyarrow,
+  pydantic-settings, pygments, pytest, python-dotenv, python-multipart, requests, urllib3,
+  virtualenv; Studio: vue, axios, follow-redirects, form-data, nanoid, postcss,
+  source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
 - `HolidayCalendar(include_custom=False)` never adds the `is_custom_event`
   column, even after custom events are added, so feature columns no longer
   depend on calendar state (#263).
+- `NotificationService` retraining methods annotate metric values as `Optional[float]`, matching the None values they accept (#386).
+- AutoTemporalFeatures adds hour and minute features for multiple-unit intraday frequencies such as "15min" and "4h" (#363).
+- `SeasonalityDetector.detect()` now includes the backward-compatible `"periods": []` key when no seasonality is found (#364).
+- AutoLagSelector no longer selects seasonal lags as long as or longer than the fitted series, which produced all-NaN lag columns (#360).
+- BiasAnalyzer treats a true-positive rate or precision with no cases as undefined instead of 0, so it no longer flags perfect classifiers as unfair (#294).
+- AutoTemporalFeatures now falls back to 12 months for MS and ME and 4 weeks for anchored weekly frequencies such as W-SUN when no seasonality is detected (#353).
+- DriftDetector now checks boolean feature columns for drift instead of silently skipping them (#352).
+- NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
+- The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
+- DatasetDiagnostics no longer reports constant numeric columns as "not normally distributed (p=nan)"; the normality line is omitted for them (#347).
+- NotificationService sends performance alerts for zero-baseline and failed-metric entries from PerformanceMonitor instead of crashing while formatting them (#330).
+- The logistics template puts zero-distance shipments in the "local" distance_category instead of leaving it blank (#338).
+- The predictive maintenance template puts equipment with zero operating age in the "new" age_category instead of leaving it blank (#339).
+- SuggestionsEngine.analyze no longer crashes on DataFrames with integer or other non-string column names (#324).
+- ModelRegistry.generate_report prints non-numeric metric values such as None as text instead of crashing (#331).
+- The healthcare template assigns BMI values on the WHO cut points (18.5, 25, 30, 35, 40) to the higher category, matching its obesity flags (#323).
+- The healthcare template puts patients with a Charlson comorbidity score of 0 in the "low" cci_category instead of leaving it blank (#333).
+- The retail template puts customers who bought today or have zero lifetime value in the first recency and value segments instead of leaving them blank (#322).
+- The narrative performance summary reads the model's ROC AUC instead of always reporting 0.000 (#321).
+- DriftDetector reports prediction drift when every new prediction is missing, as it already does for features (#361).
+- DriftDetector ignores NaN predictions instead of reporting no drift with a nan p-value (#313).
+- check_leakage compares timezone-aware and naive date columns instead of crashing (#315).
+- AutoEncoder rejects unknown categorical_strategy and numerical_strategy values instead of silently falling back (#316).
+- SchemaValidator no longer counts repeated nulls as duplicates in a unique column (#314).
+- ModelEvaluator omits MAPE when an actual value is 0 instead of reporting a huge number (#295).
+- AutoLagSelector never returns a lag of the series length or more on short series, and checks every selected lag is a positive integer (#161).
+- ModelEvaluator accepts string class labels (#298).
+- HolidayCalendar.generate_features accepts a pandas PeriodIndex and uses the start of each period (#354).
+
+- DatasetDiagnostics keeps the sign of target correlations (#296).
+- CI workflows pin third-party actions to immutable commit SHAs and add an
+  OpenSSF Scorecard analysis with SARIF upload (#73).
+- CI now audits locked Python dependencies with `pip-audit` and production
+  Studio dependencies with `npm audit`, and Dependabot tracks Python lockfile
+  updates (#72).
+- PerformanceMonitor records ROC AUC and log loss when classification probabilities are supplied, and treats log loss as lower-is-better (#243).
+- AutoLagSelector rejects invalid max_lags, min_lags, significance_level and seasonal_period values; a negative seasonal_period no longer produces negative (future) lags (#276).
+- AutoLagSelector's no-significant-lag fallback respects max_lags instead of returning lags 2, 3 or the seasonal period above it (#277).
+- `TemporalForecaster.predict` raises `ValueError` when a model fitted with
+  exogenous columns receives missing, too-short or misnamed `exog_future` values,
+  instead of silently forecasting with missing inputs.
+- TemporalMetrics.mase and rmsse reject a seasonal_period that is not an integer >= 1 and a training series no longer than it, instead of returning nan (#272).
+- `TemporalForecaster.predict` rejects a `steps` value that is not an integer >= 1 with a clear `ValueError`.
+- `NotificationService` uses the `timestamp` passed to `send_*` for the history record, the log entry and the log file's date, so replayed alerts are logged at their own time (#251).
+- `SeasonalityDetector.get_seasonal_periods` understands pandas 2.2+ frequency aliases (`h`, `min`, `ME`, `W-SUN`, `QE-DEC`, ...) instead of falling back to daily periods, and rejects an unknown alias (#258).
 - `TimeSeriesDecomposer` rejects a period that is not an integer >= 2, and
   `decompose(period=0)` no longer falls back to the constructor's period (#254).
 - `AutoLagSelector.fit` clears stored ACF and PACF values at the start of each
@@ -226,6 +287,8 @@ package and the command stay `autoxgb`.
 - `PerformanceMonitor._check_degradation` scales the change by `abs(baseline)`, so a
   negative `r2` baseline no longer flips the verdict and a zero baseline no longer raises
   `ZeroDivisionError`; non-numeric metric entries are skipped (#204).
+- `RetrainingWorkflow.retrain` records the replay timestamp in its history and
+  schedule. Both retraining and trigger checks reject backwards timestamps (#201).
 - `RetrainingWorkflow` averages only the numeric `change_pct` values and reports a
   zero-baseline alert when none are left, instead of raising on the all-`None` column (#204).
 - `RetrainingWorkflow` now rejects unknown strategies, negative or non-finite
@@ -235,6 +298,8 @@ package and the command stay `autoxgb`.
   (all integer and float widths, including nullable `Int*`/`Float*`), not only
   `int64`, `int32`, `float64` and `float32`, so encoding no longer depends on how a
   column was stored (#192).
+- `ModelRegistry.compare_models` handles zero and non-numeric metrics and
+  keeps NumPy scores numeric when the registry is reopened (#198).
 - `AutoEncoder.transform`, `predict` and `predict_proba` now list all missing input
   columns before scoring, matching `monitor`. Extra columns are still ignored (#190).
 - `AutoXGBTrainer` now rejects invalid `task`, `n_trials` and `test_size` values before
@@ -271,6 +336,8 @@ package and the command stay `autoxgb`.
   dates with an error identifying the event (#172).
 - `WalkForwardValidator` rejects invalid numeric fold arguments at construction,
   preventing hangs and empty training or test windows (#170).
+- `AutoTemporalFeatures.get_feature_names` includes intraday time features, and
+  short series now produce all three advertised exponential moving averages (#195).
 - Temporal features recognise pandas intraday frequency aliases `h`, `min` and `s`
   alongside legacy aliases when generating calendar features and selecting default periods (#169).
 - `TimeSeriesSplitter` rejects invalid `n_splits` and `test_size` values at
@@ -336,6 +403,7 @@ package and the command stay `autoxgb`.
 - `HolidayCalendar._days_since_last_holiday` now measures from the most recent past holiday instead of the earliest one, so `days_since_last_holiday` is correct for calendars with several holidays (#162).
 
 ### Changed
+- Upgrade xgboost, scikit-learn, numpy, typer, scipy and related minor releases; fix the type errors they exposed (#305).
 - Categorical PSI in `DriftDetector` documents its 0.10 and 0.25 bands and is
   pinned by a worked-example test (#29).
 - Label fold scores used for tuning in model cards, the CLI and Studio, and

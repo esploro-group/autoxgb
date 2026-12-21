@@ -13,15 +13,13 @@ from fastapi import (
     HTTPException,
     UploadFile,
     File,
-    WebSocket,
-    WebSocketDisconnect,
     APIRouter,
     BackgroundTasks,
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from typing import Optional, Dict, Any, List, Literal, Set
+from typing import Optional, Dict, Any, List, Literal
 import pandas as pd
 import json
 import os
@@ -31,7 +29,6 @@ import sqlite3
 import tempfile
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
@@ -40,7 +37,7 @@ from autoxgb._jobs import JobRunner
 from autoxgb.api._training import train_experiment
 from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate
 from autoxgb.validation.splitter import parse_gap
-from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
+from autoxgb.assistant import SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 from autoxgb.api.observability import Metrics, RequestLog, server_error
 from autoxgb.utils.logger import JsonFormatter, json_logging, setup_logger
@@ -133,21 +130,6 @@ def create_app(
         conn.row_factory = sqlite3.Row
         return conn
 
-    # WebSocket connections for real-time updates
-    active_connections: Set[WebSocket] = set()
-    connections_lock = threading.Lock()
-
-    async def broadcast_message(message: Dict[str, Any]):
-        """Broadcast message to all WebSocket clients."""
-        with connections_lock:
-            disconnected = set()
-            for ws in active_connections:
-                try:
-                    await ws.send_json(message)
-                except Exception:
-                    disconnected.add(ws)
-            active_connections.difference_update(disconnected)
-
     # API Router with /api prefix
     api = APIRouter(prefix="/api")
 
@@ -168,10 +150,6 @@ def create_app(
         test_size: float = 0.2
         horizon: Optional[int] = 30
         frequency: Optional[str] = "D"
-
-    class ChatRequest(BaseModel):
-        message: str
-        context: Dict[str, Any] = {}
 
     class PredictRequest(BaseModel):
         data: List[Dict[str, Any]]
@@ -196,12 +174,10 @@ def create_app(
             "SELECT COUNT(*) FROM experiments WHERE status = 'completed'"
         ).fetchone()[0]
 
-        recent_experiments = c.execute(
-            """
+        recent_experiments = c.execute("""
             SELECT id, name, status, progress, created_at
             FROM experiments ORDER BY created_at DESC LIMIT 5
-        """
-        ).fetchall()
+        """).fetchall()
 
         conn.close()
 
@@ -466,14 +442,12 @@ def create_app(
         jobs.recover()
         conn = get_db()
         c = conn.cursor()
-        rows = c.execute(
-            """
+        rows = c.execute("""
             SELECT e.*, d.name as dataset_name
             FROM experiments e
             LEFT JOIN datasets d ON e.dataset_id = d.id
             ORDER BY e.created_at DESC
-        """
-        ).fetchall()
+        """).fetchall()
         conn.close()
 
         experiments = []
@@ -628,6 +602,7 @@ def create_app(
             model_version=f"experiment-{experiment_id}",
             model_type="XGBoost (AutoXGBoost)",
             task_type=row["task"] or trainer.task,
+            model_format=trainer.saved_format_,
         )
         card.add_training_details(
             n_samples=int(row["dataset_rows"] or 0),
@@ -854,44 +829,7 @@ def create_app(
         return result
 
     # ============================================================
-    # Chat
-    # ============================================================
-
-    @api.post("/chat")
-    async def chat(request: ChatRequest):
-        """Process chat message."""
-        assistant = ConversationalAssistant()
-
-        # Load context if provided
-        if request.context.get("dataset_id"):
-            conn = get_db()
-            c = conn.cursor()
-            row = c.execute(
-                "SELECT * FROM datasets WHERE id = ?", (request.context["dataset_id"],)
-            ).fetchone()
-            conn.close()
-
-            if row:
-                try:
-                    df = pd.read_csv(data_path / row["filepath"])
-                    assistant.load_dataset(df, row["name"])
-
-                    if request.context.get("target_column"):
-                        assistant.set_target(request.context["target_column"])
-                except Exception:
-                    pass
-
-        response = assistant.chat(request.message)
-
-        # Response is a dict with 'message', 'intent', and 'actions' keys
-        return {
-            "message": response.get("message", ""),
-            "intent": response.get("intent", "unknown"),
-            "actions": response.get("actions", []),
-        }
-
-    # ============================================================
-    # Pipelines (already implemented - just mount under /api)
+    # Pipelines
     # ============================================================
 
     pipelines_dir = data_path / "pipelines"
@@ -921,30 +859,6 @@ def create_app(
         if not pipeline:
             raise HTTPException(status_code=404, detail="Pipeline not found")
         return pipeline.to_dict()
-
-    # ============================================================
-    # WebSocket
-    # ============================================================
-
-    @app.websocket("/ws")
-    async def websocket_endpoint(websocket: WebSocket):
-        """WebSocket connection for real-time updates."""
-        await websocket.accept()
-
-        with connections_lock:
-            active_connections.add(websocket)
-
-        try:
-            while True:
-                data = await websocket.receive_text()
-                # Handle ping/pong or other messages
-                if data == "ping":
-                    await websocket.send_text("pong")
-        except WebSocketDisconnect:
-            pass
-        finally:
-            with connections_lock:
-                active_connections.discard(websocket)
 
     # ============================================================
     # Root endpoints (outside /api)

@@ -62,6 +62,7 @@ class _ExperimentSummary(BaseModel, extra="allow"):
     holdout_state: Literal["sealed", "unsealed"] | None
     fits: int
     fit_attempts: int
+    ledger_intact: bool
 
 
 class _ExperimentList(BaseModel, extra="allow"):

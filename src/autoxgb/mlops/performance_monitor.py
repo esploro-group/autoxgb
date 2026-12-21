@@ -18,15 +18,17 @@ import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     f1_score,
+    log_loss,
     mean_absolute_error,
     mean_squared_error,
     precision_score,
     r2_score,
     recall_score,
+    roc_auc_score,
 )
 
 # Metrics where a lower value means better performance.
-LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape"})
+LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape", "log_loss"})
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -163,6 +165,25 @@ class PerformanceMonitor:
         except Exception as e:
             # Log error but continue
             metrics["error"] = str(e)
+
+        # Ranking and calibration need at least two classes in the batch: roc_auc is
+        # undefined for one class, and log_loss cannot infer the missing label.
+        if y_pred_proba is not None and np.unique(y_true).size > 1:
+            proba = np.asarray(y_pred_proba)
+            try:
+                if proba.ndim == 1 or (proba.ndim == 2 and proba.shape[1] == 2):
+                    positive = proba if proba.ndim == 1 else proba[:, 1]
+                    metrics["roc_auc"] = float(roc_auc_score(y_true, positive))
+                else:
+                    metrics["roc_auc"] = float(
+                        roc_auc_score(y_true, proba, multi_class="ovr", average="weighted")
+                    )
+            except ValueError:
+                pass  # a subset of the classes is not enough to rank
+            try:
+                metrics["log_loss"] = float(log_loss(y_true, proba))
+            except ValueError:
+                pass  # the labels and the probability columns do not agree
 
         return metrics
 
