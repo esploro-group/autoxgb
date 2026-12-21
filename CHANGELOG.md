@@ -389,6 +389,7 @@ package and the command stay `autoxgb`.
 - **Categorical chi-square drift detection missed shifts when sample sizes differed** (#28).
   It now compares unequal sample sizes instead of silently reporting no drift.
 - `HolidayCalendar._days_since_last_holiday` now measures from the most recent past holiday instead of the earliest one, so `days_since_last_holiday` is correct for calendars with several holidays (#162).
+- PerformanceMonitor regression metrics no longer crash when actual or predicted values arrive as plain Python lists instead of NumPy arrays.
 
 ### Changed
 - Upgrade xgboost, scikit-learn, numpy, typer, scipy and related minor releases; fix the type errors they exposed (#305).
