@@ -623,7 +623,7 @@ class Workspace:
         path = self._model_dir(model_id) / "model_card.md"
         note = None
         if self.governed_experiment(model_id) is not None:
-            note = "These are development validation results, not the experiment's out-of-time holdout."
+            note = "Development validation results only; not the out-of-time holdout."
         text = self._render_model_card(
             model_id,
             intended_use,
