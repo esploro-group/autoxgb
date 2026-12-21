@@ -37,9 +37,8 @@ _FIELDS = {
 
 
 def _canonical(record: dict[str, Any]) -> bytes:
-    return json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
-        "utf-8"
-    )
+    payload = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return payload.encode("utf-8")
 
 
 def _sha(path: Path) -> str:
@@ -52,7 +51,8 @@ def _optional_sha(path: Path) -> str | None:
 
 
 def _manifest_path(model: Path) -> Path:
-    return model.with_name("artefact.json" if model.name == "model.pkl" else model.name + ".artefact.json")
+    name = "artefact.json" if model.name == "model.pkl" else model.name + ".artefact.json"
+    return model.with_name(name)
 
 
 def _provenance_path(model: Path) -> Path:
@@ -151,7 +151,9 @@ def verify_artefact(directory: str | Path) -> list[str]:
     manifest = _manifest_path(model)
     try:
         record = _read(manifest)
-        if set(record) != _FIELDS or record["schema_version"] != 1:
+        if set(record) != _FIELDS or type(record["schema_version"]) is not int:
+            raise ValueError("Unexpected artefact fields or schema version")
+        if record["schema_version"] != 1:
             raise ValueError("Unexpected artefact fields or schema version")
         if record["model_file"] != model.name:
             raise ValueError("Model filename mismatch")
@@ -220,6 +222,6 @@ def verify_artefact(directory: str | Path) -> list[str]:
             ledger = _experiment(model, experiment_id) / "ledger.jsonl"
             if _ledger_head(ledger) != record["ledger_head_sha256"]:
                 problems.append("ledger.jsonl: ledger_head_sha256 mismatch")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         problems.append(f"ledger.jsonl: {exc}")
     return problems
