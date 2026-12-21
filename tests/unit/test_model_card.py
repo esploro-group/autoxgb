@@ -476,3 +476,27 @@ def test_workspace_model_card_holdout_intervals_respect_period_boundary(tmp_path
     else:
         assert card.count("(90% interval:") == 8
         assert "recalculated at 1%, 2% and 5%" in card
+
+
+def test_calibration_section_shows_ece_and_mce_for_raw_and_calibrated_scores():
+    # #379
+    band = {"count": 50, "expected": 0.2, "observed": 0.3}
+    calibration = {
+        "method": "sigmoid",
+        "rows": 1000,
+        "raw": {"brier_score": 0.2, "ece": 0.1234, "mce": 0.2345, "bands": [band]},
+        "calibrated": {"brier_score": 0.1, "ece": 0.0123, "mce": 0.0456, "bands": [band]},
+    }
+    card = ModelCardGenerator(model_name="calibrated")
+    card.add_training_details(n_samples=100, validation_info={"calibration": calibration})
+    text = card.generate()
+    assert "### Raw probabilities (Brier score 0.200000, ECE 0.1234, MCE 0.2345)" in text
+    assert "### Calibrated probabilities (Brier score 0.100000, ECE 0.0123, MCE 0.0456)" in text
+
+
+def test_calibration_section_without_ece_shows_only_the_brier_score():
+    # reports saved before #379 have no ece or mce
+    calibration = {"method": None, "raw": {"brier_score": 0.2, "bands": []}}
+    card = ModelCardGenerator(model_name="old")
+    card.add_training_details(n_samples=100, validation_info={"calibration": calibration})
+    assert "### Raw probabilities (Brier score 0.200000)" in card.generate()

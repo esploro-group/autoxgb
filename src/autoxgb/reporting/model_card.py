@@ -615,17 +615,22 @@ class ModelCardGenerator:
         else:
             lines.append("No calibration was fitted.")
         lines.append(
-            f"Lower Brier scores are better. Each table groups the same {self._validation_sample} "
+            f"Lower Brier scores, ECE and MCE are better. Each table groups the same {self._validation_sample} "
             "by its own predicted probabilities, highest first. Ties stay together."
         )
         for key in ("raw", "calibrated"):
             if key not in info:
                 continue
             result = info[key]
+            summary = f"Brier score {result['brier_score']:.6f}"
+            for name in ("ece", "mce"):
+                value = result.get(name)
+                if value is not None and isfinite(value):
+                    summary += f", {name.upper()} {value:.4f}"
             lines.extend(
                 [
                     "",
-                    f"### {key.title()} probabilities (Brier score {result['brier_score']:.6f})",
+                    f"### {key.title()} probabilities ({summary})",
                     "",
                     "| Count | Mean predicted | Observed positive rate |",
                     "| ---: | ---: | ---: |",

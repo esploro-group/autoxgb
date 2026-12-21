@@ -99,13 +99,29 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
 
 
 def calibration_report(y_true: np.ndarray, scores: np.ndarray, bands: pd.DataFrame) -> dict:
-    """Use the same tie-preserving deciles as the holdout gains table."""
+    """Use the same tie-preserving deciles as the holdout gains table.
+
+    ``ece`` is the count-weighted mean of ``|expected - observed|`` over the bands and
+    ``mce`` the largest gap. Empty bands are skipped; with none left both are nan.
+    """
+    rows = [
+        {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
+        for row in bands.itertuples()
+    ]
+    counts = bands["count"].to_numpy(dtype=float)
+    gaps = np.abs(
+        bands["mean_score"].to_numpy(dtype=float) - bands["bad_rate"].to_numpy(dtype=float)
+    )
+    filled = counts > 0
     return {
         "brier_score": float(np.mean((scores.astype(float) - y_true) ** 2)),
-        "bands": [
-            {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
-            for row in bands.itertuples()
-        ],
+        "ece": (
+            float(np.sum(counts[filled] * gaps[filled]) / np.sum(counts[filled]))
+            if filled.any()
+            else float("nan")
+        ),
+        "mce": float(np.max(gaps[filled])) if filled.any() else float("nan"),
+        "bands": rows,
     }
 
 

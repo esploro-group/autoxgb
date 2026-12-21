@@ -1,9 +1,10 @@
 """Unit tests for ModelEvaluator."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from autoxgb.validation.evaluator import ModelEvaluator, gains_table
+from autoxgb.validation.evaluator import ModelEvaluator, calibration_report, gains_table
 
 
 def test_evaluator_classification_metrics():
@@ -324,3 +325,30 @@ def test_alert_budgets_on_small_holdouts_without_positives():
     assert metrics["alert_rate_at_1pct"] == pytest.approx(1 / 3)
     with pytest.raises(ValueError, match="finite"):
         alert_budget_metrics(np.array([1, 0]), np.array([0.1, np.nan]))
+
+
+def _bands(rows):
+    return pd.DataFrame(rows, columns=["count", "mean_score", "bad_rate"])
+
+
+def test_calibration_report_gives_expected_and_maximum_calibration_error():
+    # #379: two bands of 50 rows, each 0.1 off, so ECE and MCE are both 0.1
+    bands = _bands([(50, 0.2, 0.3), (50, 0.8, 0.7)])
+    report = calibration_report(np.array([0, 1]), np.array([0.2, 0.8]), bands)
+    assert report["ece"] == pytest.approx(0.1)
+    assert report["mce"] == pytest.approx(0.1)
+    assert isinstance(report["ece"], float) and isinstance(report["mce"], float)
+
+
+def test_ece_weights_the_gaps_by_band_count_and_mce_takes_the_largest():
+    bands = _bands([(30, 0.5, 0.4), (10, 0.9, 0.5)])
+    report = calibration_report(np.array([0, 1]), np.array([0.5, 0.9]), bands)
+    assert report["ece"] == pytest.approx((30 * 0.1 + 10 * 0.4) / 40)
+    assert report["mce"] == pytest.approx(0.4)
+
+
+def test_empty_bands_are_left_out_of_ece_and_mce():
+    bands = _bands([(0, 0.9, np.nan), (40, 0.3, 0.25)])
+    report = calibration_report(np.array([0, 1]), np.array([0.3, 0.3]), bands)
+    assert report["ece"] == pytest.approx(0.05)
+    assert report["mce"] == pytest.approx(0.05)
