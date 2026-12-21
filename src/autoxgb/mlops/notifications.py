@@ -496,14 +496,17 @@ class NotificationService:
             f"Status: {status.upper()}",
         ]
 
-        if training_duration:
+        if training_duration is not None:
             lines.append(f"Duration: {training_duration:.1f}s")
 
         if metrics:
             lines.append("")
             lines.append("Performance Metrics:")
             for metric, value in metrics.items():
-                lines.append(f"  {metric}: {value:.4f}")
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    lines.append(f"  {metric}: {value:.4f}")
+                else:
+                    lines.append(f"  {metric}: {value}")
 
         if additional_info:
             lines.append("")
