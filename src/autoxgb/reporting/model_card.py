@@ -353,7 +353,8 @@ class ModelCardGenerator:
             "target": self.target,
             "template": self.template,
             "created_date": self.created_date,
-            "training_rows": self.training_details.get("n_samples"),
+            "training_rows": manifest.get("n_rows"),
+            "input_rows": self.training_details.get("n_samples"),
             "validation": {
                 "strategy": info.get("strategy"),
                 "description": self.training_details.get("validation_strategy"),

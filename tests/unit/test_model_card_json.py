@@ -64,6 +64,8 @@ def test_workspace_card_json_matches_markdown(saved_model):
     record = _read_card(folder / "model_card.json")
     markdown = result["markdown"]
     assert result["path"] == str(folder / "model_card.md")
+    assert record["training_rows"] == 80
+    assert record["input_rows"] == 100
     assert record["task"] == "classification"
     assert record["target"] == "target"
     assert record["features"] == ["signal"]
@@ -74,7 +76,7 @@ def test_workspace_card_json_matches_markdown(saved_model):
     assert digest in markdown
     assert record["data_sha256"] in markdown
     assert "0.8750" in markdown
-    assert "`signal`" in markdown or "signal" in markdown
+    assert f"**Input columns:** {len(record['features'])}" in markdown
 
 
 @pytest.mark.parametrize(
@@ -113,3 +115,22 @@ def test_governed_card_keeps_development_separate(
     assert "Development validation slice" in markdown
     standalone = _read_card(folder / "model_card.json")
     assert standalone["out_of_time_metrics"] is None
+
+
+def test_random_holdout_has_no_out_of_time_claim(saved_model):
+    ws, folder, _ = saved_model
+    path = folder / "meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["validation"] = {"strategy": "random_holdout", "holdout_label": "holdout"}
+    meta["time_column"] = None
+    meta["manifest"] = None
+    meta["metrics"] = {"roc_auc": None}
+    path.write_text(json.dumps(meta), encoding="utf-8")
+
+    ws.model_card("example")
+    record = _read_card(folder / "model_card.json")
+    assert record["data_sha256"] is None
+    assert record["training_rows"] is None
+    assert record["holdout_window"] is None
+    assert record["out_of_time_metrics"] is None
+    assert record["performance_metrics"] == {"holdout": {"roc_auc": None}}

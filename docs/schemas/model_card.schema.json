@@ -24,7 +24,8 @@
     "model_sha256",
     "intended_use",
     "limitations",
-    "development_note"
+    "development_note",
+    "input_rows"
   ],
   "properties": {
     "schema_version": {
@@ -249,6 +250,12 @@
     "development_note": {
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "input_rows": {
+      "type": [
+        "integer",
         "null"
       ]
     }
