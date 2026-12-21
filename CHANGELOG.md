@@ -169,6 +169,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
+- The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
 - DatasetDiagnostics no longer reports constant numeric columns as "not normally distributed (p=nan)"; the normality line is omitted for them (#347).
 - NotificationService sends performance alerts for zero-baseline and failed-metric entries from PerformanceMonitor instead of crashing while formatting them (#330).
 - The logistics template puts zero-distance shipments in the "local" distance_category instead of leaving it blank (#338).

@@ -7,6 +7,22 @@ import pytest
 from autoxgb.templates.finance import FinanceTemplate, FraudDetectionTemplate
 
 
+def test_income_bracket_includes_zero_and_preserves_boundaries():
+    income = pd.DataFrame({"income": [0, 1, 25000, 25001, 50000, 75000, 100000, 100001]})
+    result = FinanceTemplate().engineer_features(income)["income_bracket"]
+    assert result.tolist() == [
+        "very_low",
+        "very_low",
+        "very_low",
+        "low",
+        "low",
+        "medium",
+        "high",
+        "very_high",
+    ]
+    assert result.notna().all()
+
+
 @pytest.fixture
 def sample_credit_data():
     """Create sample credit scoring dataset."""
