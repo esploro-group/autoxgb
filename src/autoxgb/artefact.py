@@ -167,9 +167,8 @@ def verify_artefact(directory: str | Path) -> list[str]:
         if type(record["governed_reports"]) is not bool:
             raise ValueError("Invalid governed_reports")
         experiment_id = record["experiment_id"]
-        if experiment_id is not None and (
-            not isinstance(experiment_id, str) or not _ID.fullmatch(experiment_id)
-        ):
+        valid_id = isinstance(experiment_id, str) and _ID.fullmatch(experiment_id)
+        if experiment_id is not None and not valid_id:
             raise ValueError("Invalid experiment_id")
         if (experiment_id is None) != (record["ledger_head_sha256"] is None):
             raise ValueError("Missing experiment or ledger reference")
