@@ -46,6 +46,20 @@ def hourly_timeseries():
 class TestAutoTemporalFeatures:
     """Test AutoTemporalFeatures functionality."""
 
+    @pytest.mark.parametrize(
+        "freq, expected",
+        [("M", 12), ("MS", 12), ("ME", 12), ("W", 4), ("W-SUN", 4), ("D", 7), ("h", 24)],
+    )
+    def test_fallback_seasonal_period(self, freq, expected):
+        # A constant series leaves the seasonal period up to the frequency default.
+        df = pd.DataFrame(
+            {"date": pd.date_range("2015-01-01", periods=60, freq="MS"), "y": [100.0] * 60}
+        )
+        fe = AutoTemporalFeatures("date", "y", frequency=freq, include_holidays=False).fit(df)
+
+        assert fe.detected_period_ == expected
+        assert fe.lag_selector.seasonal_period == expected
+
     def test_initialization_default(self):
         """Test default initialization."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
