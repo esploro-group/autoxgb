@@ -102,6 +102,8 @@ class HealthcareTemplate(DomainTemplate):
                 df["bmi"],
                 bins=[0, 18.5, 25, 30, 35, 40, np.inf],
                 labels=["underweight", "normal", "overweight", "obese_1", "obese_2", "obese_3"],
+                # WHO cut points are left-closed: 18.5 is normal, 30 is obese class I.
+                right=False,
             )
             df["obesity"] = (df["bmi"] >= 30).astype(int)
             df["morbid_obesity"] = (df["bmi"] >= 40).astype(int)
