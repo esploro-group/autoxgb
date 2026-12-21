@@ -1370,6 +1370,17 @@ class AutoXGBTrainer:
         write_model(path, pickle.dumps(save_dict))
 
     @classmethod
+    def load_from_uri(cls, uri: str, *, verify: bool = True) -> "AutoXGBTrainer":
+        """Load an AutoXGBTrainer from a models:/ or runs:/ URI using MLflow."""
+        import mlflow
+
+        artifact_path = mlflow.artifacts.download_artifacts(uri=uri)
+        trainer_pkl = Path(artifact_path) / "trainer.pkl"
+        if not trainer_pkl.exists():
+            trainer_pkl = Path(artifact_path)
+        return cls.load(trainer_pkl, verify=verify)
+
+    @classmethod
     def load(cls, path: Union[str, Path], *, verify: bool = True) -> "AutoXGBTrainer":
         """
         Load a trained model.
