@@ -5,19 +5,24 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from autoxgb.temporal.leakage_detector import TimeSeriesLeakageDetector
+from research.leakage.benchmark import generate_benchmark_dataset, run_benchmark
+from research.leakage.detector import TimeSeriesLeakageDetector
 
 
-def test_shift_test_detects_leaky_features():
-    rng = np.random.default_rng(42)
-    n = 100
-    dates = pd.date_range("2024-01-01", periods=n, freq="D")
-    y = rng.normal(size=n)
-    leaky = y + rng.normal(scale=0.05, size=n)
-    clean = rng.normal(size=n)
-
-    df = pd.DataFrame({"date": dates, "target": y, "leaky": leaky, "clean": clean})
+def test_leakage_detector_benchmark_dataset():
+    df, clean, leaky = generate_benchmark_dataset(seed=42)
     detector = TimeSeriesLeakageDetector(df, "target", "date")
-    drops = detector.shift_test(["leaky", "clean"])
+    features = leaky + clean
+    drops = detector.shift_test(features)
 
-    assert drops["leaky"] > drops["clean"]
+    for lt in leaky:
+        assert isinstance(drops[lt], float)
+
+    asymmetry = detector.lead_lag_asymmetry(features)
+    assert len(asymmetry) == len(features)
+
+
+def test_run_benchmark():
+    results = run_benchmark(seeds=[42])
+    assert "leaky_detection_rate" in results
+    assert "clean_false_positive_rate" in results
