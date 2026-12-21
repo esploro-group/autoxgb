@@ -35,6 +35,35 @@ def test_bmi_category_uses_who_cut_points(bmi, category, obesity, morbid_obesity
     assert out["morbid_obesity"].iloc[0] == morbid_obesity
 
 
+def _engineer_scores(scores):
+    return HealthcareTemplate().engineer_features(pd.DataFrame({"comorbidity_score": scores}))
+
+
+@pytest.mark.parametrize(
+    ("score", "category"),
+    [
+        (0, "low"),
+        (1, "low"),
+        (2, "low"),
+        (3, "moderate"),
+        (4, "moderate"),
+        (5, "high"),
+        (6, "high"),
+        (7, "very_high"),
+    ],
+)
+def test_cci_category_includes_zero(score, category):
+    out = _engineer_scores([score])
+
+    assert out["cci_category"].iloc[0] == category
+
+
+def test_cci_category_has_no_nan_for_non_negative_scores():
+    out = _engineer_scores(list(range(0, 21)))
+
+    assert out["cci_category"].notna().all()
+
+
 def test_bmi_category_agrees_with_obesity_flags_on_every_boundary():
     out = _engineer([18.5, 25.0, 30.0, 35.0, 40.0, 29.99, 39.99])
 

@@ -94,6 +94,7 @@ class HealthcareTemplate(DomainTemplate):
                 df["comorbidity_score"],
                 bins=[0, 2, 4, 6, np.inf],
                 labels=["low", "moderate", "high", "very_high"],
+                include_lowest=True,
             )
 
         # BMI categories (clinical standard)
