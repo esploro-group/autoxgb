@@ -109,8 +109,9 @@ class DriftDetector:
             timestamp: Timestamp for this drift check
 
         Returns:
-            Dictionary containing drift detection results. Compared features report the
-            missing fraction for each input, or None for inputs with zero rows.
+            Dictionary containing drift detection results. Features and predictions report
+            the missing fraction for each input, or None for inputs with zero rows.
+            Prediction drift uses non-missing values for both method selection and testing.
             A feature with baseline values and only missing values in a non-empty batch
             is drifted and listed in empty_features without a test statistic.
         """
@@ -291,32 +292,34 @@ class DriftDetector:
         new_predictions: np.ndarray,
     ) -> Dict[str, Any]:
         """Detect drift in model predictions."""
-        # Check if predictions are continuous or discrete
-        unique_baseline = len(np.unique(baseline_predictions))
-        unique_new = len(np.unique(new_predictions))
+        baseline_series = pd.Series(baseline_predictions).dropna()
+        new_series = pd.Series(new_predictions).dropna()
+        baseline_size = len(baseline_predictions)
+        new_size = len(new_predictions)
 
-        if unique_baseline <= 20 and unique_new <= 20:
+        # A missing value is not a class and must not influence the choice of test.
+        if baseline_series.nunique() <= 20 and new_series.nunique() <= 20:
             # Treat as categorical (classification)
             method = self.categorical_method
-            baseline_series = pd.Series(baseline_predictions)
-            new_series = pd.Series(new_predictions)
             drift_detected, p_value, statistic = self._detect_categorical_drift(
                 baseline_series, new_series
             )
         else:
             # Treat as numerical (regression)
             method = self.numerical_method
-            baseline_series = pd.Series(baseline_predictions)
-            new_series = pd.Series(new_predictions)
             drift_detected, p_value, statistic = self._detect_numerical_drift(
                 baseline_series, new_series
             )
 
         return {
-            "drift_detected": drift_detected,
+            "drift_detected": bool(drift_detected),
             "p_value": p_value,
             "statistic": statistic,
             "method": method,
+            "missing_rate_baseline": (
+                (baseline_size - len(baseline_series)) / baseline_size if baseline_size else None
+            ),
+            "missing_rate_new": (new_size - len(new_series)) / new_size if new_size else None,
         }
 
     def get_drift_summary(self) -> pd.DataFrame:

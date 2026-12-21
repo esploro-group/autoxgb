@@ -221,6 +221,53 @@ def test_prediction_drift_detection(sample_data):
     assert result["prediction_drift"]["drift_detected"]
 
 
+@pytest.mark.parametrize("missing_in", ["baseline", "new"])
+def test_prediction_drift_ignores_nan_in_either_sample(missing_in):
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame({"x": rng.normal(size=200)})
+    baseline = rng.normal(size=200)
+    new = rng.normal(loc=5, size=200)
+    if missing_in == "baseline":
+        baseline[0] = np.nan
+    else:
+        new[0] = np.nan
+    detector = DriftDetector(data, baseline_predictions=baseline)
+
+    prediction = detector.detect_drift(data, new_predictions=new)["prediction_drift"]
+
+    expected = stats.ks_2samp(baseline[~np.isnan(baseline)], new[~np.isnan(new)])
+    assert prediction["method"] == "ks"
+    assert prediction["drift_detected"] is True
+    assert np.isfinite(prediction["p_value"])
+    assert prediction["p_value"] == expected.pvalue
+    assert prediction["statistic"] == expected.statistic
+    assert prediction["missing_rate_baseline"] == (1 / 200 if missing_in == "baseline" else 0)
+    assert prediction["missing_rate_new"] == (1 / 200 if missing_in == "new" else 0)
+
+
+def test_missing_prediction_is_not_a_twenty_first_class():
+    classes = np.tile(np.arange(20), 10)
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.append(classes, np.nan))
+
+    prediction = detector.detect_drift(pd.DataFrame(), new_predictions=classes)["prediction_drift"]
+
+    assert prediction["method"] == "chi2"
+    assert not prediction["drift_detected"]
+    assert prediction["p_value"] == 1.0
+    assert prediction["missing_rate_baseline"] == 1 / 201
+    assert prediction["missing_rate_new"] == 0
+
+
+def test_empty_and_all_missing_predictions_have_distinct_missing_rates():
+    detector = DriftDetector(pd.DataFrame(), baseline_predictions=np.array([]))
+    prediction = detector.detect_drift(pd.DataFrame(), new_predictions=np.array([np.nan]))[
+        "prediction_drift"
+    ]
+
+    assert prediction["missing_rate_baseline"] is None
+    assert prediction["missing_rate_new"] == 1.0
+
+
 def test_prediction_drift_reports_psi_for_class_predictions(sample_data):
     """The reported method is the categorical method that actually ran."""
     rng = np.random.default_rng(7)
