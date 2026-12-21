@@ -22,6 +22,7 @@ _FIELDS = {
     "schema_version",
     "model_file",
     "model_sha256",
+    "native_spec_sha256",
     "data_sha256",
     "provenance_sha256",
     "metadata_sha256",
@@ -72,7 +73,9 @@ def _write(model: Path, record: dict[str, Any]) -> None:
     _manifest_path(model).write_bytes(_canonical(record))
 
 
-def create_artefact(model: Path, provenance: dict[str, Any] | None) -> None:
+def create_artefact(
+    model: Path, provenance: dict[str, Any] | None, *, native: bool = False
+) -> None:
     """Pin the exact model bytes and the training fingerprint at save time."""
     provenance = provenance or {}
     source = _provenance_path(model)
@@ -83,6 +86,7 @@ def create_artefact(model: Path, provenance: dict[str, Any] | None) -> None:
             "schema_version": 1,
             "model_file": model.name,
             "model_sha256": _sha(model),
+            "native_spec_sha256": _sha(Path(str(model) + ".json")) if native else None,
             "data_sha256": provenance.get("data_sha256"),
             "provenance_sha256": _sha(source),
             "metadata_sha256": None,
@@ -195,6 +199,7 @@ def verify_artefact(directory: str | Path) -> list[str]:
 
     source = _provenance_path(model)
     check_file(model, "model_sha256")
+    check_file(Path(str(model) + ".json"), "native_spec_sha256")
     check_file(source, "provenance_sha256")
     metadata = model.parent / "meta.json"
     check_file(metadata, "metadata_sha256")

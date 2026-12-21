@@ -122,3 +122,14 @@ def test_workspace_save_and_card_refresh_manifest(tmp_path, monkeypatch):
     card_bytes = (model_dir / "model_card.json").read_bytes()
     assert updated["model_card_sha256"] == hashlib.sha256(card_bytes).hexdigest()
     assert verify_artefact(model_dir) == []
+
+
+def test_native_companion_is_verified(tmp_path):
+    path = tmp_path / "model.ubj"
+    write_model(path, b"native model")
+    companion = Path(str(path) + ".json")
+    companion.write_text('{"version":1}')
+    create_artefact(path, None, native=True)
+    assert verify_artefact(path) == []
+    companion.write_text('{"version":2}')
+    assert any(companion.name in problem for problem in verify_artefact(path))

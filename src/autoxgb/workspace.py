@@ -294,6 +294,7 @@ class Workspace:
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "autoxgb_version": __version__,
             "manifest": trainer.manifest,
+            "model_format": trainer.saved_format_,
             "data_path": str(self.resolve_data_path(data_path)),
             "target": target,
             "task": trainer.task,
@@ -667,6 +668,7 @@ class Workspace:
             model_version=meta["model_id"],
             model_type="XGBoost (AutoXGBoost)",
             task_type=meta["task"],
+            model_format=meta.get("model_format"),
         )
         card.target = meta["target"]
         card.template = meta.get("template")

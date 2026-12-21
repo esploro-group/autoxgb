@@ -34,6 +34,7 @@ class ModelCardGenerator:
         model_version: Version identifier
         model_type: Type of model (e.g., "XGBoost Classifier")
         task_type: ML task type ("classification" or "regression")
+        model_format: Saved format from trainer.saved_format_, when known
 
     Example:
         >>> generator = ModelCardGenerator(
@@ -53,11 +54,13 @@ class ModelCardGenerator:
         model_version: str = "1.0.0",
         model_type: str = "XGBoost",
         task_type: str = "classification",
+        model_format: str | None = None,
     ):
         self.model_name = model_name
         self.model_version = model_version
         self.model_type = model_type
         self.task_type = task_type
+        self.model_format = model_format
         self.development_note: Optional[str] = None
         self.target: Optional[str] = None
         self.template: Optional[str] = None
@@ -260,7 +263,10 @@ class ModelCardGenerator:
         sections.append(self._generate_header())
 
         # Model Details
-        sections.append(self._generate_model_details())
+        details = self._generate_model_details()
+        if self.model_format in ("native", "pickle"):
+            details += f"- **Saved format:** {self.model_format}\n"
+        sections.append(details)
 
         # Intended Use
         if self.intended_use:

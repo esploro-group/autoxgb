@@ -17,7 +17,8 @@
     "governed_reports",
     "autoxgb_version",
     "created_at",
-    "artefact_sha256"
+    "artefact_sha256",
+    "native_spec_sha256"
   ],
   "properties": {
     "schema_version": {
@@ -110,6 +111,17 @@
     "artefact_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "native_spec_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }

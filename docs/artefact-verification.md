@@ -9,6 +9,8 @@ Run `autoxgb verify-artefact DIR` or supply a model file directly. Add
 the pickle, and exits non-zero on a mismatch. Keep the expected artefact
 hash externally: this is integrity evidence, not a cryptographic signature.
 
+For native-format models, the JSON preprocessing companion is also hashed.
+
 The data hash is the fingerprint of final training rows captured at fit time,
 not a hash of the input CSV. The verifier checks it against the saved
 provenance and workspace metadata; it does not claim to reconstruct those
