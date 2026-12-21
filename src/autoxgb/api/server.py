@@ -602,6 +602,7 @@ def create_app(
             model_version=f"experiment-{experiment_id}",
             model_type="XGBoost (AutoXGBoost)",
             task_type=row["task"] or trainer.task,
+            model_format=trainer.saved_format_,
         )
         card.add_training_details(
             n_samples=int(row["dataset_rows"] or 0),
