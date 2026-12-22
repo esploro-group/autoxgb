@@ -195,6 +195,8 @@ class PerformanceMonitor:
         metrics: Dict[str, Any] = {}
 
         try:
+            y_true = np.asarray(y_true, dtype=float)
+            y_pred = np.asarray(y_pred, dtype=float)
             metrics["mae"] = float(mean_absolute_error(y_true, y_pred))
             metrics["mse"] = float(mean_squared_error(y_true, y_pred))
             metrics["rmse"] = float(np.sqrt(metrics["mse"]))

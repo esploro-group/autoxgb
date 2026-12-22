@@ -160,6 +160,25 @@ def test_good_batch_without_a_baseline_is_not_degraded():
     assert monitor.get_degradation_alerts().empty
 
 
+def test_exact_list_predictions_are_not_degraded():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([10.0, 20.0, 30.0], [10.0, 20.0, 30.0])
+
+    assert "error" not in metrics
+    assert metrics["mape"] == 0.0
+    assert monitor.is_degraded() is False
+
+
+def test_list_input_with_a_zero_actual_skips_mape():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([0.0, 2.0], [1.0, 2.0])
+
+    assert "error" not in metrics
+    assert "mape" not in metrics
+
+
 @pytest.mark.parametrize("task_type", ["Classification", "classifier", "binary", ""])
 def test_unknown_task_type_rejected_at_construction(task_type):
     with pytest.raises(ValueError, match="task_type") as excinfo:
