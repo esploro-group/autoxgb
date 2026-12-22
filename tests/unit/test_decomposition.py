@@ -289,7 +289,9 @@ class TestTimeSeriesDecomposer:
         assert len(result) == len(future)
         pd.testing.assert_index_equal(result.index, future.index)
         assert not result.isna().any()
-        expected = future.to_numpy() + seasonal if model == "additive" else future.to_numpy() * seasonal
+        expected = (
+            future.to_numpy() + seasonal if model == "additive" else future.to_numpy() * seasonal
+        )
         np.testing.assert_allclose(result.to_numpy(), expected)
 
     @pytest.mark.parametrize("model", ["additive", "multiplicative"])
@@ -334,7 +336,9 @@ class TestTimeSeriesDecomposer:
         pd.testing.assert_index_equal(result.index, future.index)
         assert not result.isna().any()
         repeated = np.tile(seasonal, 2)[:future_len]
-        expected = future.to_numpy() + repeated if model == "additive" else future.to_numpy() * repeated
+        expected = (
+            future.to_numpy() + repeated if model == "additive" else future.to_numpy() * repeated
+        )
         np.testing.assert_allclose(result.to_numpy(), expected)
 
     def test_numpy_array_input(self):
