@@ -1022,7 +1022,7 @@ def forecast(
     try:
         if data_path.suffix == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix == ".parquet":
+        elif data_path.suffix in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
