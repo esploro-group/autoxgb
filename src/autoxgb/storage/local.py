@@ -35,7 +35,15 @@ class LocalStorage(StorageBackend):
             (self.base_path / subdir).mkdir(parents=True, exist_ok=True)
 
     def _get_full_path(self, key: str) -> Path:
-        """Get full filesystem path for a key."""
+        """Get full filesystem path for a key.
+
+        Raises:
+            ValueError: If the key is absolute or resolves outside ``base_path``.
+        """
+        base = self.base_path.resolve()
+        path = (base / key).resolve()
+        if Path(key).is_absolute() or not path.is_relative_to(base):
+            raise ValueError(f"storage key must stay inside the storage folder: {key!r}")
         return self.base_path / key
 
     def save(

@@ -27,8 +27,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-# Metrics where a lower value means better performance.
-LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape", "log_loss"})
+from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS  # noqa: F401  (re-exported)
 
 
 def _is_finite_number(value: Any) -> bool:

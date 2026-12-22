@@ -150,14 +150,18 @@ class DomainTemplate(ABC):
         }
 
         # Check required features
-        missing_required = set(self.required_features) - set(data.columns)
+        missing_required = [
+            feature for feature in self.required_features if feature not in data.columns
+        ]
         if missing_required:
             results["valid"] = False
             results["errors"].append(f"Missing required features: {', '.join(missing_required)}")
             results["missing_required"] = list(missing_required)
 
         # Check optional features
-        missing_optional = set(self.optional_features) - set(data.columns)
+        missing_optional = [
+            feature for feature in self.optional_features if feature not in data.columns
+        ]
         if missing_optional:
             results["warnings"].append(f"Missing optional features: {', '.join(missing_optional)}")
             results["missing_optional"] = list(missing_optional)
