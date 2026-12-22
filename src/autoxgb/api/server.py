@@ -871,7 +871,10 @@ def create_app(
     @api.get("/pipelines/{pipeline_id}")
     async def get_pipeline(pipeline_id: str):
         """Get pipeline by ID."""
-        pipeline = pipeline_engine.load_pipeline(pipeline_id)
+        try:
+            pipeline = pipeline_engine.load_pipeline(pipeline_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Pipeline not found")
         if not pipeline:
             raise HTTPException(status_code=404, detail="Pipeline not found")
         return pipeline.to_dict()

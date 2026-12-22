@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 import json
 import logging
+import re
 
 from .models import (
     Pipeline,
@@ -26,6 +27,18 @@ if TYPE_CHECKING:
     from autoxgb.storage import StorageBackend
 
 logger = logging.getLogger(__name__)
+
+# A pipeline id is one plain name: letters, digits, '.', '_' or '-', starting with a
+# letter or digit. Default ids (``uuid4`` strings) and hand-picked names such as
+# ``churn-v2`` both match; '.', '..', separators and absolute paths do not.
+_PIPELINE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def validate_pipeline_id(pipeline_id: Any) -> str:
+    """Return ``pipeline_id`` if it is a single safe name, else raise ``ValueError``."""
+    if not isinstance(pipeline_id, str) or not _PIPELINE_ID_RE.fullmatch(pipeline_id):
+        raise ValueError(f"Invalid pipeline id: {pipeline_id!r}")
+    return pipeline_id
 
 
 class PipelineEngine:
@@ -90,22 +103,41 @@ class PipelineEngine:
         if self._progress_callback:
             self._progress_callback(run_id, progress, message)
 
+    def _pipeline_file(self, pipeline_id: str) -> Path:
+        """Local file for ``pipeline_id``, checked to stay inside ``output_dir``."""
+        validate_pipeline_id(pipeline_id)
+        base = self.output_dir.resolve()
+        filepath = (base / f"pipeline_{pipeline_id}.json").resolve()
+        if filepath.parent != base:
+            raise ValueError(f"Invalid pipeline id: {pipeline_id!r}")
+        return filepath
+
     def save_pipeline(self, pipeline: Pipeline) -> str:
-        """Save a pipeline definition."""
+        """Save a pipeline definition.
+
+        Raises:
+            ValueError: If ``pipeline.id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline.id)
         self._pipelines[pipeline.id] = pipeline
 
         if self._storage is not None:
             self._storage.save_pipeline(pipeline.id, pipeline.to_dict())
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline.id}.json"
+            filepath = self._pipeline_file(pipeline.id)
             with open(filepath, "w") as f:
                 json.dump(pipeline.to_dict(), f, indent=2)
 
         return pipeline.id
 
     def load_pipeline(self, pipeline_id: str) -> Optional[Pipeline]:
-        """Load a pipeline by ID."""
+        """Load a pipeline by ID.
+
+        Raises:
+            ValueError: If ``pipeline_id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline_id)
         if pipeline_id in self._pipelines:
             return self._pipelines[pipeline_id]
 
@@ -115,7 +147,7 @@ class PipelineEngine:
             data = self._storage.load_pipeline(pipeline_id)
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            filepath = self._pipeline_file(pipeline_id)
             if filepath.exists():
                 with open(filepath) as f:
                     data = json.load(f)
@@ -134,6 +166,11 @@ class PipelineEngine:
         if self._storage is not None:
             pipeline_ids = self._storage.list_pipelines()
             for pid in pipeline_ids:
+                try:
+                    validate_pipeline_id(pid)
+                except ValueError:
+                    logger.warning(f"Skipping pipeline with invalid id: {pid!r}")
+                    continue
                 data = self._storage.load_pipeline(pid)
                 if data:
                     try:
@@ -153,7 +190,12 @@ class PipelineEngine:
         return pipelines
 
     def delete_pipeline(self, pipeline_id: str) -> bool:
-        """Delete a pipeline."""
+        """Delete a pipeline.
+
+        Raises:
+            ValueError: If ``pipeline_id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline_id)
         if pipeline_id in self._pipelines:
             del self._pipelines[pipeline_id]
 
@@ -161,7 +203,7 @@ class PipelineEngine:
             return self._storage.delete_pipeline(pipeline_id)
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            filepath = self._pipeline_file(pipeline_id)
             if filepath.exists():
                 filepath.unlink()
                 return True
