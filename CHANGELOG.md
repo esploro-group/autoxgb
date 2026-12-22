@@ -181,6 +181,11 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `autoxgb.narrative.generator` imports on its own again: `LOWER_IS_BETTER_METRICS` now lives in a dependency-free `autoxgb._metric_direction` module (still re-exported from `autoxgb.mlops.performance_monitor`), which breaks the import cycle through `autoxgb.mlops.notifications`.
+- `SuggestionsEngine._check_temporal_features()` skips numeric and boolean columns so columns like `lifetime_value` and `runtime_minutes` are no longer flagged as dates (#428).
+- `LLMNarrativeGenerator.generate_performance_summary()` raises `ValueError` for any `task_type` other than `"classification"` or `"regression"` instead of silently generating a regression summary (#431).
+- `LLMNarrativeGenerator` rounds percentages for accuracy, explained variance and feature drift without reporting near-perfect accuracy as perfect (#430).
+- `AutoTemporalFeatures` validates `seasonal_period` in `__init__()` (raising `ValueError` for booleans, non-integers, or values `< 1`) and checks `self.seasonal_period is not None` in `fit()` (#433).
+- `SuggestionsEngine._check_data_types()` and `_check_categorical_encoding()` now handle pandas `string` dtype columns alongside `object` columns (#429).
 - `LLMNarrativeGenerator` comparisons (`_generate_comparison()` and `generate_retraining_summary()`) now reuse `LOWER_IS_BETTER_METRICS` (including `log_loss`) and report unchanged metrics (`change == 0`) as unchanged instead of declined (#432).
 - `DatasetDiagnostics` rejects frames with no rows or no columns instead of reporting a NaN duplicate rate and a misleading quality score, and `Workspace.profile_dataset` reports such a file as a `WorkspaceError` (#422).
 - `BiasAnalyzer` rejects any `task_type` other than `"classification"` or `"regression"` (including typos and non-strings) with `ValueError`, and `analyze()` uses an explicit `"regression"` branch (#419).

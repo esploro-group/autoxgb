@@ -70,6 +70,14 @@ class AutoTemporalFeatures:
         self.rolling_windows = rolling_windows
         self.include_holidays = include_holidays
         self.country = country
+        if seasonal_period is not None and (
+            isinstance(seasonal_period, bool)
+            or not isinstance(seasonal_period, (int, np.integer))
+            or seasonal_period < 1
+        ):
+            raise ValueError(
+                f"seasonal_period must be None or an integer >= 1, got {seasonal_period!r}"
+            )
         self.seasonal_period = seasonal_period
 
         # Components
@@ -173,7 +181,7 @@ class AutoTemporalFeatures:
             self.detected_period_ = default_periods.get(self._frequency_alias, 7)
 
         # Use specified period if provided
-        period = self.seasonal_period or self.detected_period_
+        period = self.seasonal_period if self.seasonal_period is not None else self.detected_period_
 
         # Fit lag selector
         self.lag_selector = AutoLagSelector(

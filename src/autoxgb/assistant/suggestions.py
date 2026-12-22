@@ -144,8 +144,8 @@ class SuggestionsEngine:
     def _check_data_types(self, df: pd.DataFrame):
         """Check for potential data type issues."""
         for col in df.columns:
-            # Check if numeric column is stored as object
-            if df[col].dtype == "object":
+            # Check if numeric column is stored as object or string
+            if df[col].dtype == "object" or pd.api.types.is_string_dtype(df[col].dtype):
                 try:
                     # Try converting to numeric
                     numeric_vals = pd.to_numeric(df[col], errors="coerce")
@@ -167,6 +167,8 @@ class SuggestionsEngine:
     def _check_temporal_features(self, df: pd.DataFrame):
         """Check for date columns and suggest temporal features."""
         for col in df.columns:
+            if pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_bool_dtype(df[col]):
+                continue
             if "date" in str(col).lower() or "time" in str(col).lower():
                 try:
                     # Try parsing as datetime
@@ -191,7 +193,7 @@ class SuggestionsEngine:
 
     def _check_categorical_encoding(self, df: pd.DataFrame):
         """Check for categorical columns that need encoding."""
-        for col in df.select_dtypes(include=["object", "category"]).columns:
+        for col in df.select_dtypes(include=["object", "string", "category"]).columns:
             n_unique = df[col].nunique()
 
             if n_unique > 100:
