@@ -262,11 +262,20 @@ class TimeSeriesDecomposer:
         var_residual = np.var(components["residual"].dropna())
         var_seasonal_residual = np.var((components["seasonal"] + components["residual"]).dropna())
 
-        if var_seasonal_residual == 0:
+        if self._is_negligible_variance(var_seasonal_residual, data):
             return 0.0
 
         strength = max(0, 1 - var_residual / var_seasonal_residual)
         return float(strength)
+
+    @staticmethod
+    def _is_negligible_variance(
+        variance: float,
+        data: Union[pd.Series, np.ndarray],
+    ) -> bool:
+        """Treat floating-point leftovers in a constant series as zero variance."""
+        scale = float(np.var(np.asarray(data, dtype=float)))
+        return bool(variance <= 1e-12 * max(scale, 1.0))
 
     def get_trend_strength(
         self,
@@ -288,7 +297,7 @@ class TimeSeriesDecomposer:
         var_residual = np.var(components["residual"].dropna())
         var_trend_residual = np.var((components["trend"] + components["residual"]).dropna())
 
-        if var_trend_residual == 0:
+        if self._is_negligible_variance(var_trend_residual, data):
             return 0.0
 
         strength = max(0, 1 - var_residual / var_trend_residual)
