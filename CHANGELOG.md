@@ -181,6 +181,12 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `HolidayCalendar.add_custom_event` treats a single date string, `date`, `datetime` or `Timestamp` as a one-item list instead of iterating over the characters of a string and reporting `Invalid date '2'` (#446).
+- `LocalStorage` rejects keys that are absolute or resolve outside its
+  `base_path`, with a `ValueError`.
+- `autoxgb.narrative.generator` imports on its own again: `LOWER_IS_BETTER_METRICS` now lives in a dependency-free `autoxgb._metric_direction` module (still re-exported from `autoxgb.mlops.performance_monitor`), which breaks the import cycle through `autoxgb.mlops.notifications`.
+- Template validation lists missing required and optional features in their declared order, keeping messages stable across runs (#442).
+- `TimeSeriesDecomposer.reseasonalize` adds the seasonal component by position, so series with a date index no longer come back as all `NaN` with doubled length. (#389)
+- `OutOfTimeWindow.split` aligns timezone-aware and naive time columns and holdout boundaries (`start` and `end`) instead of raising `TypeError` (#407).
 - `SuggestionsEngine._check_temporal_features()` skips numeric and boolean columns so columns like `lifetime_value` and `runtime_minutes` are no longer flagged as dates (#428).
 - `LLMNarrativeGenerator.generate_performance_summary()` raises `ValueError` for any `task_type` other than `"classification"` or `"regression"` instead of silently generating a regression summary (#431).
 - `LLMNarrativeGenerator` rounds percentages for accuracy, explained variance and feature drift without reporting near-perfect accuracy as perfect (#430).
