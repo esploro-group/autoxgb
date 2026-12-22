@@ -1,9 +1,24 @@
 """Tests for SuggestionsEngine."""
 
+import json
+
 import numpy as np
 import pandas as pd
 
 from autoxgb.assistant.suggestions import Suggestion, SuggestionsEngine
+
+
+def test_scaling_suggestion_serialises_integer_ranges():
+    values = np.arange(100, dtype=np.int64)
+    df = pd.DataFrame({"small": values, "large": values * 100_000})
+
+    suggestions = SuggestionsEngine().analyze(df)
+    json.dumps([s.to_dict() for s in suggestions])
+
+    scaling = next(s for s in suggestions if s.id == "scaling")
+    assert scaling.parameters == {"max_range": 9_900_000.0, "min_range": 99.0}
+    assert all(type(value) is float for value in scaling.parameters.values())
+    assert scaling.description == "Range ratio: 100000:1"
 
 
 def test_analyze_skips_numeric_and_bool_columns_named_with_time_or_date():

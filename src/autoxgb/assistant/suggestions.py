@@ -313,8 +313,8 @@ class SuggestionsEngine:
         if len(numeric_cols) > 0:
             # Check if features have very different scales
             ranges = df[numeric_cols].max() - df[numeric_cols].min()
-            max_range = ranges.max()
-            min_range = ranges[ranges > 0].min() if (ranges > 0).any() else 1
+            max_range = float(ranges.max())
+            min_range = float(ranges[ranges > 0].min()) if (ranges > 0).any() else 1.0
 
             if max_range / min_range > 1000:
                 self.suggestions.append(

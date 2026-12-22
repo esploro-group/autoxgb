@@ -162,7 +162,7 @@ class DriftDetector:
                     drift_detected, p_value, statistic = detect(baseline, new)
 
                 results["feature_drift"][col] = {
-                    "drift_detected": drift_detected,
+                    "drift_detected": bool(drift_detected),
                     "p_value": float(p_value) if p_value is not None else None,
                     "statistic": float(statistic) if statistic is not None else None,
                     "method": method,
@@ -209,8 +209,8 @@ class DriftDetector:
         if self.numerical_method == "ks":
             # Kolmogorov-Smirnov test
             statistic, p_value = stats.ks_2samp(baseline, new)
-            drift_detected = p_value < self.significance_level
-            return drift_detected, p_value, statistic
+            drift_detected = bool(p_value < self.significance_level)
+            return drift_detected, float(p_value), float(statistic)
 
         elif self.numerical_method == "wasserstein":
             # Wasserstein distance
@@ -223,10 +223,10 @@ class DriftDetector:
                 normalized_distance = distance
 
             # Use threshold of 0.1 (10% of std)
-            drift_detected = normalized_distance > 0.1
+            drift_detected = bool(normalized_distance > 0.1)
             # Create pseudo p-value
             p_value = 1.0 - min(normalized_distance, 1.0)
-            return drift_detected, p_value, distance
+            return drift_detected, float(p_value), float(distance)
 
         else:
             raise ValueError(f"Unknown numerical method: {self.numerical_method}")
@@ -281,8 +281,8 @@ class DriftDetector:
             # PSI bands (Siddiqi, Credit Risk Scorecards, Wiley 2006): <0.10
             # little change, 0.10-0.25 moderate, >0.25 significant. Flag at
             # the start of the moderate band.
-            drift_detected = psi > 0.10
-            return drift_detected, None, psi
+            drift_detected = bool(psi > 0.10)
+            return drift_detected, None, float(psi)
 
         else:
             raise ValueError(f"Unknown categorical method: {self.categorical_method}")

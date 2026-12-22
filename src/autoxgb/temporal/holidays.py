@@ -238,11 +238,21 @@ class HolidayCalendar:
 
         Returns:
             DataFrame with holiday features
+
+        Raises:
+            ValueError: If a date is missing, with its first zero-based position.
         """
         if isinstance(dates, pd.PeriodIndex):
             dates = dates.to_timestamp()
         elif not isinstance(dates, (pd.Series, pd.DatetimeIndex)):
             dates = pd.to_datetime(dates)
+
+        missing = pd.isna(dates)
+        if missing.any():
+            raise ValueError(
+                f"dates contain a missing value at position {missing.argmax()}; "
+                "drop or fill missing dates before generating holiday features"
+            )
 
         # Ensure we have holidays for all years in the date range
         # Also converts Period dates to Timestamps if needed

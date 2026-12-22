@@ -11,6 +11,30 @@ from autoxgb.temporal.holidays import HolidayCalendar
 class TestHolidayCalendar:
     """Test HolidayCalendar functionality."""
 
+    @pytest.mark.parametrize("include_custom", [True, False])
+    @pytest.mark.parametrize(
+        "dates",
+        [
+            pd.Series(pd.to_datetime(["2024-01-01", None, None]), index=[10, 20, 30]),
+            pd.DatetimeIndex(["2024-01-01", pd.NaT, "2024-07-04"]),
+            ["2024-01-01", None, "2024-07-04"],
+            pd.PeriodIndex(["2024-01", pd.NaT], freq="M"),
+        ],
+    )
+    def test_first_missing_date_position(self, dates, include_custom):
+        calendar = HolidayCalendar(years=[2024], include_custom=include_custom)
+        with pytest.raises(ValueError, match="missing value at position 1"):
+            calendar.generate_features(dates)
+
+    @pytest.mark.parametrize("include_custom", [True, False])
+    def test_valid_dates_match_across_input_types(self, include_custom):
+        calendar = HolidayCalendar(years=[2024], include_custom=include_custom)
+        dates = ["2024-01-01", "2024-01-02", "2024-07-04"]
+        expected = calendar.generate_features(pd.DatetimeIndex(dates))
+        assert expected["is_holiday"].tolist() == [True, False, True]
+        for values in (dates, pd.Series(pd.to_datetime(dates), index=[10, 20, 30])):
+            pd.testing.assert_frame_equal(calendar.generate_features(values), expected)
+
     def test_initialization_default(self):
         """Test default initialization."""
         calendar = HolidayCalendar()

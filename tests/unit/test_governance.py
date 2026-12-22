@@ -369,6 +369,41 @@ def test_check_leakage_unknown_columns():
     assert err.value.code == "COLUMN_NOT_FOUND"
 
 
+def test_check_leakage_rejects_string_id_columns():
+    df = pd.DataFrame({"acct_id": np.arange(30), "x": np.linspace(0, 1, 30), "y": [0, 1] * 15})
+    with pytest.raises(GovernanceError) as err:
+        check_leakage(df, "y", id_columns="acct_id")
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert '["acct_id"]' in str(err.value) or "['acct_id']" in str(err.value)
+
+    report = check_leakage(df, "y", id_columns=["acct_id"])
+    assert "acct_id" not in report.to_dict()["columns_to_drop"]
+
+
+@pytest.mark.parametrize(
+    ("proxy_error", "proxy_warning"),
+    [
+        (1.5, 1.2),
+        (0.9, 0.95),
+        (0.98, 0.0),
+        (-0.1, -0.2),
+    ],
+)
+def test_check_leakage_rejects_invalid_proxy_thresholds(proxy_error, proxy_warning):
+    df = pd.DataFrame({"x": [0.0, 1.0], "y": [0, 1]})
+    with pytest.raises(GovernanceError) as err:
+        check_leakage(df, "y", proxy_error=proxy_error, proxy_warning=proxy_warning)
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert str(proxy_warning) in str(err.value)
+    assert str(proxy_error) in str(err.value)
+
+
+def test_check_leakage_accepts_default_and_unit_proxy_thresholds():
+    df = pd.DataFrame({"x": [0.0, 1.0], "y": [0, 1]})
+    assert check_leakage(df, "y").ok
+    assert check_leakage(df, "y", proxy_error=1.0, proxy_warning=1.0).ok
+
+
 def test_check_leakage_missingness_proxy_flags_outcome_tracked_nulls():
     df = credit_frame(300).drop(columns=LEAKS)
     # Missing whenever default == 0, populated with repeated values when default == 1
