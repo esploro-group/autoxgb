@@ -545,3 +545,22 @@ class TestAutoTemporalFeatures:
             ema = generated[f"sales_ema_{span}"]
             assert pd.isna(ema.iloc[0])
             assert ema.iloc[1] == df["sales"].iloc[0]
+
+
+def test_empty_rolling_windows_adds_no_rolling_features(simple_timeseries):
+    features = AutoTemporalFeatures("date", "sales", rolling_windows=[], include_holidays=False)
+
+    transformed = features.fit(simple_timeseries).transform(simple_timeseries)
+
+    assert not [c for c in transformed.columns if "_rolling_" in c]
+    assert not [n for n in features.get_feature_names() if "_rolling_" in n]
+
+
+def test_default_rolling_windows():
+    assert AutoTemporalFeatures("date", "sales").rolling_windows == [7, 14, 30]
+
+
+@pytest.mark.parametrize("window", [0, -3, 2.5, True])
+def test_invalid_rolling_window_rejected(window):
+    with pytest.raises(ValueError, match="rolling_windows"):
+        AutoTemporalFeatures("date", "sales", rolling_windows=[window])

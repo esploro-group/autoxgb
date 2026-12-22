@@ -58,7 +58,16 @@ class AutoTemporalFeatures:
         self.target_col = target_col
         self.frequency = frequency
         self.max_lags = max_lags
-        self.rolling_windows = rolling_windows or [7, 14, 30]
+        if rolling_windows is None:
+            rolling_windows = [7, 14, 30]
+        if any(
+            isinstance(w, bool) or not isinstance(w, (int, np.integer)) or w < 1
+            for w in rolling_windows
+        ):
+            raise ValueError(
+                f"rolling_windows must be a list of integers >= 1, got {rolling_windows!r}"
+            )
+        self.rolling_windows = rolling_windows
         self.include_holidays = include_holidays
         self.country = country
         self.seasonal_period = seasonal_period
