@@ -99,7 +99,8 @@ class TemporalMetrics:
     ) -> float:
         """Calculate Symmetric Mean Absolute Percentage Error (SMAPE).
 
-        SMAPE is bounded between 0 and 200%.
+        SMAPE is bounded between 0 and 200%. Rows where both actual and forecast
+        are zero count as zero error and remain in the average.
 
         Args:
             y_true: True values
@@ -113,12 +114,12 @@ class TemporalMetrics:
         numerator = np.abs(y_true - y_pred)
         denominator = (np.abs(y_true) + np.abs(y_pred)) / 2
 
-        # Handle zero denominator
-        mask = denominator != 0
-        if not np.any(mask):
-            return 0.0
-
-        smape_values = numerator[mask] / denominator[mask]
+        smape_values = np.divide(
+            numerator,
+            denominator,
+            out=np.zeros_like(numerator),
+            where=denominator != 0,
+        )
         return float(100 * np.mean(smape_values))
 
     @staticmethod

@@ -409,6 +409,11 @@ class TestTemporalMetrics:
         # Should return 0 or handle gracefully
         assert smape == 0.0
 
+    def test_smape_counts_zero_zero_rows_as_zero_error(self):
+        """Test SMAPE keeps zero/zero rows in the mean with zero error."""
+        assert TemporalMetrics.smape([0, 0, 0, 10], [0, 0, 0, 0]) == 50.0
+        assert TemporalMetrics.smape([0, 0, 0, 0], [0, 0, 0, 0]) == 0.0
+
     def test_mase_with_constant_training_data(self):
         """Test MASE with constant training data."""
         y_true = np.array([11.0, 12.0, 13.0])

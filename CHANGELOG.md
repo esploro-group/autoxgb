@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `TemporalMetrics.smape()` counts rows where both actual and forecast are zero as zero error and keeps them in the average, instead of dropping them and inflating the score (#453).
 - `DatasetDiagnostics._analyze_basic_info()` returns `duplicates` as a plain Python `int` and `duplicate_percentage` as a plain Python `float`, so `DatasetDiagnostics.analyze()` results with duplicate rows can be serialized with `json.dumps()` (#455).
 - `DomainTemplate.save_report()` and `TemplateRegistry.save_catalog()` create missing parent directories before writing the output file (#444).
 - `TemplateRegistry.recommend_template()` applies both `domain` and `use_case` filters (case-insensitively) when both are provided, instead of ignoring `use_case` (#441).
