@@ -66,6 +66,35 @@ def test_bias_analyzer_rejects_unknown_task_type(classification_bias_data):
             BiasAnalyzer(predictions, true_labels, sensitive_features, task_type=bad)
 
 
+@pytest.mark.parametrize("task_type", ["classification", "regression"])
+@pytest.mark.parametrize("n_predictions, n_labels, n_rows", [(6, 6, 5), (6, 5, 6), (5, 6, 6)])
+def test_bias_analyzer_rejects_mismatched_lengths(task_type, n_predictions, n_labels, n_rows):
+    predictions = np.zeros(n_predictions, dtype=int)
+    labels = np.zeros(n_labels, dtype=int)
+    groups = pd.DataFrame({"group": ["A"] * n_rows})
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "predictions, true_labels and sensitive_features must have the same length, "
+            f"got {n_predictions}, {n_labels} and {n_rows}"
+        ),
+    ):
+        BiasAnalyzer(predictions, labels, groups, task_type=task_type)
+
+
+@pytest.mark.parametrize("task_type", ["classification", "regression"])
+def test_bias_analyzer_accepts_matching_series_lengths(task_type):
+    predictions = pd.Series([0, 1, 0, 1])
+    labels = pd.Series([0, 1, 1, 0])
+    groups = pd.DataFrame({"group": ["A", "A", "B", "B"]})
+
+    metrics = BiasAnalyzer(predictions, labels, groups, task_type=task_type).analyze()
+
+    assert metrics["group"]["group_metrics"]["A"]["size"] == 2
+    assert metrics["group"]["group_metrics"]["B"]["size"] == 2
+
+
 def test_bias_analyzer_initialization_classification(classification_bias_data):
     """Test bias analyzer initialization for classification."""
     predictions, true_labels, sensitive_features = classification_bias_data
