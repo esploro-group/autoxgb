@@ -182,6 +182,7 @@ package and the command stay `autoxgb`.
 ### Fixed
 - `LocalStorage` rejects keys that are absolute or resolve outside its
   `base_path`, with a `ValueError`.
+- `autoxgb.narrative.generator` imports on its own again: `LOWER_IS_BETTER_METRICS` now lives in a dependency-free `autoxgb._metric_direction` module (still re-exported from `autoxgb.mlops.performance_monitor`), which breaks the import cycle through `autoxgb.mlops.notifications`.
 - Template validation lists missing required and optional features in their declared order, keeping messages stable across runs (#442).
 - `TimeSeriesDecomposer.reseasonalize` adds the seasonal component by position, so series with a date index no longer come back as all `NaN` with doubled length. (#389)
 - `OutOfTimeWindow.split` aligns timezone-aware and naive time columns and holdout boundaries (`start` and `end`) instead of raising `TypeError` (#407).
