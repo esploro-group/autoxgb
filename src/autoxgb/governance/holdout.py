@@ -42,13 +42,28 @@ def _parse_times(values: pd.Series) -> pd.Series:
         return pd.to_datetime(values, errors="coerce")
 
 
-def _align_bound(bound: pd.Timestamp, times: pd.Series) -> pd.Timestamp:
+def _align_bound(
+    bound: pd.Timestamp,
+    times: pd.Series,
+    *,
+    name: str,
+    value: str,
+    time_column: str,
+) -> pd.Timestamp:
     """Align a holdout boundary timestamp to the timezone of ``times``."""
     col_tz = times.dt.tz
     if col_tz is not None and bound.tz is None:
         return bound.tz_localize(col_tz)
     if col_tz is None and bound.tz is not None:
-        return bound.tz_convert("UTC").tz_localize(None)
+        raise GovernanceError(
+            f"Holdout {name} {value!r} has a time zone, but column {time_column!r} does not",
+            code="INVALID_HOLDOUT_WINDOW",
+            details={"column": time_column, "boundary": name, "value": value},
+            next_actions=[
+                f"Provide a naive {name} without a time zone offset",
+                f"Localize column {time_column!r} to a time zone",
+            ],
+        )
     return bound
 
 
@@ -59,10 +74,10 @@ class OutOfTimeWindow:
     Rows before ``start`` are the development sample. Rows after ``end``, when
     ``end`` is given, belong to neither and are left out.
 
-    When ``time_column`` and a boundary (``start`` or ``end``) disagree on time
-    zones, a naive boundary is localized to the column's timezone when the
-    column is timezone-aware, and a timezone-aware boundary is converted to UTC
-    and made naive when the column is naive.
+    When ``time_column`` is timezone-aware, a naive boundary (``start`` or
+    ``end``) is localized to the column's timezone. Naive columns need naive
+    boundaries; passing a timezone-aware boundary for a naive column raises
+    :class:`GovernanceError` with code ``INVALID_HOLDOUT_WINDOW``.
     """
 
     time_column: str
@@ -73,10 +88,7 @@ class OutOfTimeWindow:
         start = self._parse_bound("start", self.start)
         if self.end is not None:
             end = self._parse_bound("end", self.end)
-            if (start.tz is None) != (end.tz is None):
-                start = start.tz_localize("UTC") if start.tz is None else start.tz_convert("UTC")
-                end = end.tz_localize("UTC") if end.tz is None else end.tz_convert("UTC")
-            if end < start:
+            if (start.tz is None) == (end.tz is None) and end < start:
                 raise GovernanceError(
                     f"Holdout end {self.end!r} is before its start {self.start!r}",
                     code="INVALID_HOLDOUT_WINDOW",
@@ -120,11 +132,28 @@ class OutOfTimeWindow:
     def split(self, frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Return ``(development, holdout)``; neither contains the other's rows."""
         times = self.times(frame)
-        start = _align_bound(pd.Timestamp(self.start), times)
+        start = _align_bound(
+            pd.Timestamp(self.start),
+            times,
+            name="start",
+            value=self.start,
+            time_column=self.time_column,
+        )
         before = times < start
         inside = ~before
         if self.end is not None:
-            end = _align_bound(pd.Timestamp(self.end), times)
+            end = _align_bound(
+                pd.Timestamp(self.end),
+                times,
+                name="end",
+                value=self.end,
+                time_column=self.time_column,
+            )
+            if end < start:
+                raise GovernanceError(
+                    f"Holdout end {self.end!r} is before its start {self.start!r}",
+                    code="INVALID_HOLDOUT_WINDOW",
+                )
             inside &= times <= end
         return frame.loc[before], frame.loc[inside]
 
