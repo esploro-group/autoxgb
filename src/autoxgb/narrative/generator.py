@@ -86,8 +86,16 @@ class LLMNarrativeGenerator:
         narrative += f"The model demonstrates **{performance_level}** performance overall. "
 
         # Accuracy narrative
-        narrative += f"With an accuracy of **{accuracy:.1%}**, the model correctly classifies "
-        narrative += f"approximately {int(accuracy * 100)} out of every 100 predictions.\n\n"
+        accuracy_text = f"{accuracy:.1%}"
+        correct = round(accuracy * 100)
+        if accuracy < 1 and correct == 100:
+            if accuracy_text == "100.0%":
+                accuracy_text = "over 99.9%"
+            count = "more than 99"
+        else:
+            count = f"approximately {correct}"
+        narrative += f"With an accuracy of **{accuracy_text}**, the model correctly classifies "
+        narrative += f"{count} out of every 100 predictions.\n\n"
 
         # Precision-Recall balance
         if abs(precision - recall) < 0.05:
@@ -173,7 +181,7 @@ class LLMNarrativeGenerator:
 
         # R² interpretation
         narrative += f"With an R² score of **{r2:.3f}**, the model explains "
-        narrative += f"approximately {int(r2 * 100)}% of the variance in the target variable.\n\n"
+        narrative += f"approximately {round(r2 * 100)}% of the variance in the target variable.\n\n"
 
         # Error metrics
         narrative += "### Error Analysis\n\n"
@@ -282,7 +290,7 @@ class LLMNarrativeGenerator:
 
             narrative += f"**⚠️ Data drift has been detected** requiring {urgency}. "
             narrative += f"The overall drift score of **{drift_score:.1%}** indicates that "
-            narrative += f"{int(drift_score * 100)}% of features have shifted significantly.\n\n"
+            narrative += f"{round(drift_score * 100)}% of features have shifted significantly.\n\n"
 
             # Drifted features
             narrative += f"### Affected Features ({len(drifted_features)})\n\n"

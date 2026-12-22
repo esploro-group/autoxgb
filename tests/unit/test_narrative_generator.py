@@ -70,6 +70,33 @@ def test_regression_performance_summary(generator):
     assert "rmse" in summary.lower()
 
 
+@pytest.mark.parametrize(
+    "task_type, metrics, expected",
+    [
+        ("classification", {"accuracy": 0.57}, "57 out of every 100"),
+        ("regression", {"r2_score": 0.29}, "29% of the variance"),
+    ],
+)
+def test_performance_summary_rounds_percentages(generator, task_type, metrics, expected):
+    summary = generator.generate_performance_summary(metrics, task_type)
+
+    assert expected in summary
+
+
+@pytest.mark.parametrize("accuracy", [0.995, 0.9999])
+def test_near_perfect_accuracy_does_not_claim_perfection(generator, accuracy):
+    summary = generator.generate_performance_summary({"accuracy": accuracy}, "classification")
+
+    assert "more than 99 out of every 100" in summary
+    assert "100.0%" not in summary
+
+
+def test_perfect_accuracy_reports_all_predictions_correct(generator):
+    summary = generator.generate_performance_summary({"accuracy": 1.0}, "classification")
+
+    assert "100 out of every 100" in summary
+
+
 def test_performance_comparison(generator):
     """Test performance comparison generation."""
     current_metrics = {"accuracy": 0.92, "precision": 0.89, "recall": 0.85}
@@ -111,6 +138,12 @@ def test_drift_narrative_with_drift(generator):
     assert "age" in narrative
     assert "income" in narrative
     assert "45" in narrative or "0.45" in narrative
+
+
+def test_drift_narrative_rounds_percentage(generator):
+    narrative = generator.generate_drift_narrative({"overall_drift": True, "drift_score": 0.456})
+
+    assert "46% of features have shifted" in narrative
 
 
 def test_drift_narrative_high_severity(generator):
