@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- Store feature ranges as Python floats so scaling suggestions for integer columns can be saved as JSON (#471).
 - `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
 - Return plain Python booleans for per-feature `drift_detected` in `DriftDetector.detect_drift`, so the result can be saved as JSON (#470).
 - Return a NumPy array from `TimeSeriesDecomposer.get_deseasonalized` for array input, matching `deseasonalize` (#465).
