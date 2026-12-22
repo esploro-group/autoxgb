@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- Return a NumPy array from `TimeSeriesDecomposer.get_deseasonalized` for array input, matching `deseasonalize` (#465).
 - Reject a `lookback_periods` below 1 in `PerformanceMonitor.is_degraded`; `0` used to check the whole history (#463).
 - `S3Storage.delete()` checks `exists()` before calling `delete_object()` and returns `False` for missing keys, matching `LocalStorage.delete()` (#456).
 - `TemporalMetrics.smape()` counts rows where both actual and forecast are zero as zero error and keeps them in the average, instead of dropping them and inflating the score (#453).

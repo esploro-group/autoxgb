@@ -231,7 +231,7 @@ class TimeSeriesDecomposer:
         data: Union[pd.Series, np.ndarray],
         period: Optional[int] = None,
     ) -> Union[pd.Series, np.ndarray]:
-        """Remove seasonal component from data.
+        """Remove seasonal component from data (alias of :meth:`deseasonalize`).
 
         Args:
             data: Time-series data
@@ -240,14 +240,7 @@ class TimeSeriesDecomposer:
         Returns:
             Deseasonalized data
         """
-        components = self.decompose(data, period=period)
-
-        if self.model == "additive":
-            deseasonalized = data - components["seasonal"]
-        else:  # multiplicative
-            deseasonalized = data / components["seasonal"]
-
-        return deseasonalized
+        return self.deseasonalize(data, period=period)
 
     def get_seasonal_strength(
         self,

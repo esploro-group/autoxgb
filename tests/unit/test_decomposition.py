@@ -156,6 +156,26 @@ class TestTimeSeriesDecomposer:
         result = decomposer.get_deseasonalized(stl_multiplicative_series)
         np.testing.assert_allclose(result, 100 + np.arange(len(result)), rtol=0.03)
 
+    @pytest.mark.parametrize("model", ["additive", "multiplicative"])
+    def test_get_deseasonalized_numpy_matches_deseasonalize(self, stl_multiplicative_series, model):
+        """get_deseasonalized returns an ndarray matching deseasonalize for array input (#465)."""
+        data = stl_multiplicative_series.to_numpy()
+        decomposer = TimeSeriesDecomposer(method="STL", period=7, model=model)
+
+        actual = decomposer.get_deseasonalized(data)
+        expected = decomposer.deseasonalize(data)
+
+        assert isinstance(actual, np.ndarray)
+        np.testing.assert_allclose(actual, expected)
+
+    def test_get_deseasonalized_preserves_series_index(self, stl_multiplicative_series):
+        """get_deseasonalized returns a Series with the original date index (#465)."""
+        decomposer = TimeSeriesDecomposer(method="STL", period=7, model="additive")
+        result = decomposer.get_deseasonalized(stl_multiplicative_series)
+
+        assert isinstance(result, pd.Series)
+        pd.testing.assert_index_equal(result.index, stl_multiplicative_series.index)
+
     @pytest.mark.parametrize("invalid_value", [0, -1])
     def test_stl_multiplicative_rejects_non_positive_data(
         self, stl_multiplicative_series, invalid_value
