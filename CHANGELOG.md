@@ -178,6 +178,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `ModelEvaluator` raises `ValueError` naming the value when `task` is not `"classification"`, `"regression"` or `"auto"`, instead of scoring a typo such as `"clasification"` as regression (#409).
 - `SeasonalityDetector` rejects a `significance_level` outside (0, 1) when it is created, and its docstring says the value is not used by detection (#392).
 - `SchemaValidator.infer_schema` records allowed values for pandas `string` columns, so `validate` reports unseen categories whatever the text dtype (#399).
 - `TemporalMetrics.calculate_all` raises `ValueError` when only one interval bound is given, instead of silently leaving out `interval_coverage` (#394).

@@ -352,3 +352,14 @@ def test_empty_bands_are_left_out_of_ece_and_mce():
     report = calibration_report(np.array([0, 1]), np.array([0.3, 0.3]), bands)
     assert report["ece"] == pytest.approx(0.05)
     assert report["mce"] == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("task", ["clasification", "Classification", "binary", "", None])
+def test_evaluator_rejects_an_unknown_task(task):
+    with pytest.raises(ValueError, match="task must be one of"):
+        ModelEvaluator(task=task)
+
+
+@pytest.mark.parametrize("task", ["classification", "regression", "auto"])
+def test_evaluator_accepts_the_three_tasks(task):
+    assert ModelEvaluator(task=task).task == task
