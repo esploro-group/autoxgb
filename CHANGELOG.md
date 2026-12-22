@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `HolidayCalendar.add_custom_event` treats a single date string, `date`, `datetime` or `Timestamp` as a one-item list instead of iterating over the characters of a string and reporting `Invalid date '2'` (#446).
 - `SuggestionsEngine._check_temporal_features()` skips numeric and boolean columns so columns like `lifetime_value` and `runtime_minutes` are no longer flagged as dates (#428).
 - `LLMNarrativeGenerator.generate_performance_summary()` raises `ValueError` for any `task_type` other than `"classification"` or `"regression"` instead of silently generating a regression summary (#431).
 - `LLMNarrativeGenerator` rounds percentages for accuracy, explained variance and feature drift without reporting near-perfect accuracy as perfect (#430).
