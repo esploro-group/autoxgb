@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from autoxgb.preprocessing.validator import SchemaValidator
+from autoxgb.preprocessing.validator import DataSchema, SchemaValidator
 
 SAMPLE_CSV = Path(__file__).resolve().parents[2] / "examples" / "sample_classification.csv"
 
@@ -78,6 +78,37 @@ class TestSchemaValidator:
         bad = pd.DataFrame({"region": ["east"]})
         assert validator.validate(bad) is False
         assert validator.get_report()["errors"][0]["error_type"] == "invalid_values"
+
+    @pytest.mark.parametrize("dtype", ["object", "string", "category"])
+    def test_unseen_category_fails_for_every_text_dtype(self, dtype):
+        train = pd.DataFrame({"region": ["north", "south", "north"]}).astype(dtype)
+        validator = SchemaValidator()
+        schema = validator.infer_schema(train)
+        assert schema.columns[0].allowed_values == ["north", "south"]
+        assert validator.validate(train) is True
+
+        bad = pd.DataFrame({"region": ["north", "mars"]}).astype(dtype)
+        assert validator.validate(bad) is False
+        assert [e["error_type"] for e in validator.get_report()["errors"]] == ["invalid_values"]
+
+    def test_string_column_with_missing_value_infers_plain_allowed_values(self):
+        train = pd.DataFrame({"region": ["north", None, "south", "north"]}, dtype="string")
+        validator = SchemaValidator()
+        schema = validator.infer_schema(train)
+
+        allowed = schema.columns[0].allowed_values
+        assert allowed == ["north", "south"]
+        assert all(type(value) is str for value in allowed)
+        assert DataSchema.model_validate_json(schema.model_dump_json()) == schema
+        assert validator.validate(train) is True
+
+    def test_object_schema_validates_same_data_as_string(self):
+        train = pd.DataFrame({"region": ["north", "south", "north"]}, dtype="object")
+        validator = SchemaValidator()
+        validator.infer_schema(train)
+
+        assert validator.validate(train.astype("string")) is True
+        assert validator.get_report()["errors"] == []
 
     def test_strict_mode_raises_on_error(self):
         df = _sample_df()

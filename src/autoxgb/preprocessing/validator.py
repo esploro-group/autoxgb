@@ -296,7 +296,11 @@ class SchemaValidator:
 
             # Infer allowed values for categorical columns
             allowed_values = None
-            if series.dtype == "object" or str(series.dtype) == "category":
+            if (
+                pd.api.types.is_object_dtype(series)
+                or pd.api.types.is_string_dtype(series)
+                or isinstance(series.dtype, pd.CategoricalDtype)
+            ):
                 n_unique = series.nunique()
                 # Only set allowed values for low-cardinality columns
                 if n_unique <= 50:

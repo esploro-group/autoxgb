@@ -178,6 +178,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `SchemaValidator.infer_schema` records allowed values for pandas `string` columns, so `validate` reports unseen categories whatever the text dtype (#399).
 - `TemporalMetrics.calculate_all` raises `ValueError` when only one interval bound is given, instead of silently leaving out `interval_coverage` (#394).
 - `AutoTemporalFeatures(rolling_windows=[])` no longer falls back to the default windows, and window sizes below 1 are rejected when the object is created (#390).
 - `SchemaValidator.infer_schema` accepts DataFrames with non-string column names (for example integer columns from a NumPy array) instead of failing with a pydantic `ValidationError` (#398).
