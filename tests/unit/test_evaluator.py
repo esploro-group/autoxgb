@@ -354,6 +354,27 @@ def test_empty_bands_are_left_out_of_ece_and_mce():
     assert report["mce"] == pytest.approx(0.05)
 
 
+def test_calibration_report_accepts_list_inputs():
+    y = np.array([0, 1, 0, 1])
+    scores = np.array([0.1, 0.8, 0.3, 0.9])
+    bands = _bands([(4, 0.525, 0.5)])
+    assert calibration_report(y.tolist(), scores.tolist(), bands) == calibration_report(
+        y, scores, bands
+    )
+
+
+def test_calibration_report_rejects_invalid_inputs():
+    bands = _bands([(2, 0.5, 0.5)])
+    with pytest.raises(ValueError, match="equally sized"):
+        calibration_report(np.array([0, 1]), np.array([0.2, 0.8]).reshape(-1, 1), bands)
+    with pytest.raises(ValueError, match="equally sized"):
+        calibration_report(np.array([0, 1]), np.array([0.2]), bands)
+    with pytest.raises(ValueError, match="finite scores"):
+        calibration_report(np.array([0, 1]), np.array([0.2, np.nan]), bands)
+    with pytest.raises(ValueError, match="binary labels"):
+        calibration_report(np.array([0, 2]), np.array([0.2, 0.8]), bands)
+
+
 @pytest.mark.parametrize("task", ["clasification", "Classification", "binary", "", None])
 def test_evaluator_rejects_an_unknown_task(task):
     with pytest.raises(ValueError, match="task must be one of"):
