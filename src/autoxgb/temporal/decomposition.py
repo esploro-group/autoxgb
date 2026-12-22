@@ -358,19 +358,15 @@ class TimeSeriesDecomposer:
         if was_array:
             data = pd.Series(data)
 
-        # Ensure lengths match
-        if len(data) != self._last_data_length:
-            # Try to use the available seasonal component
-            # by repeating or truncating as needed
-            if len(data) < len(self._last_seasonal):
-                seasonal = self._last_seasonal[: len(data)]
-            else:
-                # Repeat seasonal pattern
-                n_repeats = int(np.ceil(len(data) / len(self._last_seasonal)))
-                seasonal = pd.concat([self._last_seasonal] * n_repeats, ignore_index=True)
-                seasonal = seasonal[: len(data)]
+        # Take seasonal values by position so differing indices do not align to NaN.
+        seasonal_values = self._last_seasonal.to_numpy()
+        if len(data) < len(seasonal_values):
+            seasonal = seasonal_values[: len(data)]
+        elif len(data) > len(seasonal_values):
+            n_repeats = int(np.ceil(len(data) / len(seasonal_values)))
+            seasonal = np.tile(seasonal_values, n_repeats)[: len(data)]
         else:
-            seasonal = self._last_seasonal
+            seasonal = seasonal_values
 
         if self.model == "additive":
             # Reseasonalized = Deseasonalized + Seasonal

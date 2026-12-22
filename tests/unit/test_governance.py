@@ -149,6 +149,92 @@ def test_window_rejects_missing_or_unparseable_start_and_end():
     assert len(dev) == 1 and len(hold) == 1
 
 
+@pytest.mark.parametrize(
+    "dates, start, end, expected",
+    [
+        # Aware column (UTC) + naive start and end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Aware column (non-UTC) + naive start and end localized to column tz
+        (
+            pd.to_datetime(
+                ["2024-01-01 00:00", "2024-01-01 08:00", "2024-01-01 10:00", "2024-01-01 12:00"]
+            ).tz_localize("America/New_York"),
+            "2024-01-01 10:00",
+            "2024-01-01 11:00",
+            (2, 1),
+        ),
+        # Aware column (UTC) + aware start, naive end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03T00:00Z",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Aware column (non-UTC) + aware start, naive end that would appear earlier in UTC
+        (
+            pd.to_datetime(
+                ["2024-01-01 18:00", "2024-01-01 19:00", "2024-01-01 20:30", "2024-01-01 22:00"]
+            ).tz_localize("America/New_York"),
+            "2024-01-01 20:00-05:00",  # 2024-01-02 01:00 UTC
+            "2024-01-01 21:00",  # 2024-01-02 02:00 UTC in America/New_York
+            (2, 1),
+        ),
+    ],
+)
+def test_window_split_aligns_timezone_mismatches(dates, start, end, expected):
+    frame = pd.DataFrame({"t": dates, "y": [0, 1, 0, 1]})
+    dev, hold = OutOfTimeWindow("t", start, end).split(frame)
+    assert (len(dev), len(hold)) == expected
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        # Naive column + aware start (UTC) and naive end
+        ("2024-01-03T00:00Z", "2024-01-04"),
+        # Naive column + aware start and end with offset
+        ("2024-01-01 10:00+02:00", "2024-01-01 11:00+02:00"),
+        # Naive column + naive start, aware end
+        ("2024-01-03", "2024-01-04T00:00Z"),
+    ],
+)
+def test_window_split_rejects_aware_boundary_for_naive_column(start, end):
+    frame = pd.DataFrame(
+        {
+            "t": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"]),
+            "y": [0, 1, 0, 1],
+        }
+    )
+    with pytest.raises(GovernanceError) as err:
+        OutOfTimeWindow("t", start, end).split(frame)
+    assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+    assert "time zone" in err.value.message
+    assert "naive" in " ".join(err.value.next_actions)
+
+
+def test_window_split_rejects_end_before_start_after_alignment():
+    frame = pd.DataFrame(
+        {
+            "t": pd.to_datetime(
+                ["2024-01-01 18:00", "2024-01-01 19:00", "2024-01-01 20:30", "2024-01-01 22:00"]
+            ).tz_localize("America/New_York"),
+            "y": [0, 1, 0, 1],
+        }
+    )
+    # 2024-01-01 22:00-05:00 is after 2024-01-01 21:00 in America/New_York,
+    # even though 21:00 UTC would look earlier than 03:00 UTC on Jan 2.
+    window = OutOfTimeWindow("t", "2024-01-01 22:00-05:00", "2024-01-01 21:00")
+    with pytest.raises(GovernanceError) as err:
+        window.split(frame)
+    assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+    assert "is before its start" in err.value.message
+
+
 def test_sealed_holdout_blocks_until_a_single_unseal(tmp_path: Path):
     df = credit_frame(100)
     ledger = ExperimentLedger(tmp_path / "ledger.jsonl")
