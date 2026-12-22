@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `SHAPAnalyzer.get_feature_importance` averages over all classes of a multiclass model instead of reporting class 1 only (#505).
 - `setup_logger` closes the handlers it replaces, so an earlier log file is released when the logger is set up again (#504).
 - `WalkForwardValidator.cross_val_score` checks `scoring` before fitting any fold and rejects the bookkeeping columns `fold`, `train_size` and `test_size` (#493).
 - PerformanceMonitor regression metrics no longer crash when actual or predicted values arrive as plain Python lists instead of NumPy arrays (#351).

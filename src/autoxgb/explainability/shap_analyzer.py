@@ -42,6 +42,7 @@ class SHAPAnalyzer:
 
         self.explainer: Optional[Any] = None
         self.shap_values: Optional[np.ndarray] = None
+        self.class_shap_values: Optional[np.ndarray] = None
         self.base_values: Optional[np.ndarray] = None
         self.feature_names: Optional[list[str]] = None
         self.data: Optional[pd.DataFrame] = None
@@ -75,6 +76,10 @@ class SHAPAnalyzer:
         """
         Calculate SHAP values for given data.
 
+        For multiclass models (3D SHAP output), all classes are retained for
+        :meth:`get_feature_importance`, while the returned per-row values and
+        plots still use class 1.
+
         Args:
             X: Data to explain
 
@@ -93,12 +98,15 @@ class SHAPAnalyzer:
 
         # Extract values (handle both classification and regression)
         if len(shap_explanation.shape) == 3:
-            # Multi-output (e.g., binary classification with 2 classes)
-            # Use positive class (class 1) for binary classification
+            # Multi-output (binary with 2 classes or multiclass with >2 classes)
+            # Retain full 3D values for multiclass feature importance; per-row
+            # values and plots still use class 1.
+            self.class_shap_values = shap_explanation.values
             self.shap_values = shap_explanation.values[:, :, 1]
             self.base_values = shap_explanation.base_values[:, 1]
         else:
             # Single output (regression or already single class)
+            self.class_shap_values = None
             self.shap_values = shap_explanation.values
             self.base_values = shap_explanation.base_values
 
@@ -114,8 +122,11 @@ class SHAPAnalyzer:
         if self.shap_values is None:
             raise ValueError("No SHAP values calculated. Call explain() first.")
 
-        # Calculate mean absolute SHAP values
-        importance = np.abs(self.shap_values).mean(axis=0)
+        # Calculate mean absolute SHAP values (average over all classes for multiclass)
+        if self.class_shap_values is not None and self.class_shap_values.shape[2] > 2:
+            importance = np.abs(self.class_shap_values).mean(axis=(0, 2))
+        else:
+            importance = np.abs(self.shap_values).mean(axis=0)
 
         # Create DataFrame
         importance_df = pd.DataFrame({"feature": self.feature_names, "importance": importance})
