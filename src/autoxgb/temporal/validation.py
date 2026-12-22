@@ -11,6 +11,20 @@ from autoxgb.temporal.metrics import TemporalMetrics
 _FOLD_BOOKKEEPING_COLUMNS = frozenset({"fold", "train_size", "test_size"})
 
 
+_SCORING_METRICS = (
+    "mae",
+    "mse",
+    "rmse",
+    "r2",
+    "mape",
+    "smape",
+    "mase",
+    "rmsse",
+    "bias",
+    "interval_coverage",
+)
+
+
 class WalkForwardValidator:
     """Walk-forward (rolling) validation for time-series models.
 
@@ -243,6 +257,13 @@ class WalkForwardValidator:
         Returns:
             Array of scores for each fold
         """
+        if scoring in _FOLD_BOOKKEEPING_COLUMNS:
+            raise ValueError(f"'{scoring}' is a bookkeeping column, not a metric")
+        if scoring not in _SCORING_METRICS:
+            raise ValueError(
+                f"Metric '{scoring}' not available. Available: {', '.join(_SCORING_METRICS)}"
+            )
+
         results = self.validate(data, target_col, model, feature_cols, fit_params)
 
         fold_metrics = results["fold_metrics"]

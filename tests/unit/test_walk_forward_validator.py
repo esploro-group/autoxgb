@@ -348,6 +348,27 @@ class TestWalkForwardValidator:
             assert isinstance(scores, np.ndarray)
             assert len(scores) > 0
 
+    @pytest.mark.parametrize("scoring", ["fold", "train_size", "test_size", "mapee"])
+    def test_invalid_scoring_never_fits(self, scoring):
+        class CountingModel(LinearRegression):
+            fits = 0
+
+            def fit(self, X, y):
+                CountingModel.fits += 1
+                return super().fit(X, y)
+
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        with pytest.raises(ValueError, match=scoring):
+            validator.cross_val_score(data, "y", CountingModel(), scoring=scoring)
+        assert CountingModel.fits == 0
+
+    def test_rmse_per_fold(self):
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        scores = validator.cross_val_score(data, "y", LinearRegression(), scoring="rmse")
+        np.testing.assert_allclose(scores, np.zeros(4), atol=1e-10)
+
     def test_cross_val_score_invalid_metric_raises_error(self, simple_timeseries_data):
         """Test invalid metric raises error."""
         validator = WalkForwardValidator(initial_train_size=40)
