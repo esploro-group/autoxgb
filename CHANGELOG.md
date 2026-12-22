@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `TemplateRegistry.recommend_template()` applies both `domain` and `use_case` filters (case-insensitively) when both are provided, instead of ignoring `use_case` (#441).
 - `calibration_report()` validates `y_true` and `scores` through `_binary_inputs()` so column-vector scores, mismatched lengths, non-binary labels and non-finite scores raise `ValueError`, and Python list inputs work like arrays (#421).
 - `NotificationService` closes SMTP connections on success and failure, and applies a 10-second SMTP timeout (#445).
 - `HolidayCalendar.add_custom_event` treats a single date string, `date`, `datetime` or `Timestamp` as a one-item list instead of iterating over the characters of a string and reporting `Invalid date '2'` (#446).

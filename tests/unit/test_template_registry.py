@@ -106,6 +106,24 @@ def test_recommend_template():
     assert scores == sorted(scores, reverse=True)
 
 
+def test_recommend_template_combines_domain_and_use_case():
+    """Passing both domain and use_case filters by both (case-insensitively)."""
+    registry = get_registry()
+    data = pd.DataFrame({"a": [1]})
+
+    recs = registry.recommend_template(data, domain="finance", use_case="fraud_detection")
+    assert [r["template_name"] for r in recs] == ["finance_fraud_detection"]
+
+    recs_case = registry.recommend_template(data, domain="FINANCE", use_case="Fraud_Detection")
+    assert [r["template_name"] for r in recs_case] == ["finance_fraud_detection"]
+
+    assert registry.recommend_template(data, domain="finance", use_case="customer_churn") == []
+
+    only_use_case = registry.recommend_template(data, use_case="fraud_detection")
+    assert only_use_case
+    assert all(r["use_case"].lower() == "fraud_detection" for r in only_use_case)
+
+
 def test_generate_catalog():
     """Test catalog generation."""
     registry = get_registry()

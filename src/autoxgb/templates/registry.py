@@ -129,6 +129,9 @@ class TemplateRegistry:
     ) -> List[Dict[str, Any]]:
         """Recommend templates based on data and requirements.
 
+        When both ``domain`` and ``use_case`` are provided, both filters are
+        applied (case-insensitively).
+
         Args:
             data: Input DataFrame
             domain: Preferred domain (optional)
@@ -139,13 +142,14 @@ class TemplateRegistry:
         """
         recommendations = []
 
-        # Filter by domain/use_case if specified
+        # Filter by domain and/or use_case if specified (case-insensitive)
+        candidates = list(self._instances.values())
         if domain:
-            candidates = self.get_templates_by_domain(domain)
-        elif use_case:
-            candidates = self.get_templates_by_use_case(use_case)
-        else:
-            candidates = list(self._instances.values())
+            domain_lower = domain.lower()
+            candidates = [t for t in candidates if t.domain.lower() == domain_lower]
+        if use_case:
+            use_case_lower = use_case.lower()
+            candidates = [t for t in candidates if t.use_case.lower() == use_case_lower]
 
         # Score each template
         for template in candidates:
