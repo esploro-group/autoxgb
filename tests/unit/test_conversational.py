@@ -165,3 +165,25 @@ def test_empty_completion_does_not_look_like_a_local_answer(clients):
     with pytest.raises(ValueError, match="no text"):
         assistant.chat("help")
     assert assistant.context.conversation_history == []
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("forecast 30 days", {"horizon": 30}),
+        ("Forecast the next 30 days.", {"horizon": 30}),
+        ("Tune it with 50 trials", {"n_trials": 50}),
+        (
+            "Forecast 7 days, then tune with 50 trials",
+            {"horizon": 7, "n_trials": 50},
+        ),
+        ("I have 3 files", {}),
+    ],
+)
+def test_extract_parameters_reads_the_word_after_each_number(message, expected):
+    assert ConversationalAssistant()._extract_parameters(message) == expected
+
+
+def test_chat_uses_the_horizon_named_in_the_message():
+    response = ConversationalAssistant().chat("Train a forecast model for the next 14 days")
+    assert "14-step horizon" in response["message"]

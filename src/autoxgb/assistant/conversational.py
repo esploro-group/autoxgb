@@ -273,17 +273,16 @@ class ConversationalAssistant:
             if len(columns) >= 2:
                 params["timestamp"] = columns[1]
 
-        # Extract numbers (for horizon, steps, etc.)
-        numbers = re.findall(r"\b(\d+)\b", message)
-        if numbers:
-            # Common patterns: "30 days", "7 steps", "100 trials"
-            for i, num in enumerate(numbers):
-                if i < len(message.split()):
-                    next_word = message.split()[min(i + 1, len(message.split()) - 1)].lower()
-                    if next_word in ["day", "days", "step", "steps"]:
-                        params["horizon"] = int(num)
-                    elif next_word in ["trial", "trials", "iteration", "iterations"]:
-                        params["n_trials"] = int(num)
+        # Extract numbers (for horizon, steps, etc.): the unit is the word
+        # that follows each number, e.g. "30 days", "7 steps", "100 trials"
+        tokens = re.findall(r"[A-Za-z]+|\d+", message)
+        for i, token in enumerate(tokens):
+            if token.isdigit() and i + 1 < len(tokens):
+                next_word = tokens[i + 1].lower()
+                if next_word in ["day", "days", "step", "steps"]:
+                    params["horizon"] = int(token)
+                elif next_word in ["trial", "trials", "iteration", "iterations"]:
+                    params["n_trials"] = int(token)
 
         return params
 
