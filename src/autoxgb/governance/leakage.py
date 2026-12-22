@@ -236,6 +236,20 @@ def check_leakage(
             code="COLUMN_NOT_FOUND",
             details={"column": time_column},
         )
+    if isinstance(id_columns, str):
+        raise GovernanceError(
+            f"id_columns must be a sequence of column names, not a string; "
+            f"pass [{id_columns!r}] instead",
+            code="INVALID_ARGUMENT",
+            details={"id_columns": id_columns},
+        )
+    if not (0 < proxy_warning <= proxy_error <= 1):
+        raise GovernanceError(
+            f"proxy thresholds must satisfy 0 < proxy_warning <= proxy_error <= 1 "
+            f"(got proxy_warning={proxy_warning}, proxy_error={proxy_error})",
+            code="INVALID_ARGUMENT",
+            details={"proxy_warning": proxy_warning, "proxy_error": proxy_error},
+        )
 
     y = frame[target]
     n = len(frame)
