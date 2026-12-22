@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `autoxgb.narrative.generator` imports on its own again: `LOWER_IS_BETTER_METRICS` now lives in a dependency-free `autoxgb._metric_direction` module (still re-exported from `autoxgb.mlops.performance_monitor`), which breaks the import cycle through `autoxgb.mlops.notifications`.
 - `LLMNarrativeGenerator` comparisons (`_generate_comparison()` and `generate_retraining_summary()`) now reuse `LOWER_IS_BETTER_METRICS` (including `log_loss`) and report unchanged metrics (`change == 0`) as unchanged instead of declined (#432).
 - `DatasetDiagnostics` rejects frames with no rows or no columns instead of reporting a NaN duplicate rate and a misleading quality score, and `Workspace.profile_dataset` reports such a file as a `WorkspaceError` (#422).
 - `BiasAnalyzer` rejects any `task_type` other than `"classification"` or `"regression"` (including typos and non-strings) with `ValueError`, and `analyze()` uses an explicit `"regression"` branch (#419).

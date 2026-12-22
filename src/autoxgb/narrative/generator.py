@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
-from autoxgb.mlops.performance_monitor import LOWER_IS_BETTER_METRICS
+from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS
 
 
 class LLMNarrativeGenerator:
