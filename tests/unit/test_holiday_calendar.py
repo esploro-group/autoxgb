@@ -136,6 +136,22 @@ class TestHolidayCalendar:
 
         assert calendar.custom_events["promo"] == {date(2024, 11, 29)}
 
+    @pytest.mark.parametrize(
+        "single_date",
+        [
+            "2024-11-29",
+            date(2024, 11, 29),
+            datetime(2024, 11, 29, 13),
+            pd.Timestamp("2024-11-29T18:15:00"),
+        ],
+    )
+    def test_add_custom_event_single_date_is_one_item_list(self, single_date):
+        calendar = HolidayCalendar(years=[2024])
+        calendar.add_custom_event("Black Friday", single_date)
+
+        assert calendar.custom_events["Black Friday"] == {date(2024, 11, 29)}
+        assert calendar.is_custom_event("2024-11-29")
+
     @pytest.mark.parametrize("as_series", [False, True], ids=["index", "series"])
     def test_monthly_period_inputs_match_timestamps(self, as_series):
         calendar = HolidayCalendar(country="US", years=[2024])
