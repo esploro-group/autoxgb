@@ -50,14 +50,14 @@ class SeasonalityDetector:
 
     def detect(
         self,
-        data: Union[pd.Series, np.ndarray],
+        data: Union[pd.Series, np.ndarray, List[float]],
         timestamp: Optional[pd.Series] = None,
         method: str = "auto",
     ) -> Dict[str, Any]:
         """Detect seasonality in data.
 
         Args:
-            data: Time-series data
+            data: Time-series data, as a pandas Series, NumPy array or list of floats
             timestamp: Optional timestamps for frequency inference
             method: Detection method ('auto', 'fft', 'acf')
 
@@ -74,8 +74,7 @@ class SeasonalityDetector:
         if method not in valid_methods:
             raise ValueError(f"method must be one of {valid_methods}, got '{method}'")
 
-        if isinstance(data, pd.Series):
-            data = cast(np.ndarray, data.values)
+        data = np.asarray(data.values if isinstance(data, pd.Series) else data, dtype=float)
 
         # Dropping interior gaps would shorten the periods measured by FFT and ACF.
         if np.isnan(data).any():

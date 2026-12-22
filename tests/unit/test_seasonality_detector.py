@@ -286,6 +286,19 @@ class TestSeasonalityDetector:
         assert result["has_seasonality"] is True
         assert isinstance(result["dominant_period"], int)
 
+    @pytest.mark.parametrize("method", ["auto", "fft", "acf"])
+    def test_python_list_input_matches_numpy_array(self, method):
+        """Test that a plain Python list gives the same result as the same NumPy array."""
+        values = [float(np.sin(2 * np.pi * i / 7) * 10 + (i % 7)) for i in range(70)]
+
+        detector = SeasonalityDetector()
+        from_list = detector.detect(values, method=method)
+        from_array = detector.detect(np.array(values), method=method)
+
+        assert from_list["dominant_period"] == from_array["dominant_period"]
+        assert from_list["has_seasonality"] == from_array["has_seasonality"]
+        assert from_list["seasonality_type"] == from_array["seasonality_type"]
+
     def test_short_series_handling(self):
         """Test handling of short time-series."""
         short_series = pd.Series(np.random.randn(20))
