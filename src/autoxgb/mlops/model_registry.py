@@ -38,6 +38,9 @@ class ModelRegistry:
         registry_dir: Directory to store registry data
         model_name: Name of the model
 
+    Raises:
+        ValueError: If ``model_name`` is not a single non-empty folder name.
+
     Example:
         >>> registry = ModelRegistry(registry_dir="./model_registry", model_name="churn_model")
         >>> version = registry.register_model(
@@ -53,6 +56,15 @@ class ModelRegistry:
         registry_dir: Union[str, Path],
         model_name: str,
     ):
+        if (
+            not isinstance(model_name, str)
+            or not model_name
+            or model_name in {".", ".."}
+            or "/" in model_name
+            or "\\" in model_name
+        ):
+            raise ValueError(f"model_name must be a single folder name, got {model_name!r}")
+
         self.registry_dir = Path(registry_dir)
         self.model_name = model_name
         self.model_dir = self.registry_dir / model_name
