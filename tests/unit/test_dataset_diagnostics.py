@@ -1,5 +1,7 @@
 """Unit tests for DatasetDiagnostics."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -295,3 +297,20 @@ def test_target_correlations_ranked_by_magnitude():
     assert target_corr[0]["correlation"] < 0
     assert target_corr[1]["feature"] == "weak_positive"
     assert target_corr[1]["correlation"] > 0
+
+
+def test_analyze_result_is_json_serializable_with_duplicates():
+    df = pd.DataFrame(
+        {
+            "num": [1.0, 2.0, 2.0, 3.0],
+            "cat": ["a", "b", "b", "c"],
+        }
+    )
+
+    result = DatasetDiagnostics(df).analyze()
+
+    assert type(result["basic_info"]["duplicates"]) is int
+    assert result["basic_info"]["duplicates"] == 1
+    assert type(result["basic_info"]["duplicate_percentage"]) is float
+    assert result["basic_info"]["duplicate_percentage"] == pytest.approx(25.0)
+    json.dumps(result)

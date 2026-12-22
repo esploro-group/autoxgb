@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `DatasetDiagnostics._analyze_basic_info()` returns `duplicates` as a plain Python `int` and `duplicate_percentage` as a plain Python `float`, so `DatasetDiagnostics.analyze()` results with duplicate rows can be serialized with `json.dumps()` (#455).
 - `DomainTemplate.save_report()` and `TemplateRegistry.save_catalog()` create missing parent directories before writing the output file (#444).
 - `TemplateRegistry.recommend_template()` applies both `domain` and `use_case` filters (case-insensitively) when both are provided, instead of ignoring `use_case` (#441).
 - `calibration_report()` validates `y_true` and `scores` through `_binary_inputs()` so column-vector scores, mismatched lengths, non-binary labels and non-finite scores raise `ValueError`, and Python list inputs work like arrays (#421).
