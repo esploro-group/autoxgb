@@ -186,6 +186,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - check_leakage rejects a single string for id_columns and proxy thresholds outside 0 < proxy_warning <= proxy_error <= 1, instead of flagging the declared ID column or silently skipping proxy checks (#478).
+- AutoEncoder rejects a max_categories that is not an integer >= 1 instead of failing during fit or silently target encoding every categorical column.
 - Store feature ranges as Python floats so scaling suggestions for integer columns can be saved as JSON (#471).
 - HyperparameterOptimizer rejects an n_trials that is not a positive integer when it is created, matching AutoXGBTrainer, instead of failing after the study with "No trials are completed yet".
 - `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
