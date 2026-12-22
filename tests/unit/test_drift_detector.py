@@ -1,5 +1,7 @@
 """Unit tests for DriftDetector."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -583,3 +585,29 @@ def test_boolean_column_without_change_reports_no_drift():
 
     report = detector.detect_drift(pd.DataFrame({"is_member": [False] * 100}))
     assert report["drifted_features"] == []
+
+
+@pytest.mark.parametrize("numerical_method", ["ks", "wasserstein"])
+@pytest.mark.parametrize("categorical_method", ["chi2", "psi"])
+@pytest.mark.parametrize("drifted", [False, True])
+def test_feature_drift_flags_are_plain_python_bool_and_json_serializable(
+    sample_data, numerical_method, categorical_method, drifted
+):
+    """Per-feature drift_detected flags must be plain bool so results serialize to JSON (#470)."""
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        numerical_method=numerical_method,
+        categorical_method=categorical_method,
+    )
+
+    new_data = sample_data.copy()
+    if drifted:
+        new_data["numerical_1"] = new_data["numerical_1"] + 5
+        new_data["categorical_1"] = "A"
+
+    result = detector.detect_drift(new_data=new_data)
+
+    for col, entry in result["feature_drift"].items():
+        assert type(entry["drift_detected"]) is bool, col
+    serialized = json.dumps(result["feature_drift"])
+    assert json.loads(serialized) == result["feature_drift"]

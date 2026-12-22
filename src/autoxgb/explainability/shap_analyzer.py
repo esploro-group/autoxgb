@@ -247,7 +247,7 @@ class SHAPAnalyzer:
 
         # Generate text report
         report_path = output_dir / "shap_report.txt"
-        with open(report_path, "w") as f:
+        with open(report_path, "w", encoding="utf-8") as f:
             f.write("=" * 60 + "\n")
             f.write("SHAP Analysis Report\n")
             f.write("=" * 60 + "\n\n")
