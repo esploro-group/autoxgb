@@ -179,7 +179,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `TemporalMetrics.calculate_all` raises `ValueError` when only one interval bound is given, instead of silently leaving out `interval_coverage` (#394).
-- `SchemaValidator.infer_schema` accepts DataFrames with non-string column names (for example integer columns from a NumPy array) instead of failing with a pydantic `ValidationError`.
+- `SchemaValidator.infer_schema` accepts DataFrames with non-string column names (for example integer columns from a NumPy array) instead of failing with a pydantic `ValidationError` (#398).
 - `gap` rejects `True` and `False` instead of treating them as gaps of 1 and 0 rows, matching how `n_splits` and `test_size` handle booleans.
 - `SeasonalityDetector.detect` accepts a plain Python list instead of failing with `AttributeError` (#391).
 - `HolidayCalendar(include_custom=False)` never adds the `is_custom_event`
