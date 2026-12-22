@@ -185,7 +185,6 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
-- `TemporalForecaster` rejects `quantiles` that are not two increasing values between 0 and 1 when it is created, instead of failing inside `fit` with an `IndexError` or `XGBoostError` (#488).
 - Reject an unknown `status` in `NotificationService.send_retraining_notification` instead of reporting it as a failed retrain (#464).
 - check_leakage rejects a single string for id_columns and proxy thresholds outside 0 < proxy_warning <= proxy_error <= 1, instead of flagging the declared ID column or silently skipping proxy checks (#478).
 - AutoEncoder rejects a max_categories that is not an integer >= 1 instead of failing during fit or silently target encoding every categorical column.
@@ -194,6 +193,7 @@ package and the command stay `autoxgb`.
 - HyperparameterOptimizer rejects an n_trials that is not a positive integer when it is created, matching AutoXGBTrainer, instead of failing after the study with "No trials are completed yet".
 - `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
 - Return plain Python booleans for per-feature `drift_detected` in `DriftDetector.detect_drift`, so the result can be saved as JSON (#470).
+- `TemporalForecaster` rejects `quantiles` that are not two increasing values between 0 and 1 when it is created, instead of failing inside `fit` with an `IndexError` or `XGBoostError` (#488).
 - Return a NumPy array from `TimeSeriesDecomposer.get_deseasonalized` for array input, matching `deseasonalize` (#465).
 - Write reports and template catalogues as UTF-8 so symbols such as ✅ save on Windows (#443).
 - Reject a `lookback_periods` below 1 in `PerformanceMonitor.is_degraded`; `0` used to check the whole history (#463).
