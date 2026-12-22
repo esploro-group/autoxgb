@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- PerformanceMonitor regression metrics no longer crash when actual or predicted values arrive as plain Python lists instead of NumPy arrays (#351).
 - `TemporalMetrics` raises `ValueError` for missing or infinite values in `y_true`, `y_pred`, `y_train` or interval bounds instead of returning `nan` or counting the row as outside the interval (#487).
 - Reject empty or path-like `model_name` values in `ModelRegistry`, so a registry can no longer be written outside `registry_dir` (#473).
 - Reject an unknown `status` in `NotificationService.send_retraining_notification` instead of reporting it as a failed retrain (#464).
@@ -462,7 +463,6 @@ package and the command stay `autoxgb`.
 - **Categorical chi-square drift detection missed shifts when sample sizes differed** (#28).
   It now compares unequal sample sizes instead of silently reporting no drift.
 - `HolidayCalendar._days_since_last_holiday` now measures from the most recent past holiday instead of the earliest one, so `days_since_last_holiday` is correct for calendars with several holidays (#162).
-- PerformanceMonitor regression metrics no longer crash when actual or predicted values arrive as plain Python lists instead of NumPy arrays.
 
 ### Changed
 - Upgrade xgboost, scikit-learn, numpy, typer, scipy and related minor releases; fix the type errors they exposed (#305).
