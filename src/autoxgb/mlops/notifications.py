@@ -180,7 +180,13 @@ class NotificationService:
 
         Returns:
             Dictionary of channel: success status
+
+        Raises:
+            ValueError: If ``status`` is not "success" or "failed".
         """
+        if status not in ("success", "failed"):
+            raise ValueError(f"status must be 'success' or 'failed', got {status!r}")
+
         if timestamp is None:
             timestamp = datetime.now()
 

@@ -72,6 +72,24 @@ def test_retraining_notification_with_zero_duration_shows_duration(tmp_path):
     assert "Duration: 0.0s" in notifier.notification_history[-1]["message"]
 
 
+@pytest.mark.parametrize("status", ["succeeded", "Success", "", None])
+def test_retraining_notification_rejects_unknown_status(tmp_path, status):
+    notifier = _file_notifier(tmp_path)
+
+    with pytest.raises(ValueError, match="'success' or 'failed'"):
+        notifier.send_retraining_notification(status)
+
+    assert notifier.notification_history == []
+
+
+@pytest.mark.parametrize(("status", "severity"), [("success", "info"), ("failed", "error")])
+def test_retraining_notification_severity_follows_status(tmp_path, status, severity):
+    notifier = _file_notifier(tmp_path)
+
+    assert notifier.send_retraining_notification(status) == {"file": True}
+    assert notifier.notification_history[-1]["severity"] == severity
+
+
 @pytest.mark.parametrize("failing_step", ["starttls", "login", "send_message", None])
 def test_email_connection_is_closed(failing_step):
     notifier = NotificationService(
