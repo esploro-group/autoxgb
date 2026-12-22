@@ -6,6 +6,19 @@ import pandas as pd
 from autoxgb.assistant.suggestions import Suggestion, SuggestionsEngine
 
 
+def test_analyze_handles_pandas_string_dtype():
+    df = pd.DataFrame(
+        {
+            "city": pd.Series(["a", "b", "c"] * 10, dtype="string"),
+            "amt": pd.Series(["1", "2", "3"] * 10, dtype="string"),
+        }
+    )
+    string_ids = [s.id for s in SuggestionsEngine().analyze(df)]
+    object_ids = [s.id for s in SuggestionsEngine().analyze(df.astype(object))]
+    assert string_ids == ["dtype_amt", "encoding_city", "encoding_amt"]
+    assert string_ids == object_ids
+
+
 def test_analyze_handles_integer_column_names():
     df = pd.DataFrame(np.arange(30.0).reshape(10, 3))
     suggestions = SuggestionsEngine().analyze(df)

@@ -4,6 +4,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
+from autoxgb.mlops.performance_monitor import LOWER_IS_BETTER_METRICS
+
 
 class LLMNarrativeGenerator:
     """Generate natural language narratives for ML model insights.
@@ -236,11 +238,14 @@ class LLMNarrativeGenerator:
                 change_pct = (change / baseline_value * 100) if baseline_value != 0 else 0
 
                 # Determine if improvement (depends on metric)
-                is_improvement = False
-                if metric in ["mae", "rmse", "mse", "mape"]:
-                    is_improvement = change < 0  # Lower is better
-                else:
-                    is_improvement = change > 0  # Higher is better
+                if change == 0:
+                    narrative += (
+                        f"➖ **{metric.upper()}** remained unchanged "
+                        f"(from {baseline_value:.3f} to {value:.3f})\n"
+                    )
+                    continue
+
+                is_improvement = change < 0 if metric in LOWER_IS_BETTER_METRICS else change > 0
 
                 direction = "improved" if is_improvement else "declined"
                 emoji = "✅" if is_improvement else "⚠️"
@@ -380,6 +385,7 @@ class LLMNarrativeGenerator:
         # Compare metrics
         improvements = []
         declines = []
+        unchanged = []
 
         for metric, new_value in new_metrics.items():
             if metric in old_metrics:
@@ -387,14 +393,14 @@ class LLMNarrativeGenerator:
                 change = new_value - old_value
                 change_pct = (change / old_value * 100) if old_value != 0 else 0
 
-                # Determine if improvement
-                is_improvement = False
-                if metric in ["mae", "rmse", "mse", "mape"]:
-                    is_improvement = change < 0
-                else:
-                    is_improvement = change > 0
-
                 item = f"**{metric}**: {old_value:.3f} → {new_value:.3f} ({abs(change_pct):.1f}%)"
+
+                if change == 0:
+                    unchanged.append(item)
+                    continue
+
+                # Determine if improvement
+                is_improvement = change < 0 if metric in LOWER_IS_BETTER_METRICS else change > 0
 
                 if is_improvement:
                     improvements.append(item)
@@ -404,6 +410,12 @@ class LLMNarrativeGenerator:
         if improvements:
             narrative += "#### ✅ Improvements\n\n"
             for item in improvements:
+                narrative += f"- {item}\n"
+            narrative += "\n"
+
+        if unchanged:
+            narrative += "#### ➖ Unchanged\n\n"
+            for item in unchanged:
                 narrative += f"- {item}\n"
             narrative += "\n"
 
