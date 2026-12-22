@@ -22,6 +22,8 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+
+- `SeasonalityDetector.get_seasonal_periods("B")` returns business-day periods `[5, 21, 252]`.
 - `score_forecasts` and `compare_forecasts` in `autoxgb.validation.forecast_scoring` score externally supplied binary probabilities (Brier with Murphy decomposition, log loss with a documented clipping epsilon and a count of clipped forecasts, Wilson-interval calibration bins, optional groups) and compare two forecasts with paired bootstrap intervals (#380).
 - `calibration_report` returns expected and maximum calibration error (`ece`, `mce`), and the model card shows them next to the Brier score (#379).
 - Write canonical model artefact manifests and add read-only `autoxgb verify-artefact` (#373).
