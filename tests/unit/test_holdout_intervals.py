@@ -66,6 +66,32 @@ def test_rejects_inconsistent_periods(period):
         bootstrap_holdout_intervals(labels, labels, periods=np.asarray(period))
 
 
+@pytest.mark.parametrize("n_resamples", [500.0, 150.5, "500", True])
+def test_rejects_non_integer_n_resamples(n_resamples):
+    labels = np.tile([0, 1], 20)
+    with pytest.raises(ValueError, match="n_resamples must be an integer >= 100"):
+        bootstrap_holdout_intervals(labels, labels, n_resamples=n_resamples)
+
+
+@pytest.mark.parametrize("seed", [1.5, "3", True])
+def test_rejects_non_integer_seed(seed):
+    labels = np.tile([0, 1], 20)
+    with pytest.raises(ValueError, match="seed must be an integer"):
+        bootstrap_holdout_intervals(labels, labels, n_resamples=100, seed=seed)
+
+
+def test_numpy_integer_arguments_are_json_serializable():
+    labels = np.tile([0, 1], 20)
+    result = bootstrap_holdout_intervals(
+        labels, labels, n_resamples=np.int64(100), seed=np.int64(3)
+    )
+    assert type(result["n_resamples"]) is int
+    assert type(result["seed"]) is int
+    assert result["n_resamples"] == 100
+    assert result["seed"] == 3
+    assert json.loads(json.dumps(result, allow_nan=False)) == result
+
+
 def test_cutoffs_are_recomputed_after_original_leaders_are_excluded(monkeypatch):
     labels = np.zeros(40, dtype=int)
     labels[4:16] = 1

@@ -79,6 +79,18 @@ class TestSeasonalityDetector:
         with pytest.raises(ValueError, match="max_period must be an integer >= min_period"):
             SeasonalityDetector(min_period=30, max_period=5)
 
+    @pytest.mark.parametrize("significance_level", [0, 1, -0.1, 5, float("nan"), True])
+    def test_invalid_significance_level_raises_error(self, significance_level):
+        with pytest.raises(
+            ValueError, match="significance_level must be a finite number between 0 and 1"
+        ):
+            SeasonalityDetector(significance_level=significance_level)
+
+    @pytest.mark.parametrize("significance_level", [0.01, 0.05])
+    def test_valid_significance_level_is_accepted(self, significance_level):
+        detector = SeasonalityDetector(significance_level=significance_level)
+        assert detector.significance_level == significance_level
+
     def test_equal_period_bounds_and_numpy_integers(self):
         detector = SeasonalityDetector(min_period=np.int64(1), max_period=np.int64(1))
         assert detector.min_period == detector.max_period == 1
@@ -286,6 +298,19 @@ class TestSeasonalityDetector:
         assert result["has_seasonality"] is True
         assert isinstance(result["dominant_period"], int)
 
+    @pytest.mark.parametrize("method", ["auto", "fft", "acf"])
+    def test_python_list_input_matches_numpy_array(self, method):
+        """Test that a plain Python list gives the same result as the same NumPy array."""
+        values = [float(np.sin(2 * np.pi * i / 7) * 10 + (i % 7)) for i in range(70)]
+
+        detector = SeasonalityDetector()
+        from_list = detector.detect(values, method=method)
+        from_array = detector.detect(np.array(values), method=method)
+
+        assert from_list["dominant_period"] == from_array["dominant_period"]
+        assert from_list["has_seasonality"] == from_array["has_seasonality"]
+        assert from_list["seasonality_type"] == from_array["seasonality_type"]
+
     def test_short_series_handling(self):
         """Test handling of short time-series."""
         short_series = pd.Series(np.random.randn(20))
@@ -417,6 +442,8 @@ class TestSeasonalityDetector:
         ("h", [24, 24 * 7, 24 * 30]),
         ("H", [24, 24 * 7, 24 * 30]),
         ("D", [7, 30, 365]),
+        ("B", [5, 21, 252]),
+        ("2B", [5, 21, 252]),
         ("W", [4, 13, 52]),
         ("W-SUN", [4, 13, 52]),
         ("ME", [3, 6, 12]),

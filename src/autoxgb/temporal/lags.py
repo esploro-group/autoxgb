@@ -15,10 +15,16 @@ class AutoLagSelector:
 
     Args:
         max_lags: Maximum number of lags to consider
-        selection_method: Method for lag selection ('auto', 'acf', 'pacf', 'both')
+        method: Method for lag selection ('auto', 'acf', 'pacf', 'both')
         significance_level: Significance level for statistical tests
-        min_lags: Minimum number of lags to include
+        min_lags: Minimum number of lags to include. It is capped at ``max_lags``, so
+            ``AutoLagSelector(max_lags=3, min_lags=10)`` is accepted and selects at most
+            3 filler lags
         seasonal_period: Seasonal period (e.g., 7 for weekly, 12 for monthly)
+        include_seasonal_lags: Whether to add multiples of ``seasonal_period`` (up to
+            three, within ``max_lags``) to the selected lags. It only has an effect when
+            ``method="auto"``; the 'acf', 'pacf' and 'both' methods never add seasonal
+            lags. Series shorter than 15 points use a fixed fallback that ignores it
 
     Example:
         >>> selector = AutoLagSelector(max_lags=30, seasonal_period=7)

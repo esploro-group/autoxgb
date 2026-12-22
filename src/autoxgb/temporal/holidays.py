@@ -23,7 +23,9 @@ class HolidayCalendar:
     Args:
         country: Country code (e.g., 'US', 'UK', 'CA')
         years: List of years to include holidays for
-        include_custom: Whether to include custom events
+        include_custom: If True, always add the ``is_custom_event`` column
+            (all False when no custom events exist). If False, never add it,
+            whatever custom events have been added.
 
     Raises:
         ValueError: If the country is not supported, or if the optional
@@ -242,8 +244,8 @@ class HolidayCalendar:
         is_holiday_list = [bool(self.is_holiday(d)) for d in dates]
         features[f"{prefix}is_holiday"] = pd.Series(is_holiday_list, dtype=object)
 
-        # Custom event indicator - include if custom events exist or include_custom is True
-        if self.include_custom or len(self.custom_events) > 0:
+        # Custom event indicator - controlled solely by include_custom
+        if self.include_custom:
             is_custom_list = [bool(self.is_custom_event(d)) for d in dates]
             features[f"{prefix}is_custom_event"] = pd.Series(is_custom_list, dtype=object)
 

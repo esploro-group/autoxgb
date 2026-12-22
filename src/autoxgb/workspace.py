@@ -120,6 +120,8 @@ class Workspace:
         df = self.load_data(path)
         if target is not None and target not in df.columns:
             raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
+        if df.empty:
+            raise WorkspaceError(f"Dataset {path} has no rows or no columns; nothing to profile")
         diag = DatasetDiagnostics(df, target_column=target).analyze()
 
         columns = []

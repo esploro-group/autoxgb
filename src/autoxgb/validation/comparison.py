@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -90,6 +90,15 @@ def _placements(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     )
 
 
+def _bootstrap_counts(n: int, block: int) -> Iterator[np.ndarray]:
+    """Draw shared row multiplicities for paired circular block resampling."""
+    rng = np.random.default_rng(115)
+    for _ in range(1000):
+        starts = rng.integers(n, size=(n + block - 1) // block)
+        sample = (starts[:, None] + np.arange(block)).ravel()[:n] % n
+        yield np.bincount(sample, minlength=n)
+
+
 def _paired_intervals(
     y: np.ndarray, a: np.ndarray, b: np.ndarray, times: np.ndarray | None
 ) -> dict[str, Any]:
@@ -124,7 +133,6 @@ def _paired_intervals(
     if n < 2:
         raise ValueError("A block comparison needs at least two distinct holdout times")
     block = round(n ** (1 / 3))
-    rng = np.random.default_rng(115)
     ranks = [np.unique(scores, return_inverse=True)[1] for scores in (a, b)]
 
     def weighted_auc(rank: np.ndarray, weights: np.ndarray) -> float:
@@ -135,10 +143,8 @@ def _paired_intervals(
         return float(wins / (positives.sum() * negatives.sum()))
 
     auc_draws, brier_draws = [], []
-    for _ in range(1000):
-        starts = rng.integers(n, size=(n + block - 1) // block)
-        sample = (starts[:, None] + np.arange(block)).ravel()[:n] % n
-        weights = np.bincount(sample, minlength=n)[group]
+    for counts in _bootstrap_counts(n, block):
+        weights = counts[group]
         brier_draws.append(np.average(losses, weights=weights))
         if 0 < weights @ y < weights.sum():
             auc_draws.append(weighted_auc(ranks[1], weights) - weighted_auc(ranks[0], weights))

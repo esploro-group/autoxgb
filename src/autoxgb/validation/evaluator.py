@@ -125,6 +125,9 @@ def calibration_report(y_true: np.ndarray, scores: np.ndarray, bands: pd.DataFra
     }
 
 
+_TASKS = ("classification", "regression", "auto")
+
+
 class ModelEvaluator:
     """
     Comprehensive model evaluation with task-specific metrics.
@@ -142,12 +145,19 @@ class ModelEvaluator:
 
         Args:
             task: Task type ('classification', 'regression', or 'auto')
+
+        Raises:
+            ValueError: If ``task`` is not one of those three values. Anything
+                else used to be scored silently as regression.
         """
+        if task not in _TASKS:
+            raise ValueError(f"task must be one of {', '.join(map(repr, _TASKS))}; got {task!r}")
         self.task = task
         self.metrics: Optional[Dict[str, float]] = None
 
     def _detect_task(self, y_true: np.ndarray) -> str:
         """Detect whether task is classification or regression."""
+        y_true = np.asarray(y_true)
         unique_values = np.unique(y_true)
         if unique_values.size and isinstance(unique_values[0], str):
             return "classification"

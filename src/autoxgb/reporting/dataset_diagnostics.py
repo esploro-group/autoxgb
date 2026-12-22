@@ -41,6 +41,8 @@ class DatasetDiagnostics:
         data: pd.DataFrame,
         target_column: Optional[str] = None,
     ):
+        if data.empty:
+            raise ValueError("DatasetDiagnostics requires at least one row and one column")
         self.data = data.copy()
         self.target_column = target_column
         self.analysis_results: Dict[str, Any] = {}

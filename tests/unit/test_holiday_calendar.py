@@ -204,6 +204,21 @@ class TestHolidayCalendar:
         assert features["is_custom_event"].iloc[0] is False
         assert features["is_custom_event"].iloc[2] is False
 
+    def test_include_custom_false_omits_column_even_with_custom_events(self):
+        """include_custom=False must omit is_custom_event even after adding events."""
+        calendar = HolidayCalendar(country="US", years=[2024], include_custom=False)
+        dates = pd.date_range("2024-02-28", periods=4, freq="D")
+
+        before = calendar.generate_features(dates)
+        assert "is_custom_event" not in before.columns
+
+        calendar.add_custom_event("promo", ["2024-03-01"])
+        assert calendar.is_custom_event("2024-03-01") is True
+
+        after = calendar.generate_features(dates)
+        assert "is_custom_event" not in after.columns
+        assert list(after.columns) == list(before.columns)
+
     def test_days_to_next_holiday(self):
         """Test days_to_next_holiday calculation."""
         calendar = HolidayCalendar(country="US", years=[2024])
@@ -360,8 +375,8 @@ class TestHolidayCalendar:
         dates = pd.date_range("2024-06-14", "2024-06-16", freq="D")
         features = calendar.generate_features(dates)
 
-        # Custom event feature should still be present
-        assert "is_custom_event" in features.columns
+        # Custom event feature must be omitted when include_custom=False
+        assert "is_custom_event" not in features.columns
 
     def test_year_boundary_handling(self):
         """Test holiday detection across year boundaries."""

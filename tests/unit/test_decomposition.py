@@ -269,6 +269,78 @@ class TestTimeSeriesDecomposer:
                 atol=1.0,
             )
 
+    @pytest.mark.parametrize("model", ["additive", "multiplicative"])
+    def test_reseasonalize_with_later_date_index(self, model):
+        """reseasonalize aligns by position when indices differ (#389)."""
+        t = np.arange(28)
+        values = (100 + t) * (1 + 0.1 * np.sin(2 * np.pi * t / 7))
+        train = pd.Series(values, index=pd.date_range("2024-01-01", periods=len(t), freq="D"))
+
+        decomposer = TimeSeriesDecomposer(method="STL", period=7, model=model)
+        components = decomposer.decompose(train)
+        seasonal = components["seasonal"].to_numpy()
+
+        future_index = pd.date_range("2024-03-01", periods=len(t), freq="D")
+        future = pd.Series(np.full(len(t), 120.0), index=future_index)
+
+        result = decomposer.reseasonalize(future)
+
+        assert isinstance(result, pd.Series)
+        assert len(result) == len(future)
+        pd.testing.assert_index_equal(result.index, future.index)
+        assert not result.isna().any()
+        expected = (
+            future.to_numpy() + seasonal if model == "additive" else future.to_numpy() * seasonal
+        )
+        np.testing.assert_allclose(result.to_numpy(), expected)
+
+    @pytest.mark.parametrize("model", ["additive", "multiplicative"])
+    def test_reseasonalize_date_index_with_array_input(self, model):
+        """reseasonalize returns an ndarray when given an array after a dated decompose (#389)."""
+        t = np.arange(28)
+        values = (100 + t) * (1 + 0.1 * np.sin(2 * np.pi * t / 7))
+        train = pd.Series(values, index=pd.date_range("2024-01-01", periods=len(t), freq="D"))
+
+        decomposer = TimeSeriesDecomposer(method="STL", period=7, model=model)
+        components = decomposer.decompose(train)
+        seasonal = components["seasonal"].to_numpy()
+
+        arr = np.full(len(t), 120.0)
+        result = decomposer.reseasonalize(arr)
+
+        assert isinstance(result, np.ndarray)
+        assert len(result) == len(arr)
+        assert not np.isnan(result).any()
+        expected = arr + seasonal if model == "additive" else arr * seasonal
+        np.testing.assert_allclose(result, expected)
+
+    @pytest.mark.parametrize("model", ["additive", "multiplicative"])
+    def test_reseasonalize_longer_input_repeats_by_position(self, model):
+        """reseasonalize repeats the stored seasonal pattern by position for longer inputs (#389)."""
+        t = np.arange(28)
+        values = (100 + t) * (1 + 0.1 * np.sin(2 * np.pi * t / 7))
+        train = pd.Series(values, index=pd.date_range("2024-01-01", periods=len(t), freq="D"))
+
+        decomposer = TimeSeriesDecomposer(method="STL", period=7, model=model)
+        components = decomposer.decompose(train)
+        seasonal = components["seasonal"].to_numpy()
+
+        future_len = 38  # 10 rows longer than the 28-row decomposed series
+        future_index = pd.date_range("2024-03-01", periods=future_len, freq="D")
+        future = pd.Series(np.full(future_len, 120.0), index=future_index)
+
+        result = decomposer.reseasonalize(future)
+
+        assert isinstance(result, pd.Series)
+        assert len(result) == future_len
+        pd.testing.assert_index_equal(result.index, future.index)
+        assert not result.isna().any()
+        repeated = np.tile(seasonal, 2)[:future_len]
+        expected = (
+            future.to_numpy() + repeated if model == "additive" else future.to_numpy() * repeated
+        )
+        np.testing.assert_allclose(result.to_numpy(), expected)
+
     def test_numpy_array_input(self):
         """Test with numpy array input."""
         np.random.seed(42)

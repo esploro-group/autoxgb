@@ -278,7 +278,16 @@ class TemporalMetrics:
 
         Returns:
             Dictionary of all metrics
+
+        Raises:
+            ValueError: If exactly one prediction interval bound is provided.
         """
+        if (lower_bound is None) != (upper_bound is None):
+            missing = "lower_bound" if lower_bound is None else "upper_bound"
+            raise ValueError(
+                f"{missing} is missing: lower_bound and upper_bound must be given together"
+            )
+
         y_true, y_pred = _as_pair(y_true, y_pred)
         metrics = {}
 

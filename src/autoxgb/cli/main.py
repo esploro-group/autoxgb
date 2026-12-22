@@ -410,7 +410,10 @@ def train(
     # Generate evaluation report
     report_path: Path | None = None
     if trainer.training_metrics:
-        evaluator = ModelEvaluator(task=trainer.task)
+        # A forecasting model is scored with regression metrics.
+        evaluator = ModelEvaluator(
+            task="classification" if trainer.task == "classification" else "regression"
+        )
         evaluator.metrics = trainer.training_metrics
         report = evaluator.generate_report()
 
@@ -676,7 +679,10 @@ def validate(
 
     # Evaluate
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
-    evaluator = ModelEvaluator(task=trainer.task)
+    # A forecasting model is scored with regression metrics.
+    evaluator = ModelEvaluator(
+        task="classification" if trainer.task == "classification" else "regression"
+    )
     metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics

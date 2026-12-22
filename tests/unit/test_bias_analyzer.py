@@ -55,6 +55,17 @@ def regression_bias_data():
     return predictions, true_values, sensitive_df
 
 
+def test_bias_analyzer_rejects_unknown_task_type(classification_bias_data):
+    """Reject unknown or non-string task_type values instead of defaulting to regression."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+    for bad in ("clasification", "", None, 123):
+        with pytest.raises(
+            ValueError,
+            match="task_type must be 'classification' or 'regression'",
+        ):
+            BiasAnalyzer(predictions, true_labels, sensitive_features, task_type=bad)
+
+
 def test_bias_analyzer_initialization_classification(classification_bias_data):
     """Test bias analyzer initialization for classification."""
     predictions, true_labels, sensitive_features = classification_bias_data
