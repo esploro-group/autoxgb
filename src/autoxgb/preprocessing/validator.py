@@ -1,6 +1,6 @@
 """Schema validation and data quality checks."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Hashable, List, Optional
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class ColumnSchema(BaseModel):
     """Schema definition for a single column."""
 
-    name: str
+    name: Hashable
     dtype: str
     nullable: bool = True
     unique: bool = False
@@ -30,7 +30,7 @@ class DataSchema(BaseModel):
 class ValidationError(BaseModel):
     """A single validation error."""
 
-    column: Optional[str] = None
+    column: Optional[Hashable] = None
     error_type: str
     message: str
     severity: str = "error"  # error, warning
@@ -98,8 +98,8 @@ class SchemaValidator:
             )
 
         # Check for required columns
-        schema_cols = {col.name for col in self.schema.columns}
-        df_cols = set(df.columns)
+        schema_cols: set[Any] = {col.name for col in self.schema.columns}
+        df_cols: set[Any] = set(df.columns)
 
         missing_cols = schema_cols - df_cols
         if missing_cols:

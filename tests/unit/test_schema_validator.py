@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -126,3 +127,32 @@ class TestSchemaValidator:
         assert len(errors) == 1
         assert errors[0]["error_type"] == "duplicates"
         assert "1 duplicate values" in errors[0]["message"]
+
+
+class TestSchemaNonStringColumnNames:
+    def test_infer_schema_accepts_integer_column_names(self):
+        df = pd.DataFrame(np.arange(6).reshape(3, 2))
+
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+
+        assert [c.name for c in schema.columns] == [0, 1]
+        assert validator.validate(df) is True
+
+    def test_mixed_column_labels_round_trip(self):
+        df = pd.DataFrame({0: [1, 2, 3], "region": ["north", "south", "north"]})
+
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+
+        assert [c.name for c in schema.columns] == [0, "region"]
+        assert validator.validate(df) is True
+
+    def test_missing_integer_column_is_named_in_the_error(self):
+        df = pd.DataFrame({0: [1, 2, 3], 1: ["a", "b", "c"]})
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        assert validator.validate(df.drop(columns=[0])) is False
+        errors = validator.get_report()["errors"]
+        assert any(e["error_type"] == "missing_columns" and "0" in e["message"] for e in errors)
