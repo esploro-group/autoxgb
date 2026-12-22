@@ -288,6 +288,27 @@ class TestWalkForwardValidator:
         # Predictions and actuals should have same length
         assert len(results["predictions"]) == len(results["actuals"])
 
+    def test_validate_summarises_every_fold_metric(self, simple_timeseries_data):
+        """Cross-fold mean and std cover every metric in the fold table (#454)."""
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
+
+        results = validator.validate(
+            data=simple_timeseries_data, target_col="value", model=LinearRegression()
+        )
+        fold_metrics = results["fold_metrics"]
+        overall = results["overall_metrics"]
+
+        metric_cols = [
+            col for col in fold_metrics.columns if col not in {"fold", "train_size", "test_size"}
+        ]
+        assert {"rmsse", "bias", "r2"} <= set(metric_cols)
+        for metric in metric_cols:
+            assert overall[f"{metric}_mean"] == pytest.approx(fold_metrics[metric].mean())
+            assert overall[f"{metric}_std"] == pytest.approx(fold_metrics[metric].std())
+        for bookkeeping in ("fold", "train_size", "test_size"):
+            assert f"{bookkeeping}_mean" not in overall
+            assert f"{bookkeeping}_std" not in overall
+
     def test_validate_too_few_rows_names_row_counts(self):
         """A series too short for one fold raises a clear error, not an sklearn one."""
         df = pd.DataFrame({"x": np.arange(10.0), "y": np.arange(10.0)})

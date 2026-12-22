@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
 - Return a NumPy array from `TimeSeriesDecomposer.get_deseasonalized` for array input, matching `deseasonalize` (#465).
 - Reject a `lookback_periods` below 1 in `PerformanceMonitor.is_degraded`; `0` used to check the whole history (#463).
 - `S3Storage.delete()` checks `exists()` before calling `delete_object()` and returns `False` for missing keys, matching `LocalStorage.delete()` (#456).

@@ -7,6 +7,9 @@ import pandas as pd
 
 from autoxgb.temporal.metrics import TemporalMetrics
 
+# Per-fold columns that describe the split rather than measure the forecast.
+_FOLD_BOOKKEEPING_COLUMNS = frozenset({"fold", "train_size", "test_size"})
+
 
 class WalkForwardValidator:
     """Walk-forward (rolling) validation for time-series models.
@@ -131,7 +134,9 @@ class WalkForwardValidator:
         Returns:
             Dictionary with validation results:
                 - fold_metrics: Metrics for each fold
-                - overall_metrics: Aggregated metrics
+                - overall_metrics: Metrics on the pooled predictions, plus
+                  ``<metric>_mean`` and ``<metric>_std`` across folds for every
+                  metric in ``fold_metrics``
                 - predictions: All predictions
                 - actuals: All actual values
         """
@@ -198,12 +203,15 @@ class WalkForwardValidator:
             y_pred=np.array(all_predictions),
         )
 
-        # Add summary statistics for each metric
+        # Add cross-fold mean and std for every metric in the fold table
         metrics_df = pd.DataFrame(fold_metrics)
-        for metric in ["mae", "mse", "rmse", "mape", "smape", "mase"]:
-            if metric in metrics_df.columns:
-                overall_metrics[f"{metric}_mean"] = float(metrics_df[metric].mean())
-                overall_metrics[f"{metric}_std"] = float(metrics_df[metric].std())
+        for metric in metrics_df.columns:
+            if metric in _FOLD_BOOKKEEPING_COLUMNS:
+                continue
+            if not pd.api.types.is_numeric_dtype(metrics_df[metric]):
+                continue
+            overall_metrics[f"{metric}_mean"] = float(metrics_df[metric].mean())
+            overall_metrics[f"{metric}_std"] = float(metrics_df[metric].std())
 
         return {
             "fold_metrics": pd.DataFrame(fold_metrics),
