@@ -192,6 +192,7 @@ package and the command stay `autoxgb`.
 - Raise a clear `ValueError` naming the position of a missing date in `HolidayCalendar.generate_features`, instead of an unrelated custom-event error or a `TypeError` (#474).
 - Reject predictions, labels and sensitive features of different lengths in `BiasAnalyzer` with a clear `ValueError` instead of an unrelated `IndexError` (#472).
 - Store feature ranges as Python floats so scaling suggestions for integer columns can be saved as JSON (#471).
+- `Pipeline.validate` reports repeated step ids, which made a pipeline run its first step twice and silently skip the other (#495).
 - HyperparameterOptimizer rejects an n_trials that is not a positive integer when it is created, matching AutoXGBTrainer, instead of failing after the study with "No trials are completed yet".
 - `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
 - Return plain Python booleans for per-feature `drift_detected` in `DriftDetector.detect_drift`, so the result can be saved as JSON (#470).
