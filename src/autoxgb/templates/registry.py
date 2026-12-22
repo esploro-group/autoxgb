@@ -223,6 +223,7 @@ This catalog lists all available domain-specific templates in AutoXGBoost.
             Path to saved catalog
         """
         output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         catalog = self.generate_catalog()
         output_path.write_text(catalog)
         return output_path

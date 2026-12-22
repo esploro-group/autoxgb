@@ -274,6 +274,7 @@ class DomainTemplate(ABC):
             Path to saved report
         """
         output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         report = self.generate_report()
         output_path.write_text(report)
         return output_path

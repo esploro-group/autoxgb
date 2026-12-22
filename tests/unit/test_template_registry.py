@@ -136,6 +136,18 @@ def test_generate_catalog():
     assert "Retail" in catalog or "retail" in catalog
 
 
+def test_save_catalog_creates_missing_parent_dirs(tmp_path):
+    """Test saving catalog creates missing parent directories."""
+    registry = get_registry()
+    output_path = tmp_path / "a" / "b" / "catalog.md"
+
+    result = registry.save_catalog(output_path)
+
+    assert result == output_path
+    assert output_path.is_file()
+    assert output_path.read_text() == registry.generate_catalog()
+
+
 def test_template_validation():
     """Test data validation against template requirements."""
     registry = get_registry()

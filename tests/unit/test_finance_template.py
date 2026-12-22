@@ -174,6 +174,18 @@ def test_template_report_generation():
     assert "Alert Budget" in FraudDetectionTemplate().generate_report()
 
 
+def test_save_report_creates_missing_parent_dirs(tmp_path):
+    """Test saving template report creates missing parent directories."""
+    template = FinanceTemplate()
+    output_path = tmp_path / "a" / "b" / "report.md"
+
+    result = template.save_report(output_path)
+
+    assert result == output_path
+    assert output_path.is_file()
+    assert output_path.read_text() == template.generate_report()
+
+
 def test_fraud_template_parses_string_timestamps():
     """CSV input gives transaction_time as strings; time features must still be built."""
     df = pd.DataFrame(
