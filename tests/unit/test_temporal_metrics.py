@@ -290,7 +290,8 @@ class TestTemporalMetrics:
     def test_calculate_all_rejects_single_interval_bound(self, simple_predictions, bound_name):
         y_true, y_pred = simple_predictions
 
-        with pytest.raises(ValueError, match="lower_bound and upper_bound must be given together"):
+        missing = "upper_bound" if bound_name == "lower_bound" else "lower_bound"
+        with pytest.raises(ValueError, match=f"^{missing} is missing: lower_bound and upper_bound"):
             TemporalMetrics().calculate_all(y_true, y_pred, **{bound_name: y_pred})
 
     def test_calculate_all_with_training_data(self, simple_predictions, training_data):
