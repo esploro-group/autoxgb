@@ -1,7 +1,7 @@
 """Origin and Host checks for the Studio API.
 
-The Studio API has no authentication: it is meant to run on a workstation and be
-called by the Studio UI. A browser will still send requests to it from any web page
+By default the Studio API has no authentication: it is meant to run on a workstation
+and be called by the Studio UI (optional bearer tokens live in ``auth.py``). A browser will still send requests to it from any web page
 the user has open, so the API refuses requests that a browser marks as coming from
 another site:
 

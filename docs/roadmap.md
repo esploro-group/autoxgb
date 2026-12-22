@@ -23,7 +23,10 @@ This is a list of directions, not commitments. Issues and pull requests are welc
 - Add UI tests (the build already type-checks with `vue-tsc`).
 - A pipelines view, once the API can create and run pipelines.
 - Persist training jobs across API restarts.
-- Optional authentication for non-local deployments.
+- Per-user workspaces on top of the optional bearer tokens (tokens and scopes shipped;
+  all users currently share one data directory).
+- Built-in OIDC token validation (today single sign-on goes through an authenticating
+  reverse proxy, see SECURITY.md).
 
 ## Integrations
 

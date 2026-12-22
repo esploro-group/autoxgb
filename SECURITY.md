@@ -61,6 +61,70 @@ See [data handling](docs/data-handling.md) for storage, deletion and optional ne
 | --- | --- |
 | **Default model format** | By default, `AutoXGBTrainer.load()` and the Studio API unpickle model files, and unpickling can execute code. Only load models you trained yourself or got from a trusted source. The MCP server loads models only by id from its own workspace directory, never from a path supplied by the client. |
 | **MCP server file access** | The MCP tools read CSV/Parquet files at paths the client supplies, with the permissions of the user running the server. Set `AUTOXGB_ALLOWED_DIRS` (colon-separated on Linux/macOS) to restrict reads to specific directories. |
-| **MCP over HTTP** | `autoxgb mcp --transport streamable-http` binds to `127.0.0.1` by default and has **no authentication**. Do not expose it on a network interface without an authenticating reverse proxy. |
-| **Studio API** | `autoxgb serve` binds to `127.0.0.1` by default and has no authentication. It refuses browser requests from origins other than the Studio's (`http://localhost:3000`, `http://127.0.0.1:3000`; change with `--cors-origin`) and, on loopback, `Host` headers other than `localhost`, `127.0.0.1` and `::1` (DNS rebinding). It is a single-user, local tool. Put it behind an authenticating proxy before sharing it. Uploaded datasets and models are stored unencrypted under `--data-dir`. |
+| **MCP over HTTP** | `autoxgb mcp --transport streamable-http` binds to `127.0.0.1` by default and has **no authentication** unless you configure tokens (see [Optional token authentication](#optional-token-authentication)). With tokens, every request needs `Authorization: Bearer`; read-only tools need `read`, all other tools `train`. Do not expose it on a network interface without tokens or an authenticating reverse proxy. |
+| **Studio API** | `autoxgb serve` binds to `127.0.0.1` by default and has no authentication unless you configure tokens (see below). It refuses browser requests from origins other than the Studio's (`http://localhost:3000`, `http://127.0.0.1:3000`; change with `--cors-origin`) and, on loopback, `Host` headers other than `localhost`, `127.0.0.1` and `::1` (DNS rebinding); these checks stay on when tokens are used. Without tokens it is a single-user, local tool. Uploaded datasets and models are stored unencrypted under `--data-dir`. |
+| **Non-loopback bind** | `autoxgb serve --host 0.0.0.0` or `autoxgb mcp --transport streamable-http --host 0.0.0.0` without tokens logs a warning at start-up. Pass `--insecure-no-auth` only if something else (a proxy, a firewall) controls access. |
 | **Data in issues** | Never attach real customer, borrower or proprietary market data to issues or pull requests. |
+
+## Optional token authentication
+
+The Studio API and the MCP HTTP transports can require bearer tokens. It is off by
+default; local single-user use needs no setup.
+
+1. Create a token for each person or service. The token is printed once (to stderr);
+   only its SHA-256 hash goes in the file:
+
+   ```bash
+   autoxgb hash-token --name alice --scope train >> tokens.toml
+   ```
+
+   ```toml
+   [[tokens]]
+   name = "alice"
+   sha256 = "<64 hex characters>"
+   scopes = ["train"]
+   ```
+
+2. Start the server with the file: `autoxgb serve --tokens-file tokens.toml` or
+   `AUTOXGB_API_TOKENS_FILE=tokens.toml autoxgb mcp --transport streamable-http`.
+   Tokens can also be given inline as `AUTOXGB_API_TOKENS="name:sha256:scope,scope;..."`.
+   A malformed file stops the server from starting.
+
+3. Clients send `Authorization: Bearer <token>`. A missing or unknown token gets
+   `401`; a token without the route's scope gets `403`.
+
+| Scope | Studio API | MCP tools |
+| --- | --- | --- |
+| `read` | `GET` routes, `POST /api/models/{id}/predict` | read-only tools (`list_models`, `predict`, `explain_model`, ...) |
+| `train` | `read`, plus uploads, training, cancelling, reports | every other tool |
+| `admin` | `train`, plus every `DELETE`, `PATCH /api/models/{id}/active` and `GET /api/models/{id}/download` (a pickle) | same as `train` |
+
+`admin` includes `train`, and `train` includes `read`. `/health` stays public for
+liveness probes. Tokens are hashed on arrival and compared in constant time; tokens and
+hashes are never logged. The Studio UI sends the token stored in the browser under
+`localStorage['autoxgb.apiToken']`.
+
+### Single sign-on through a reverse proxy
+
+AutoXGBoost does not validate OIDC or SAML itself. To use your identity provider, put an
+authenticating proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)
+in front of the API:
+
+- Bind the API to loopback (`--host 127.0.0.1`, the default) on the proxy's host, or to a
+  private interface that only the proxy can reach (firewall or network policy). The proxy
+  is then the only client.
+- The API trusts only the `Authorization: Bearer` header. Give the proxy a service token
+  with the scope your users need and have it set that header on every upstream request,
+  replacing whatever the browser sent so users cannot pick their own scope. A common
+  setup is nginx with `auth_request` to oauth2-proxy:
+
+  ```nginx
+  location / {
+      auth_request /oauth2/auth;
+      proxy_set_header Authorization "Bearer <service token>";
+      proxy_pass http://127.0.0.1:8000;
+  }
+  ```
+
+- Identity headers such as `X-Forwarded-User` are not read by the API; use the proxy's
+  logs for per-user audit, or run separate proxies with separate tokens per role.

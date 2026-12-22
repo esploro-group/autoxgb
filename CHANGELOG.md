@@ -22,6 +22,11 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- Optional bearer-token authentication with `read`, `train` and `admin` scopes for the
+  Studio API and the MCP HTTP transports (`--tokens-file`, `AUTOXGB_API_TOKENS_FILE`,
+  `autoxgb hash-token`); off by default. Deleting, activating and downloading models
+  need `admin`. Non-loopback binds without tokens log a warning unless
+  `--insecure-no-auth` (#76).
 - `SeasonalityDetector.get_seasonal_periods("B")` returns business-day periods `[5, 21, 252]` (#393).
 - `score_forecasts` and `compare_forecasts` in `autoxgb.validation.forecast_scoring` score externally supplied binary probabilities (Brier with Murphy decomposition, log loss with a documented clipping epsilon and a count of clipped forecasts, Wilson-interval calibration bins, optional groups) and compare two forecasts with paired bootstrap intervals (#380).
 - `calibration_report` returns expected and maximum calibration error (`ece`, `mce`), and the model card shows them next to the Brier score (#379).

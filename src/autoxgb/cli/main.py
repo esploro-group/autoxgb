@@ -1,6 +1,7 @@
 """Main CLI application for AutoXGBoost."""
 
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from functools import wraps
@@ -912,21 +913,39 @@ def serve(
             "Also read from AUTOXGB_CORS_ORIGINS (comma-separated)."
         ),
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Start the AutoXGBoost API server for Studio UI.
 
     This server provides ML operations (training, prediction, analysis)
-    for the Studio frontend. It has no authentication, so it binds to
-    127.0.0.1 and refuses browser requests from origins other than the
-    Studio's (see --cors-origin).
+    for the Studio frontend. By default it has no authentication, so it binds
+    to 127.0.0.1 and refuses browser requests from origins other than the
+    Studio's (see --cors-origin). With --tokens-file every route except
+    /health needs a bearer token with the right scope.
 
     Example:
         autoxgb serve --port 8000
         autoxgb serve --port 3001 --reload
         autoxgb serve --cors-origin http://localhost:5173
+        autoxgb serve --host 0.0.0.0 --tokens-file tokens.toml
     """
     from autoxgb.utils.logger import json_logging
+
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
 
     data_dir.mkdir(parents=True, exist_ok=True)
     if not json_logging():
@@ -958,6 +977,7 @@ def serve(
             reload=reload,
             data_dir=str(data_dir),
             cors_origins=cors_origin or None,
+            insecure_no_auth=insecure_no_auth,
         )
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
@@ -1142,6 +1162,19 @@ def mcp(
     home: Optional[Path] = typer.Option(
         None, "--home", help="Workspace directory (default: $AUTOXGB_HOME or ~/.autoxgb)"
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes for HTTP transports; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Run the AutoXGBoost MCP server (for Claude, Cursor, VS Code, agent SDKs).
@@ -1149,10 +1182,50 @@ def mcp(
     Example:
         autoxgb mcp
         autoxgb mcp --transport streamable-http --port 8765
+        autoxgb mcp --transport streamable-http --tokens-file tokens.toml
     """
     from autoxgb.mcp_server import main as mcp_main
 
-    mcp_main(transport=transport, host=host, port=port, home=str(home) if home else None)
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
+    mcp_main(
+        transport=transport,
+        host=host,
+        port=port,
+        home=str(home) if home else None,
+        insecure_no_auth=insecure_no_auth,
+    )
+
+
+@app.command("hash-token")
+def hash_token_command(
+    name: str = typer.Option("studio", "--name", help="Name recorded with the token."),
+    scope: List[str] = typer.Option(
+        ["read"], "--scope", help="read, train or admin. Repeat for several."
+    ),
+) -> None:
+    """
+    Create a random bearer token and print it with a [[tokens]] entry for the tokens file.
+
+    The token is shown once; only its SHA-256 hash goes in the file.
+
+    Example:
+        autoxgb hash-token --name alice --scope train >> tokens.toml
+    """
+    import secrets
+
+    from autoxgb.api.auth import SCOPES, hash_token
+
+    bad = [s for s in scope if s not in SCOPES]
+    if bad:
+        console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
+        raise typer.Exit(code=2)
+    token = secrets.token_urlsafe(32)
+    scopes = ", ".join(f'"{s}"' for s in scope)
+    typer.echo(f"# token (keep it secret, shown once): {token}", err=True)
+    typer.echo(
+        f'[[tokens]]\nname = {json.dumps(name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
+    )
 
 
 if __name__ == "__main__":

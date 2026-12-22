@@ -41,6 +41,12 @@ from autoxgb.assistant import SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 from autoxgb.api.observability import Metrics, RequestLog, server_error
 from autoxgb.utils.logger import JsonFormatter, json_logging, setup_logger
+from autoxgb.api.auth import (
+    NO_AUTH_WARNING,
+    BearerTokenGuard,
+    TokenStore,
+    load_token_store,
+)
 from autoxgb.api.security import (
     ALLOWED_HOSTS_ENV,
     CORS_ORIGINS_ENV,
@@ -57,6 +63,7 @@ def create_app(
     data_dir: str = "./data",
     cors_origins: Optional[List[str]] = None,
     allowed_hosts: Optional[List[str]] = None,
+    tokens: Optional[TokenStore] = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -69,6 +76,11 @@ def create_app(
         allowed_hosts: Host names accepted in the ``Host`` header (DNS-rebinding
             protection). ``None`` disables the check. ``get_app()`` passes the
             loopback names unless ``AUTOXGB_ALLOWED_HOSTS`` says otherwise.
+        tokens: Bearer tokens and their scopes (see ``autoxgb/api/auth.py``). ``None``
+            (the default) turns authentication off. When set, every route except
+            ``/health`` needs ``Authorization: Bearer <token>`` with the route's scope.
+            ``get_app()`` reads them from ``AUTOXGB_API_TOKENS_FILE`` or
+            ``AUTOXGB_API_TOKENS``.
     """
 
     @asynccontextmanager
@@ -85,8 +97,12 @@ def create_app(
         version="1.0.0",
     )
 
-    # Cross-origin policy. The API has no authentication, so only the Studio's own
-    # origins may call it from a browser (see autoxgb/api/security.py).
+    # Optional bearer tokens (innermost, so CORS answers preflights and adds its
+    # headers to 401/403 responses).
+    if tokens is not None:
+        app.add_middleware(BearerTokenGuard, store=tokens)
+    # Cross-origin policy. Without tokens the API has no authentication, so only the
+    # Studio's own origins may call it from a browser (see autoxgb/api/security.py).
     origins = validate_origins(DEFAULT_CORS_ORIGINS if cors_origins is None else cors_origins)
     app.add_middleware(
         CORSMiddleware,
@@ -902,13 +918,16 @@ def get_app() -> FastAPI:
     """App factory used by ``autoxgb serve``.
 
     Reads ``AUTOXGB_DATA_DIR``, ``AUTOXGB_CORS_ORIGINS`` (comma-separated origins;
-    default ``DEFAULT_CORS_ORIGINS``) and ``AUTOXGB_ALLOWED_HOSTS`` (comma-separated
-    host names; default loopback only; ``*`` disables the Host check).
+    default ``DEFAULT_CORS_ORIGINS``), ``AUTOXGB_ALLOWED_HOSTS`` (comma-separated
+    host names; default loopback only; ``*`` disables the Host check) and
+    ``AUTOXGB_API_TOKENS_FILE`` / ``AUTOXGB_API_TOKENS`` (bearer tokens; unset means
+    no authentication).
     """
     return create_app(
         data_dir=os.environ.get("AUTOXGB_DATA_DIR", "./data"),
         cors_origins=cors_origins_from_env(),
         allowed_hosts=allowed_hosts_from_env(),
+        tokens=load_token_store(),
     )
 
 
@@ -926,14 +945,22 @@ def run_server(
     reload: bool = False,
     data_dir: str = "./data",
     cors_origins: Optional[List[str]] = None,
+    insecure_no_auth: bool = False,
 ):
     """Run the API server.
 
     ``cors_origins`` replaces the default origin allow-list. When ``host`` is not a
     loopback address and ``AUTOXGB_ALLOWED_HOSTS`` is unset, the Host check is
-    turned off, since clients will use the machine's own name or address.
+    turned off, since clients will use the machine's own name or address. Binding to
+    a non-loopback address without tokens logs a warning unless ``insecure_no_auth``.
     """
     import uvicorn
+
+    tokens = load_token_store()  # fail fast on a malformed token file
+    if tokens is None and not is_loopback_host(host) and not insecure_no_auth:
+        setup_logger("autoxgb.studio", stderr=True).warning(
+            NO_AUTH_WARNING.format(service="The Studio API", host=host)
+        )
 
     os.environ["AUTOXGB_DATA_DIR"] = str(data_dir)
     if cors_origins:
