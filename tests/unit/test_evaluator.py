@@ -363,3 +363,22 @@ def test_evaluator_rejects_an_unknown_task(task):
 @pytest.mark.parametrize("task", ["classification", "regression", "auto"])
 def test_evaluator_accepts_the_three_tasks(task):
     assert ModelEvaluator(task=task).task == task
+
+
+def test_evaluate_accepts_list_inputs_for_auto_classification():
+    # #410: plain Python lists should not fail in _detect_task()
+    y_true = [0, 1, 1, 0]
+    y_pred = [0, 1, 0, 0]
+    auto_metrics = ModelEvaluator().evaluate(y_true, y_pred)
+    explicit_metrics = ModelEvaluator(task="classification").evaluate(y_true, y_pred)
+    assert auto_metrics["accuracy"] == pytest.approx(0.75)
+    assert auto_metrics == explicit_metrics
+
+
+def test_evaluate_accepts_list_inputs_for_auto_regression():
+    # #410: float lists with many distinct values should be detected as regression
+    y_true = [0.5 + i * 0.3 for i in range(25)]
+    y_pred = [0.5 + i * 0.3 for i in range(25)]
+    auto_metrics = ModelEvaluator().evaluate(y_true, y_pred)
+    explicit_metrics = ModelEvaluator(task="regression").evaluate(y_true, y_pred)
+    assert auto_metrics == explicit_metrics

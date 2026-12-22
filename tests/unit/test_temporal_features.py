@@ -60,6 +60,14 @@ class TestAutoTemporalFeatures:
         assert fe.detected_period_ == expected
         assert fe.lag_selector.seasonal_period == expected
 
+    @pytest.mark.parametrize("bad", [0, -7, 2.5, True, "7"])
+    def test_invalid_seasonal_period_rejected_at_init(self, bad):
+        with pytest.raises(
+            ValueError,
+            match="seasonal_period must be None or an integer >= 1",
+        ):
+            AutoTemporalFeatures("date", "y", seasonal_period=bad, include_holidays=False)
+
     def test_initialization_default(self):
         """Test default initialization."""
         fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")

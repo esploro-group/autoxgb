@@ -86,6 +86,20 @@ def test_ledger_verify_detects_edits_and_deletions(tmp_path: Path):
     assert ledger.verify()
 
 
+def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ExperimentLedger(path)
+    ledger.append("fit", fit=0)
+    ledger.append("fit", fit=1)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"format": 1, "seq": 3, "ev')
+
+    problems = ledger.verify()
+    assert problems == ["entry 3: line is not valid JSON"]
+    with pytest.raises(json.JSONDecodeError):
+        ledger.entries()
+
+
 def test_data_fingerprint_tracks_content_not_index():
     df = credit_frame(50)
     fp = data_fingerprint(df)

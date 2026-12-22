@@ -714,3 +714,12 @@ def test_cancel_active_and_queued_jobs(tmp_path, credit_csv, monkeypatch):
             assert not list(ws.models_dir.iterdir())
 
     anyio.run(run)
+
+
+def test_profile_rejects_a_header_only_file(tmp_path):
+    from autoxgb.workspace import WorkspaceError
+
+    csv = tmp_path / "empty.csv"
+    csv.write_text("a,b\n")
+    with pytest.raises(WorkspaceError, match="no rows or no columns"):
+        Workspace(tmp_path / "ws").profile_dataset(csv)

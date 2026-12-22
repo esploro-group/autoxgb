@@ -22,6 +22,7 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- `SeasonalityDetector.get_seasonal_periods("B")` returns business-day periods `[5, 21, 252]` (#393).
 - `score_forecasts` and `compare_forecasts` in `autoxgb.validation.forecast_scoring` score externally supplied binary probabilities (Brier with Murphy decomposition, log loss with a documented clipping epsilon and a count of clipped forecasts, Wilson-interval calibration bins, optional groups) and compare two forecasts with paired bootstrap intervals (#380).
 - `calibration_report` returns expected and maximum calibration error (`ece`, `mce`), and the model card shows them next to the Brier score (#379).
 - Write canonical model artefact manifests and add read-only `autoxgb verify-artefact` (#373).
@@ -180,6 +181,17 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `OutOfTimeWindow.split` aligns timezone-aware and naive time columns and holdout boundaries (`start` and `end`) instead of raising `TypeError` (#407).
+- `SuggestionsEngine._check_temporal_features()` skips numeric and boolean columns so columns like `lifetime_value` and `runtime_minutes` are no longer flagged as dates (#428).
+- `LLMNarrativeGenerator.generate_performance_summary()` raises `ValueError` for any `task_type` other than `"classification"` or `"regression"` instead of silently generating a regression summary (#431).
+- `LLMNarrativeGenerator` rounds percentages for accuracy, explained variance and feature drift without reporting near-perfect accuracy as perfect (#430).
+- `AutoTemporalFeatures` validates `seasonal_period` in `__init__()` (raising `ValueError` for booleans, non-integers, or values `< 1`) and checks `self.seasonal_period is not None` in `fit()` (#433).
+- `SuggestionsEngine._check_data_types()` and `_check_categorical_encoding()` now handle pandas `string` dtype columns alongside `object` columns (#429).
+- `LLMNarrativeGenerator` comparisons (`_generate_comparison()` and `generate_retraining_summary()`) now reuse `LOWER_IS_BETTER_METRICS` (including `log_loss`) and report unchanged metrics (`change == 0`) as unchanged instead of declined (#432).
+- `DatasetDiagnostics` rejects frames with no rows or no columns instead of reporting a NaN duplicate rate and a misleading quality score, and `Workspace.profile_dataset` reports such a file as a `WorkspaceError` (#422).
+- `BiasAnalyzer` rejects any `task_type` other than `"classification"` or `"regression"` (including typos and non-strings) with `ValueError`, and `analyze()` uses an explicit `"regression"` branch (#419).
+- `ExperimentLedger.verify()` reports malformed or non-object JSON lines in `ledger.jsonl` as problems using their 1-based entry number instead of crashing with `json.JSONDecodeError`, while `entries()` and `append()` keep raising on damaged files (#420).
+- `bootstrap_holdout_intervals` rejects non-integer or boolean `n_resamples` and `seed` with `ValueError`, and stores NumPy integer arguments as plain `int` so the result is JSON-serializable (#412).
+- `ModelEvaluator.evaluate` accepts plain Python lists when `task="auto"`, instead of failing with `AttributeError` in task detection (#410).
 - `AutoLagSelector`'s docstring now documents `method` (not `selection_method`) and `include_seasonal_lags`, and says that `min_lags` is capped at `max_lags` (#411).
 - `OutOfTimeWindow` rejects an empty, `None` or unparseable `start` or `end` with `GovernanceError(code="INVALID_HOLDOUT_WINDOW")` instead of treating it as `NaT` (#408).
 - `ModelEvaluator` raises `ValueError` naming the value when `task` is not `"classification"`, `"regression"` or `"auto"`, instead of scoring a typo such as `"clasification"` as regression (#409).

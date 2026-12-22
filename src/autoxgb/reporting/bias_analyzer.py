@@ -59,6 +59,10 @@ class BiasAnalyzer:
             np.array(true_labels) if not isinstance(true_labels, np.ndarray) else true_labels
         )
         self.sensitive_features = sensitive_features.copy()
+        if task_type not in ("classification", "regression"):
+            raise ValueError(
+                f"task_type must be 'classification' or 'regression', got {task_type!r}"
+            )
         self.task_type = task_type
 
         self.bias_metrics: Dict[str, Any] = {}
@@ -161,8 +165,12 @@ class BiasAnalyzer:
         """
         if self.task_type == "classification":
             self.bias_metrics = self._analyze_classification_bias()
-        else:
+        elif self.task_type == "regression":
             self.bias_metrics = self._analyze_regression_bias()
+        else:
+            raise ValueError(
+                f"task_type must be 'classification' or 'regression', got {self.task_type!r}"
+            )
 
         return self.bias_metrics
 

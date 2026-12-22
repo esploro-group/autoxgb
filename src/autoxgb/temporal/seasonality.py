@@ -260,7 +260,8 @@ class SeasonalityDetector:
         Args:
             frequency: Data frequency, as a pandas alias or the result of
                 ``pd.infer_freq``: minutes (``'min'``, ``'T'``), hours (``'h'``,
-                ``'H'``), days (``'D'``), weeks (``'W'``, ``'W-SUN'``), months
+                ``'H'``), days (``'D'``), business days (``'B'``),
+                weeks (``'W'``, ``'W-SUN'``), months
                 (``'ME'``, ``'MS'``, ``'M'``) or quarters (``'QE-DEC'``,
                 ``'QS'``, ``'Q'``). Anchors and multiples are ignored.
 
@@ -275,6 +276,7 @@ class SeasonalityDetector:
             "min": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
             "h": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
             "D": [7, 30, 365],  # Day: week, month, year
+            "B": [5, 21, 252],  # Business day: week, month, year
             "W": [4, 13, 52],  # Week: month, quarter, year
             "M": [3, 6, 12],  # Month: quarter, semi-annual, year
             "Q": [4],  # Quarter: year
@@ -298,6 +300,6 @@ class SeasonalityDetector:
         if kind not in periods_map:
             raise ValueError(
                 f"No seasonal periods for frequency {frequency!r}; expected minutes, "
-                "hours, days, weeks, months or quarters"
+                "hours, days, business days, weeks, months or quarters"
             )
         return periods_map[kind]

@@ -225,14 +225,16 @@ def test_save_report(sample_data, tmp_path):
         assert "Dataset Diagnostics Report" in content
 
 
-def test_empty_dataframe():
-    """Test with empty DataFrame."""
-    df = pd.DataFrame()
-    diagnostics = DatasetDiagnostics(df)
-    results = diagnostics.analyze()
-
-    assert results["basic_info"]["n_rows"] == 0
-    assert results["basic_info"]["n_columns"] == 0
+@pytest.mark.parametrize(
+    "data",
+    [pd.DataFrame(columns=["a", "b"]), pd.DataFrame(index=[0, 1]), pd.DataFrame()],
+    ids=["no-rows", "no-columns", "neither"],
+)
+def test_empty_dataframe(data):
+    with pytest.raises(
+        ValueError, match="DatasetDiagnostics requires at least one row and one column"
+    ):
+        DatasetDiagnostics(data)
 
 
 def test_single_column_dataframe():
