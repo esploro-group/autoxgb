@@ -135,6 +135,63 @@ def test_window_rejects_missing_or_unparseable_start_and_end():
     assert len(dev) == 1 and len(hold) == 1
 
 
+@pytest.mark.parametrize(
+    "dates, start, end, expected",
+    [
+        # Aware column (UTC) + naive start and end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Aware column (non-UTC) + naive start localized to column tz
+        (
+            pd.to_datetime(
+                ["2024-01-01 00:00", "2024-01-01 08:00", "2024-01-01 10:00", "2024-01-01 12:00"]
+            ).tz_localize("America/New_York"),
+            "2024-01-01 10:00",
+            "2024-01-01 11:00",
+            (2, 1),
+        ),
+        # Naive column + aware start (UTC) and naive end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"]),
+            "2024-01-03T00:00Z",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Naive column + aware start and end with offset converted to UTC
+        (
+            pd.to_datetime(
+                ["2024-01-01 06:00", "2024-01-01 07:00", "2024-01-01 08:00", "2024-01-01 10:00"]
+            ),
+            "2024-01-01 10:00+02:00",  # 08:00 UTC
+            "2024-01-01 11:00+02:00",  # 09:00 UTC
+            (2, 1),
+        ),
+        # Aware column (UTC) + aware start, naive end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03T00:00Z",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Naive column + naive start, aware end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"]),
+            "2024-01-03",
+            "2024-01-04T00:00Z",
+            (2, 1),
+        ),
+    ],
+)
+def test_window_split_aligns_timezone_mismatches(dates, start, end, expected):
+    frame = pd.DataFrame({"t": dates, "y": [0, 1, 0, 1]})
+    dev, hold = OutOfTimeWindow("t", start, end).split(frame)
+    assert (len(dev), len(hold)) == expected
+
+
 def test_sealed_holdout_blocks_until_a_single_unseal(tmp_path: Path):
     df = credit_frame(100)
     ledger = ExperimentLedger(tmp_path / "ledger.jsonl")
