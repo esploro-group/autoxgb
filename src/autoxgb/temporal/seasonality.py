@@ -1,5 +1,6 @@
 """Seasonality detection for time-series data."""
 
+from math import isfinite
 from typing import Any, Dict, List, Optional, Union, cast
 
 import numpy as np
@@ -16,7 +17,9 @@ class SeasonalityDetector:
     Args:
         max_period: Maximum seasonal period to detect
         min_period: Minimum seasonal period to detect
-        significance_level: Significance level for statistical tests
+        significance_level: Accepted and stored for compatibility with the other
+            temporal detectors. It is not currently used by the FFT/ACF
+            thresholds, so changing it does not change detection results.
 
     Example:
         >>> detector = SeasonalityDetector()
@@ -43,6 +46,16 @@ class SeasonalityDetector:
             or max_period < min_period
         ):
             raise ValueError("max_period must be an integer >= min_period")
+        if (
+            isinstance(significance_level, bool)
+            or not isinstance(significance_level, (int, float, np.integer, np.floating))
+            or not isfinite(significance_level)
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a finite number between 0 and 1, "
+                f"got {significance_level!r}"
+            )
 
         self.min_period = int(min_period)
         self.max_period = int(max_period) if max_period is not None else None

@@ -79,6 +79,18 @@ class TestSeasonalityDetector:
         with pytest.raises(ValueError, match="max_period must be an integer >= min_period"):
             SeasonalityDetector(min_period=30, max_period=5)
 
+    @pytest.mark.parametrize("significance_level", [0, 1, -0.1, 5, float("nan"), True])
+    def test_invalid_significance_level_raises_error(self, significance_level):
+        with pytest.raises(
+            ValueError, match="significance_level must be a finite number between 0 and 1"
+        ):
+            SeasonalityDetector(significance_level=significance_level)
+
+    @pytest.mark.parametrize("significance_level", [0.01, 0.05])
+    def test_valid_significance_level_is_accepted(self, significance_level):
+        detector = SeasonalityDetector(significance_level=significance_level)
+        assert detector.significance_level == significance_level
+
     def test_equal_period_bounds_and_numpy_integers(self):
         detector = SeasonalityDetector(min_period=np.int64(1), max_period=np.int64(1))
         assert detector.min_period == detector.max_period == 1
