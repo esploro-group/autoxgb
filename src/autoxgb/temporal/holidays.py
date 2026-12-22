@@ -163,17 +163,27 @@ class HolidayCalendar:
     def add_custom_event(
         self,
         event_name: str,
-        dates: Sequence[Union[str, datetime, pd.Timestamp, Date]],
+        dates: Union[
+            str,
+            datetime,
+            pd.Timestamp,
+            Date,
+            Sequence[Union[str, datetime, pd.Timestamp, Date]],
+        ],
     ):
         """Add custom event to calendar.
 
         Args:
             event_name: Name of the event
-            dates: Dates for the event, in any supported date format
+            dates: Dates for the event, in any supported date format. A
+                single date string, ``date``, ``datetime`` or ``Timestamp``
+                is treated as a one-item list.
 
         Raises:
             ValueError: If any date is invalid
         """
+        if isinstance(dates, (str, datetime, Date)):
+            dates = [dates]
         event_dates = set()
         for date in dates:
             try:
