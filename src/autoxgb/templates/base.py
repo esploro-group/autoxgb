@@ -276,5 +276,5 @@ class DomainTemplate(ABC):
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         report = self.generate_report()
-        output_path.write_text(report)
+        output_path.write_text(report, encoding="utf-8")
         return output_path
