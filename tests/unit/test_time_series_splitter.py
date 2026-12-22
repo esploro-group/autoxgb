@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from autoxgb.validation.splitter import TimeSeriesSplitter
+from autoxgb.validation.splitter import TimeSeriesSplitter, parse_gap
 
 
 def test_time_series_splitter_basic():
@@ -291,3 +291,23 @@ def test_purged_requires_usable_folds_and_periods():
     for groups in (None, np.arange(11), X[::-1]):
         with pytest.raises(ValueError, match="timestamp"):
             list(PurgedKFold(split_by="period").split(X, groups=groups))
+
+
+def test_parse_gap_rejects_booleans():
+    """Booleans are not gaps, matching n_splits and test_size."""
+    for value in (True, False, np.bool_(True)):
+        with pytest.raises(
+            ValueError,
+            match="gap must be a non-negative integer or a positive duration such as '1D'",
+        ):
+            parse_gap(value)
+    with pytest.raises(ValueError, match="gap must be a non-negative integer"):
+        TimeSeriesSplitter(gap=True)
+
+
+def test_parse_gap_accepts_integers_and_durations():
+    """Valid gaps keep their existing meanings."""
+    assert parse_gap(0) == (0, None)
+    assert parse_gap(3) == (3, None)
+    assert parse_gap(np.int64(3)) == (3, None)
+    assert parse_gap("1D") == (0, pd.Timedelta("1D"))
