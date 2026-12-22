@@ -32,9 +32,9 @@ class Config(BaseSettings):
     verbose: bool = Field(default=True, description="Enable verbose output")
 
     # Training settings
-    default_n_trials: int = Field(default=100, description="Default Optuna trials")
-    default_test_size: float = Field(default=0.2, description="Default test set size")
-    early_stopping_rounds: int = Field(default=50, description="Early stopping rounds")
+    default_n_trials: int = Field(default=100, ge=1, description="Default Optuna trials")
+    default_test_size: float = Field(default=0.2, gt=0, lt=1, description="Default test set size")
+    early_stopping_rounds: int = Field(default=50, ge=1, description="Early stopping rounds")
 
     # Output settings
     output_dir: Path = Field(
