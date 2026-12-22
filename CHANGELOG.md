@@ -178,7 +178,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
-- `SeasonalityDetector.detect` accepts a plain Python list instead of failing with `AttributeError`.
+- `SeasonalityDetector.detect` accepts a plain Python list instead of failing with `AttributeError` (#391).
 - `HolidayCalendar(include_custom=False)` never adds the `is_custom_event`
   column, even after custom events are added, so feature columns no longer
   depend on calendar state (#263).
