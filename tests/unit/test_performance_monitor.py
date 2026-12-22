@@ -265,3 +265,21 @@ def test_multiclass_probabilities_use_weighted_ovr_auc():
 
     assert metrics["roc_auc"] == pytest.approx(1.0)
     assert metrics["log_loss"] == pytest.approx(-np.mean(np.log([0.8, 0.8, 0.8, 0.2])))
+
+
+@pytest.mark.parametrize("lookback_periods", [0, -1, True, 1.5, "1"])
+def test_is_degraded_rejects_invalid_lookback_periods(lookback_periods):
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    with pytest.raises(ValueError, match="lookback_periods"):
+        monitor.is_degraded(lookback_periods)
+
+
+def test_is_degraded_lookback_counts_only_recent_periods():
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 0, 0]), np.array([5.0, 5, 5]))
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    assert monitor.is_degraded(1) is False
+    assert monitor.is_degraded(2) is True

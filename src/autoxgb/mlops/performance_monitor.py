@@ -9,7 +9,7 @@ This module tracks model performance over time and detects degradation:
 
 from datetime import datetime
 from math import isfinite
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -264,7 +264,16 @@ class PerformanceMonitor:
 
         Returns:
             True if degradation detected in recent periods
+
+        Raises:
+            ValueError: If ``lookback_periods`` is not an integer >= 1.
         """
+        if (
+            isinstance(lookback_periods, bool)
+            or not isinstance(lookback_periods, Integral)
+            or lookback_periods < 1
+        ):
+            raise ValueError(f"lookback_periods must be an integer >= 1, got {lookback_periods!r}")
         if not self.performance_history:
             return False
 

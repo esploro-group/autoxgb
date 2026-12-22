@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- Reject a `lookback_periods` below 1 in `PerformanceMonitor.is_degraded`; `0` used to check the whole history (#463).
 - `TemporalMetrics.smape()` counts rows where both actual and forecast are zero as zero error and keeps them in the average, instead of dropping them and inflating the score (#453).
 - `DatasetDiagnostics._analyze_basic_info()` returns `duplicates` as a plain Python `int` and `duplicate_percentage` as a plain Python `float`, so `DatasetDiagnostics.analyze()` results with duplicate rows can be serialized with `json.dumps()` (#455).
 - `DomainTemplate.save_report()` and `TemplateRegistry.save_catalog()` create missing parent directories before writing the output file (#444).
