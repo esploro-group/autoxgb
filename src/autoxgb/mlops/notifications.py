@@ -302,14 +302,13 @@ class NotificationService:
             msg.attach(MIMEText(message, "plain"))
 
             # Connect and send
-            server = smtplib.SMTP(config["smtp_host"], config["smtp_port"])
-            server.starttls()
+            with smtplib.SMTP(config["smtp_host"], config["smtp_port"], timeout=10) as server:
+                server.starttls()
 
-            if "username" in config and "password" in config:
-                server.login(config["username"], config["password"])
+                if "username" in config and "password" in config:
+                    server.login(config["username"], config["password"])
 
-            server.send_message(msg)
-            server.quit()
+                server.send_message(msg)
 
             return True
 
