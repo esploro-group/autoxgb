@@ -119,6 +119,22 @@ def test_window_rejects_bad_input():
     assert err.value.code == "UNPARSEABLE_TIME"
 
 
+def test_window_rejects_missing_or_unparseable_start_and_end():
+    for start in ["", "nat", None, "soon"]:
+        with pytest.raises(GovernanceError) as err:
+            OutOfTimeWindow("t", start)
+        assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+        assert "Holdout start" in err.value.message
+    for end in ["", "nat", "soon"]:
+        with pytest.raises(GovernanceError) as err:
+            OutOfTimeWindow("t", "2020-01-01", end)
+        assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+        assert "Holdout end" in err.value.message
+    frame = pd.DataFrame({"t": ["2019-12-31", "2020-01-02"]})
+    dev, hold = OutOfTimeWindow("t", "2020-01-01", None).split(frame)
+    assert len(dev) == 1 and len(hold) == 1
+
+
 def test_sealed_holdout_blocks_until_a_single_unseal(tmp_path: Path):
     df = credit_frame(100)
     ledger = ExperimentLedger(tmp_path / "ledger.jsonl")

@@ -55,12 +55,30 @@ class OutOfTimeWindow:
     end: str | None = None
 
     def __post_init__(self) -> None:
-        start = pd.Timestamp(self.start)
-        if self.end is not None and pd.Timestamp(self.end) < start:
+        start = self._parse_bound("start", self.start)
+        if self.end is not None:
+            end = self._parse_bound("end", self.end)
+            if end < start:
+                raise GovernanceError(
+                    f"Holdout end {self.end!r} is before its start {self.start!r}",
+                    code="INVALID_HOLDOUT_WINDOW",
+                )
+
+    @staticmethod
+    def _parse_bound(name: str, value: str) -> pd.Timestamp:
+        try:
+            parsed = pd.Timestamp(value)
+        except (ValueError, TypeError) as exc:
             raise GovernanceError(
-                f"Holdout end {self.end!r} is before its start {self.start!r}",
+                f"Holdout {name} {value!r} is not a valid date",
+                code="INVALID_HOLDOUT_WINDOW",
+            ) from exc
+        if pd.isna(parsed):
+            raise GovernanceError(
+                f"Holdout {name} {value!r} is not a valid date",
                 code="INVALID_HOLDOUT_WINDOW",
             )
+        return parsed
 
     def times(self, frame: pd.DataFrame) -> pd.Series:
         if self.time_column not in frame.columns:
