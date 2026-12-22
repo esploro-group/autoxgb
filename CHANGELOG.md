@@ -180,6 +180,7 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `bootstrap_holdout_intervals` rejects non-integer or boolean `n_resamples` and `seed` with `ValueError`, and stores NumPy integer arguments as plain `int` so the result is JSON-serializable (#412).
+- `ModelEvaluator.evaluate` accepts plain Python lists when `task="auto"`, instead of failing with `AttributeError` in task detection (#410).
 - `AutoLagSelector`'s docstring now documents `method` (not `selection_method`) and `include_seasonal_lags`, and says that `min_lags` is capped at `max_lags` (#411).
 - `OutOfTimeWindow` rejects an empty, `None` or unparseable `start` or `end` with `GovernanceError(code="INVALID_HOLDOUT_WINDOW")` instead of treating it as `NaT` (#408).
 - `ModelEvaluator` raises `ValueError` naming the value when `task` is not `"classification"`, `"regression"` or `"auto"`, instead of scoring a typo such as `"clasification"` as regression (#409).

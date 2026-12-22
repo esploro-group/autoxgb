@@ -157,6 +157,7 @@ class ModelEvaluator:
 
     def _detect_task(self, y_true: np.ndarray) -> str:
         """Detect whether task is classification or regression."""
+        y_true = np.asarray(y_true)
         unique_values = np.unique(y_true)
         if unique_values.size and isinstance(unique_values[0], str):
             return "classification"
