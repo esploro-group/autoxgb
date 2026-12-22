@@ -36,6 +36,7 @@ def test_studio_model_card(tmp_path, client):
     assert "**Features after encoding:** 4" in card
     assert "Number of Features" not in card
     assert "Total Features" not in card
+    assert "**Saved format:** pickle" in card
     assert "## Reproducibility" in card
     assert "Training data SHA-256" in card
     duration = run["config"]["training_seconds"]

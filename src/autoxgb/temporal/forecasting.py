@@ -1,6 +1,7 @@
 """Temporal forecasting with prediction intervals."""
 
-from typing import Dict, List, Optional, Union
+from numbers import Real
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -20,7 +21,7 @@ class TemporalForecaster:
         horizon: Forecast horizon (number of steps ahead)
         frequency: Data frequency ('D', 'H', etc.)
         use_exog: Whether to use exogenous variables
-        quantiles: Quantiles for prediction intervals
+        quantiles: Two increasing prediction interval bounds strictly between 0 and 1
         n_estimators: Number of boosting rounds
         **xgb_params: Additional XGBoost parameters
 
@@ -35,14 +36,25 @@ class TemporalForecaster:
         horizon: int = 1,
         frequency: str = "D",
         use_exog: bool = False,
-        quantiles: Optional[List[float]] = None,
+        quantiles: Optional[Union[List[float], Tuple[float, float]]] = None,
         n_estimators: int = 100,
         **xgb_params,
     ):
         self.horizon = horizon
         self.frequency = frequency
         self.use_exog = use_exog
-        self.quantiles = quantiles or [0.025, 0.975]  # 95% interval
+        if quantiles is None:
+            quantiles = [0.025, 0.975]  # 95% interval
+        if (
+            not isinstance(quantiles, (list, tuple))
+            or len(quantiles) != 2
+            or any(isinstance(q, bool) or not isinstance(q, Real) for q in quantiles)
+            or not 0 < quantiles[0] < quantiles[1] < 1
+        ):
+            raise ValueError(
+                f"quantiles must be two numbers with 0 < lower < upper < 1, got {quantiles!r}"
+            )
+        self.quantiles = list(quantiles)
         self.n_estimators = n_estimators
         self.xgb_params = xgb_params
 

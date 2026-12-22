@@ -1,6 +1,7 @@
 """Main CLI application for AutoXGBoost."""
 
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from functools import wraps
@@ -173,6 +174,10 @@ def train(
         None, "--monotone", help="Numeric FEATURE:+1 or FEATURE:-1. Repeat for each feature."
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
+    mlflow_experiment: Optional[str] = typer.Option(
+        None, help="Log run to MLflow under the specified experiment name."
+    ),
+    mlflow_tracking_uri: Optional[str] = typer.Option(None, help="MLflow tracking URI."),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """
@@ -198,6 +203,28 @@ def train(
     console.print(f"[green]✓[/green] Task type: {task}")
     console.print(f"[green]✓[/green] Output directory: {output_dir}")
     console.print(f"[green]✓[/green] Optimization trials: {n_trials}")
+
+    if mlflow_tracking_uri and not mlflow_experiment:
+        console.print("\n[red]✗[/red] Error: --mlflow-tracking-uri requires --mlflow-experiment")
+        _fail(
+            json_output,
+            "mlflow_experiment_required",
+            "--mlflow-tracking-uri requires --mlflow-experiment",
+        )
+
+    if mlflow_experiment:
+        try:
+            import mlflow
+            from autoxgb.integrations.mlflow import log_to_mlflow
+        except ImportError:
+            console.print(
+                "\n[red]✗[/red] MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'."
+            )
+            _fail(
+                json_output,
+                "mlflow_not_installed",
+                "MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'.",
+            )
 
     # Check file exists
     if not data_path.exists():
@@ -371,10 +398,23 @@ def train(
     trainer.save(model_path)
     console.print(f"\n[green]✓[/green] Model saved to: {model_path}")
 
+    if mlflow_experiment:
+        if mlflow_tracking_uri:
+            mlflow.set_tracking_uri(mlflow_tracking_uri)
+        mlflow.set_experiment(mlflow_experiment)
+        with mlflow.start_run(run_name=output_dir.name):
+            card_path = output_dir / "model_card.md"
+            card_text = card_path.read_text(encoding="utf-8") if card_path.exists() else None
+            log_to_mlflow(trainer, input_example=X.head(5), model_card=card_text)
+        console.print(f"[green]✓[/green] Logged run to MLflow experiment: {mlflow_experiment}")
+
     # Generate evaluation report
     report_path: Path | None = None
     if trainer.training_metrics:
-        evaluator = ModelEvaluator(task=trainer.task)
+        # A forecasting model is scored with regression metrics.
+        evaluator = ModelEvaluator(
+            task="classification" if trainer.task == "classification" else "regression"
+        )
         evaluator.metrics = trainer.training_metrics
         report = evaluator.generate_report()
 
@@ -399,6 +439,26 @@ def train(
             "report_path": str(report_path) if report_path is not None else None,
         }
     return None
+
+
+@app.command("verify-artefact")
+def verify_artefact_command(
+    directory: Path = typer.Argument(..., help="Saved model directory or model file"),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> None:
+    """Verify saved evidence without loading a pickle or modifying files."""
+    from autoxgb.artefact import verify_artefact
+
+    problems = verify_artefact(directory)
+    if json_output:
+        typer.echo(json.dumps({"ok": not problems, "mismatches": problems}))
+    elif problems:
+        for problem in problems:
+            typer.echo(problem, err=True)
+    else:
+        typer.echo("Artefact verified")
+    if problems:
+        raise typer.Exit(code=1)
 
 
 @app.command(cls=_JsonUsageCommand)
@@ -620,7 +680,10 @@ def validate(
 
     # Evaluate
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
-    evaluator = ModelEvaluator(task=trainer.task)
+    # A forecasting model is scored with regression metrics.
+    evaluator = ModelEvaluator(
+        task="classification" if trainer.task == "classification" else "regression"
+    )
     metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics
@@ -850,21 +913,39 @@ def serve(
             "Also read from AUTOXGB_CORS_ORIGINS (comma-separated)."
         ),
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Start the AutoXGBoost API server for Studio UI.
 
     This server provides ML operations (training, prediction, analysis)
-    for the Studio frontend. It has no authentication, so it binds to
-    127.0.0.1 and refuses browser requests from origins other than the
-    Studio's (see --cors-origin).
+    for the Studio frontend. By default it has no authentication, so it binds
+    to 127.0.0.1 and refuses browser requests from origins other than the
+    Studio's (see --cors-origin). With --tokens-file every route except
+    /health needs a bearer token with the right scope.
 
     Example:
         autoxgb serve --port 8000
         autoxgb serve --port 3001 --reload
         autoxgb serve --cors-origin http://localhost:5173
+        autoxgb serve --host 0.0.0.0 --tokens-file tokens.toml
     """
     from autoxgb.utils.logger import json_logging
+
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
 
     data_dir.mkdir(parents=True, exist_ok=True)
     if not json_logging():
@@ -896,6 +977,7 @@ def serve(
             reload=reload,
             data_dir=str(data_dir),
             cors_origins=cors_origin or None,
+            insecure_no_auth=insecure_no_auth,
         )
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
@@ -1080,6 +1162,19 @@ def mcp(
     home: Optional[Path] = typer.Option(
         None, "--home", help="Workspace directory (default: $AUTOXGB_HOME or ~/.autoxgb)"
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes for HTTP transports; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Run the AutoXGBoost MCP server (for Claude, Cursor, VS Code, agent SDKs).
@@ -1087,10 +1182,50 @@ def mcp(
     Example:
         autoxgb mcp
         autoxgb mcp --transport streamable-http --port 8765
+        autoxgb mcp --transport streamable-http --tokens-file tokens.toml
     """
     from autoxgb.mcp_server import main as mcp_main
 
-    mcp_main(transport=transport, host=host, port=port, home=str(home) if home else None)
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
+    mcp_main(
+        transport=transport,
+        host=host,
+        port=port,
+        home=str(home) if home else None,
+        insecure_no_auth=insecure_no_auth,
+    )
+
+
+@app.command("hash-token")
+def hash_token_command(
+    name: str = typer.Option("studio", "--name", help="Name recorded with the token."),
+    scope: List[str] = typer.Option(
+        ["read"], "--scope", help="read, train or admin. Repeat for several."
+    ),
+) -> None:
+    """
+    Create a random bearer token and print it with a [[tokens]] entry for the tokens file.
+
+    The token is shown once; only its SHA-256 hash goes in the file.
+
+    Example:
+        autoxgb hash-token --name alice --scope train >> tokens.toml
+    """
+    import secrets
+
+    from autoxgb.api.auth import SCOPES, hash_token
+
+    bad = [s for s in scope if s not in SCOPES]
+    if bad:
+        console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
+        raise typer.Exit(code=2)
+    token = secrets.token_urlsafe(32)
+    scopes = ", ".join(f'"{s}"' for s in scope)
+    typer.echo(f"# token (keep it secret, shown once): {token}", err=True)
+    typer.echo(
+        f'[[tokens]]\nname = {json.dumps(name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
+    )
 
 
 if __name__ == "__main__":

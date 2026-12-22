@@ -1,9 +1,10 @@
 """Unit tests for ModelEvaluator."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from autoxgb.validation.evaluator import ModelEvaluator, gains_table
+from autoxgb.validation.evaluator import ModelEvaluator, calibration_report, gains_table
 
 
 def test_evaluator_classification_metrics():
@@ -324,3 +325,81 @@ def test_alert_budgets_on_small_holdouts_without_positives():
     assert metrics["alert_rate_at_1pct"] == pytest.approx(1 / 3)
     with pytest.raises(ValueError, match="finite"):
         alert_budget_metrics(np.array([1, 0]), np.array([0.1, np.nan]))
+
+
+def _bands(rows):
+    return pd.DataFrame(rows, columns=["count", "mean_score", "bad_rate"])
+
+
+def test_calibration_report_gives_expected_and_maximum_calibration_error():
+    # #379: two bands of 50 rows, each 0.1 off, so ECE and MCE are both 0.1
+    bands = _bands([(50, 0.2, 0.3), (50, 0.8, 0.7)])
+    report = calibration_report(np.array([0, 1]), np.array([0.2, 0.8]), bands)
+    assert report["ece"] == pytest.approx(0.1)
+    assert report["mce"] == pytest.approx(0.1)
+    assert isinstance(report["ece"], float) and isinstance(report["mce"], float)
+
+
+def test_ece_weights_the_gaps_by_band_count_and_mce_takes_the_largest():
+    bands = _bands([(30, 0.5, 0.4), (10, 0.9, 0.5)])
+    report = calibration_report(np.array([0, 1]), np.array([0.5, 0.9]), bands)
+    assert report["ece"] == pytest.approx((30 * 0.1 + 10 * 0.4) / 40)
+    assert report["mce"] == pytest.approx(0.4)
+
+
+def test_empty_bands_are_left_out_of_ece_and_mce():
+    bands = _bands([(0, 0.9, np.nan), (40, 0.3, 0.25)])
+    report = calibration_report(np.array([0, 1]), np.array([0.3, 0.3]), bands)
+    assert report["ece"] == pytest.approx(0.05)
+    assert report["mce"] == pytest.approx(0.05)
+
+
+def test_calibration_report_accepts_list_inputs():
+    y = np.array([0, 1, 0, 1])
+    scores = np.array([0.1, 0.8, 0.3, 0.9])
+    bands = _bands([(4, 0.525, 0.5)])
+    assert calibration_report(y.tolist(), scores.tolist(), bands) == calibration_report(
+        y, scores, bands
+    )
+
+
+def test_calibration_report_rejects_invalid_inputs():
+    bands = _bands([(2, 0.5, 0.5)])
+    with pytest.raises(ValueError, match="equally sized"):
+        calibration_report(np.array([0, 1]), np.array([0.2, 0.8]).reshape(-1, 1), bands)
+    with pytest.raises(ValueError, match="equally sized"):
+        calibration_report(np.array([0, 1]), np.array([0.2]), bands)
+    with pytest.raises(ValueError, match="finite scores"):
+        calibration_report(np.array([0, 1]), np.array([0.2, np.nan]), bands)
+    with pytest.raises(ValueError, match="binary labels"):
+        calibration_report(np.array([0, 2]), np.array([0.2, 0.8]), bands)
+
+
+@pytest.mark.parametrize("task", ["clasification", "Classification", "binary", "", None])
+def test_evaluator_rejects_an_unknown_task(task):
+    with pytest.raises(ValueError, match="task must be one of"):
+        ModelEvaluator(task=task)
+
+
+@pytest.mark.parametrize("task", ["classification", "regression", "auto"])
+def test_evaluator_accepts_the_three_tasks(task):
+    assert ModelEvaluator(task=task).task == task
+
+
+def test_evaluate_accepts_list_inputs_for_auto_classification():
+    # #410: plain Python lists should not fail in _detect_task()
+    y_true = [0, 1, 1, 0]
+    y_pred = [0, 1, 0, 0]
+    auto_metrics = ModelEvaluator().evaluate(y_true, y_pred)
+    explicit_metrics = ModelEvaluator(task="classification").evaluate(y_true, y_pred)
+    assert auto_metrics["accuracy"] == pytest.approx(0.75)
+    assert auto_metrics == explicit_metrics
+
+
+def test_evaluate_accepts_list_inputs_for_auto_regression():
+    # #410: float lists with many distinct values should be detected as regression
+    y_true = [0.5 + i * 0.3 for i in range(25)]
+    y_pred = [0.5 + i * 0.3 for i in range(25)]
+    auto_metrics = ModelEvaluator().evaluate(y_true, y_pred)
+    explicit_metrics = ModelEvaluator(task="regression").evaluate(y_true, y_pred)
+    assert auto_metrics == explicit_metrics

@@ -108,6 +108,9 @@ class S3Storage(StorageBackend):
         """Delete object from S3."""
         from botocore.exceptions import ClientError
 
+        if not self.exists(key):
+            return False
+
         full_key = self._get_full_key(key)
 
         try:

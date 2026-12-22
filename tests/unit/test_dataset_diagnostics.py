@@ -1,5 +1,7 @@
 """Unit tests for DatasetDiagnostics."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -225,14 +227,16 @@ def test_save_report(sample_data, tmp_path):
         assert "Dataset Diagnostics Report" in content
 
 
-def test_empty_dataframe():
-    """Test with empty DataFrame."""
-    df = pd.DataFrame()
-    diagnostics = DatasetDiagnostics(df)
-    results = diagnostics.analyze()
-
-    assert results["basic_info"]["n_rows"] == 0
-    assert results["basic_info"]["n_columns"] == 0
+@pytest.mark.parametrize(
+    "data",
+    [pd.DataFrame(columns=["a", "b"]), pd.DataFrame(index=[0, 1]), pd.DataFrame()],
+    ids=["no-rows", "no-columns", "neither"],
+)
+def test_empty_dataframe(data):
+    with pytest.raises(
+        ValueError, match="DatasetDiagnostics requires at least one row and one column"
+    ):
+        DatasetDiagnostics(data)
 
 
 def test_single_column_dataframe():
@@ -293,3 +297,20 @@ def test_target_correlations_ranked_by_magnitude():
     assert target_corr[0]["correlation"] < 0
     assert target_corr[1]["feature"] == "weak_positive"
     assert target_corr[1]["correlation"] > 0
+
+
+def test_analyze_result_is_json_serializable_with_duplicates():
+    df = pd.DataFrame(
+        {
+            "num": [1.0, 2.0, 2.0, 3.0],
+            "cat": ["a", "b", "b", "c"],
+        }
+    )
+
+    result = DatasetDiagnostics(df).analyze()
+
+    assert type(result["basic_info"]["duplicates"]) is int
+    assert result["basic_info"]["duplicates"] == 1
+    assert type(result["basic_info"]["duplicate_percentage"]) is float
+    assert result["basic_info"]["duplicate_percentage"] == pytest.approx(25.0)
+    json.dumps(result)

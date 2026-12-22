@@ -70,6 +70,37 @@ Output from one run: `{'roc_auc': 0.777, 'accuracy': 0.8183, 'log_loss': 0.4303}
 The scikit-learn style equivalent is `autoxgb.sklearn.AutoXGBClassifier`. See
 [integrations.md](integrations.md).
 
+### Save a tabular model without pickle
+
+For uncalibrated classification or regression, use the same fitted trainer
+and select the native format explicitly in both calls.
+
+```python
+trainer.save("credit_model.ubj", format="native")
+restored = AutoXGBTrainer.load("credit_model.ubj", format="native")
+assert (restored.predict_proba(X.head())[:, 1] == proba).all()
+```
+
+Copy the XGBoost UBJSON file, its `.json` companion, `.sha256` and any
+`.sig` together. The version 1 JSON records the fitted preprocessing
+rules, feature order, class labels and training metadata, including the
+manifest. Keep any separately generated model card with the files.
+Undefined reporting metrics are recorded as JSON `null`. Treat the JSON
+as sensitive because it may contain category names and fitted statistics.
+
+The trainer records the last successful save or load in `saved_format_`.
+Pass `model_format=restored.saved_format_` to `ModelCardGenerator` to
+record it on a card. Workspace and Studio cards include it when known.
+The training manifest stays unchanged.
+
+The native loader rejects a missing or mismatched companion, an unsupported
+version or a different encoded feature order. It never tries pickle.
+Omitting `format` selects pickle regardless of the filename. Use the default
+for existing trusted pickle files. Native version 1 does not support calibrated
+models, temporal forecasters, custom transformers or non-JSON category values.
+Use string column names and finite fitted preprocessing statistics.
+Only load files from trusted sources. See [model checks](../SECURITY.md#checking-a-saved-model).
+
 ## 3. Time-ordered data: walk-forward
 
 ```bash

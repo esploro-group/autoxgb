@@ -400,6 +400,7 @@ import type { Experiment } from '@/types'
 import StatusBadge from '@/components/StatusBadge.vue'
 import BarChart from '@/components/BarChart.vue'
 import { exportToJSON, generateExperimentReport, downloadReport } from '@/utils/export'
+import { authHeaders } from '@/services/api'
 import {
   BeakerIcon,
   PlusIcon,
@@ -509,7 +510,7 @@ function importanceTitle(exp: Experiment) {
 
 async function loadModelCard(exp: Experiment) {
   try {
-    const res = await fetch(`/api/experiments/${exp.id}/model-card`)
+    const res = await fetch(`/api/experiments/${exp.id}/model-card`, { headers: authHeaders() })
     if (!res.ok) throw new Error(await res.text())
     modelCard.value = (await res.json()).markdown
   } catch (error) {

@@ -11,6 +11,7 @@ with one sub-directory per trained model::
     <root>/models/<model_id>/comparison-<challenger>.json  # latest paired results
     <root>/models/<model_id>/model_card.groups.md  # optional aggregate holdout section
     <root>/models/<model_id>/model_card.md  # written by ``model_card()``
+    <root>/models/<model_id>/model_card.json  # machine-readable companion
 
 Models are only ever loaded from inside the workspace (by id), never from an
 arbitrary path, because loading a pickle executes code.
@@ -18,6 +19,7 @@ arbitrary path, because loading a pickle executes code.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -118,6 +120,8 @@ class Workspace:
         df = self.load_data(path)
         if target is not None and target not in df.columns:
             raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
+        if df.empty:
+            raise WorkspaceError(f"Dataset {path} has no rows or no columns; nothing to profile")
         diag = DatasetDiagnostics(df, target_column=target).analyze()
 
         columns = []
@@ -292,6 +296,7 @@ class Workspace:
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "autoxgb_version": __version__,
             "manifest": trainer.manifest,
+            "model_format": trainer.saved_format_,
             "data_path": str(self.resolve_data_path(data_path)),
             "target": target,
             "task": trainer.task,
@@ -325,6 +330,7 @@ class Workspace:
             meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
         (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        self._refresh_artefact(model_id)
         return meta
 
     # ------------------------------------------------------------- registry
@@ -366,6 +372,19 @@ class Workspace:
             meta,
             json.loads(monitoring.read_text()) if monitoring.exists() else None,
             [json.loads(p.read_text()) for p in sorted(folder.glob("comparison-*.json"))],
+        )
+
+    def _refresh_artefact(self, model_id: str) -> None:
+        """Record a fresh inventory snapshot and pin the saved reports."""
+        from autoxgb.artefact import refresh_artefact
+
+        folder = self._model_dir(model_id)
+        if not (folder / "artefact.json").exists():
+            return  # Legacy models have no save-time provenance sidecar.
+        self._save_evidence(model_id, "inventory.json", self.inventory(model_id))
+        experiment = self.governed_experiment(model_id)
+        refresh_artefact(
+            folder / "model.pkl", experiment_id=experiment.experiment_id if experiment else None
         )
 
     def _save_evidence(self, model_id: str, filename: str, data: dict[str, Any]) -> None:
@@ -617,10 +636,17 @@ class Workspace:
         intended_use: list[str] | None = None,
         limitations: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Generate (and save) a Markdown model card from the stored training record."""
-        text = self._render_model_card(model_id, intended_use, limitations)
+        """Generate and save Markdown and JSON cards from the stored training record."""
         path = self._model_dir(model_id) / "model_card.md"
-        path.write_text(text)
+        text = self._render_model_card(
+            model_id,
+            intended_use,
+            limitations,
+            json_path=path.with_suffix(".json"),
+            standalone_development=self.governed_experiment(model_id) is not None,
+        )
+        path.write_text(text, encoding="utf-8")
+        self._refresh_artefact(model_id)
         return {"model_id": model_id, "path": str(path), "markdown": text}
 
     def _render_model_card(
@@ -630,6 +656,9 @@ class Workspace:
         limitations: list[str] | None,
         *,
         development_note: str | None = None,
+        json_path: Path | None = None,
+        governance: dict[str, Any] | None = None,
+        standalone_development: bool = False,
     ) -> str:
         """Render without overwriting the standalone card when an experiment calls us."""
         from autoxgb.reporting.model_card import ModelCardGenerator
@@ -641,7 +670,14 @@ class Workspace:
             model_version=meta["model_id"],
             model_type="XGBoost (AutoXGBoost)",
             task_type=meta["task"],
+            model_format=meta.get("model_format"),
         )
+        card.target = meta["target"]
+        card.template = meta.get("template")
+        model_path = self._model_dir(model_id) / "model.pkl"
+        if model_path.exists():
+            with model_path.open("rb") as model_file:
+                card.model_sha256 = hashlib.file_digest(model_file, "sha256").hexdigest()
         card.add_training_details(
             n_samples=meta["n_rows"],
             training_duration=meta.get("training_seconds"),
@@ -733,13 +769,27 @@ class Workspace:
                 )
             return text
 
+        def write_json(path: Path, evidence: dict[str, Any] | None = None) -> None:
+            path.write_text(
+                json.dumps(_jsonable(card.to_dict(evidence)), indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+
         if development_note:
-            # A governed run also produces a standalone card in the model directory.
+            # Preserve the legacy standalone Markdown wording for governed models.
             path = self._model_dir(model_id) / "model_card.md"
             if not path.exists():
-                path.write_text(render())
-            card.development_note = development_note
-        return render()
+                path.write_text(render(), encoding="utf-8")
+                card.development_note = development_note
+                write_json(path.with_suffix(".json"))
+        card.development_note = development_note
+        text = render()
+        if json_path is not None:
+            if standalone_development:
+                # Label the JSON evidence accurately without changing legacy Markdown.
+                card.development_note = "Development results only; not the out-of-time holdout."
+            write_json(json_path, governance)
+        return text
 
 
 def scoring_guard_for_file(

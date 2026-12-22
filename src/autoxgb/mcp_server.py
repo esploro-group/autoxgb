@@ -16,6 +16,8 @@ Environment:
     AUTOXGB_HOME          workspace directory (default ``~/.autoxgb``)
     AUTOXGB_ALLOWED_DIRS  optional ``os.pathsep``-separated allowlist of data dirs
     AUTOXGB_MCP_WORKERS   concurrent training jobs (default 1)
+    AUTOXGB_API_TOKENS_FILE  optional hashed bearer tokens for the HTTP transports
+                          (see ``autoxgb/api/auth.py``); unset means no authentication
 """
 
 from __future__ import annotations
@@ -468,22 +470,57 @@ def _run_stdio(mcp: Any) -> None:
     anyio.run(_serve)
 
 
+def http_app(mcp: Any, kind: str = "streamable-http", tokens: Any = None) -> Any:
+    """The ASGI app for an HTTP transport, wrapped in a bearer-token guard if ``tokens``.
+
+    The MCP SDK's own Host/Origin checks (DNS-rebinding protection) stay in place:
+    the guard wraps the SDK's app rather than replacing it.
+    """
+    from autoxgb.api.auth import MCPTokenGuard, mcp_tool_scope
+
+    host, port = mcp._autoxgb_http["host"], mcp._autoxgb_http["port"]
+    factory = mcp.sse_app if kind == "sse" else mcp.streamable_http_app
+    if MCP_V2:  # pragma: no cover - mcp 2.x takes the bind address here
+        try:
+            app = factory(host=host, port=port)
+        except TypeError:
+            app = factory()
+    else:
+        app = factory()
+    if tokens is None:
+        return app
+    return MCPTokenGuard(app, tokens, mcp_tool_scope(mcp))
+
+
 def main(
     transport: str = "stdio",
     host: str = "127.0.0.1",
     port: int = 8765,
     home: str | None = None,
+    insecure_no_auth: bool = False,
 ) -> None:
+    from autoxgb.api.auth import NO_AUTH_WARNING, load_token_store
+    from autoxgb.api.security import is_loopback_host
+
     os.environ.setdefault("AUTOXGB_PROGRESS_BAR", "0")
+    is_http = transport in ("streamable-http", "http", "sse")
+    tokens = load_token_store() if is_http else None
     ws = Workspace(home) if home else Workspace()
     mcp = create_server(ws, host=host, port=port)
     logger.info("Starting MCP server %s over %s", __version__, transport)
+    if is_http and tokens is None and not is_loopback_host(host) and not insecure_no_auth:
+        logger.warning(NO_AUTH_WARNING.format(service="The MCP server", host=host))
     try:
         if transport == "stdio":
             _run_stdio(mcp)
-        elif transport in ("streamable-http", "http", "sse"):
+        elif is_http:
             kind = "sse" if transport == "sse" else "streamable-http"
-            if MCP_V2:
+            if tokens is not None:
+                import uvicorn
+
+                logger.info("Bearer-token authentication on (%d tokens)", len(tokens))
+                uvicorn.run(http_app(mcp, kind, tokens), host=host, port=port)
+            elif MCP_V2:
                 mcp.run(kind, host=host, port=port)
             else:
                 mcp.run(transport=kind)
@@ -508,8 +545,13 @@ def cli() -> None:
     p.add_argument(
         "--home", default=None, help="Workspace directory (default $AUTOXGB_HOME or ~/.autoxgb)"
     )
+    p.add_argument(
+        "--insecure-no-auth",
+        action="store_true",
+        help="Silence the warning about a non-loopback bind without AUTOXGB_API_TOKENS_FILE",
+    )
     a = p.parse_args()
-    main(a.transport, a.host, a.port, a.home)
+    main(a.transport, a.host, a.port, a.home, a.insecure_no_auth)
 
 
 if __name__ == "__main__":

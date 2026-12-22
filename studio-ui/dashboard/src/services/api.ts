@@ -17,6 +17,27 @@ const api = axios.create({
   },
 })
 
+// Optional bearer token (when the API runs with AUTOXGB_API_TOKENS_FILE).
+// Stored in this browser only; set it with setApiToken() or in the devtools console:
+//   localStorage.setItem('autoxgb.apiToken', '<token>')
+const API_TOKEN_KEY = 'autoxgb.apiToken'
+
+export const setApiToken = (token: string | null) => {
+  if (token) localStorage.setItem(API_TOKEN_KEY, token)
+  else localStorage.removeItem(API_TOKEN_KEY)
+}
+
+export const authHeaders = (): Record<string, string> => {
+  const token = localStorage.getItem(API_TOKEN_KEY)
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem(API_TOKEN_KEY)
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
 // Dashboard
 export const getDashboardStats = () =>
   api.get<DashboardStats>('/dashboard')

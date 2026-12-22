@@ -61,6 +61,16 @@ proba = model.predict(X_new, params={"proba": True})
 Pass `registered_model_name=` to register the model in one step. Only
 `mlflow-skinny` is required.
 
+### CLI Tracking
+
+You can also log training runs directly from the CLI with `--mlflow-experiment` and `--mlflow-tracking-uri`:
+
+```bash
+autoxgb train data.csv target --mlflow-experiment my-experiment --mlflow-tracking-uri http://localhost:5000
+```
+
+This is optional; training runs are not logged to MLflow unless `--mlflow-experiment` is specified. If MLflow is not installed, the command reports a clear error (`uv sync --extra mlflow` or `pip install mlflow-skinny`). Passing `--mlflow-tracking-uri` without `--mlflow-experiment` is rejected.
+
 ## ONNX
 
 ```python

@@ -164,7 +164,7 @@ class NotificationService:
     def send_retraining_notification(
         self,
         status: str,
-        metrics: Optional[Dict[str, float]] = None,
+        metrics: Optional[Dict[str, Optional[float]]] = None,
         training_duration: Optional[float] = None,
         timestamp: Optional[datetime] = None,
         additional_info: Optional[Dict[str, Any]] = None,
@@ -180,7 +180,13 @@ class NotificationService:
 
         Returns:
             Dictionary of channel: success status
+
+        Raises:
+            ValueError: If ``status`` is not "success" or "failed".
         """
+        if status not in ("success", "failed"):
+            raise ValueError(f"status must be 'success' or 'failed', got {status!r}")
+
         if timestamp is None:
             timestamp = datetime.now()
 
@@ -302,14 +308,13 @@ class NotificationService:
             msg.attach(MIMEText(message, "plain"))
 
             # Connect and send
-            server = smtplib.SMTP(config["smtp_host"], config["smtp_port"])
-            server.starttls()
+            with smtplib.SMTP(config["smtp_host"], config["smtp_port"], timeout=10) as server:
+                server.starttls()
 
-            if "username" in config and "password" in config:
-                server.login(config["username"], config["password"])
+                if "username" in config and "password" in config:
+                    server.login(config["username"], config["password"])
 
-            server.send_message(msg)
-            server.quit()
+                server.send_message(msg)
 
             return True
 
@@ -484,7 +489,7 @@ class NotificationService:
     def _format_retraining_message(
         self,
         status: str,
-        metrics: Optional[Dict[str, float]],
+        metrics: Optional[Dict[str, Optional[float]]],
         training_duration: Optional[float],
         timestamp: datetime,
         additional_info: Optional[Dict[str, Any]] = None,
