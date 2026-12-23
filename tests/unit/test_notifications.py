@@ -1,6 +1,7 @@
 """Tests for NotificationService."""
 
 import smtplib
+from copy import deepcopy
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -123,3 +124,16 @@ def test_email_connection_is_closed(failing_step):
     smtp.assert_called_once_with("smtp.example.com", 587, timeout=10)
     if failing_step is None:
         server.send_message.assert_called_once()
+
+
+def test_default_file_channel_does_not_change_callers_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = {"slack": {"webhook_url": "https://example.com/hook"}}
+    before = deepcopy(config)
+
+    service = NotificationService(enabled_channels=["file"], config=config, use_narrative=False)
+
+    assert service.send_custom_alert("subject", "message") == {"file": True}
+    assert config == before
+    (log,) = (tmp_path / "logs").iterdir()
+    assert "subject" in log.read_text()

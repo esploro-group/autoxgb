@@ -187,6 +187,8 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `NotificationService` no longer adds a default `file` entry to the config dict passed in by the
+  caller (#535).
 - `Config.from_file` raises a clear `ValueError` when the file does not hold a mapping of settings,
   instead of a `TypeError` about `**`. Empty YAML and JSON `null` both load default settings (#537).
 - Storage `list_pipelines`, `list_models` and `list_runs` return ids that contain `.json` or `.pkl` unchanged, instead of cutting those letters out of the middle (#534).
