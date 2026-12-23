@@ -47,12 +47,16 @@ fold scores are tuning scores, so they are optimistic
 ([#15](https://github.com/esploro-group/autoxgb/issues/15)). Expect breaking
 changes before 1.0. See [Roadmap](#roadmap).
 
-## Quickstart (about a minute)
+## Quickstart
 
 AutoXGBoost is not on PyPI yet (the first release will be published as
 `autoxgboost`), so install it from GitHub. You need Python 3.12 or later.
+Install it into a fresh virtual environment, and allow a few minutes for the
+first install: XGBoost and its dependencies take about 1 GB of disk (on Linux,
+XGBoost alone pulls in a roughly 200 MB NCCL library, even on a CPU-only machine).
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate   # on Windows: .venv\Scripts\activate
 pip install "autoxgboost @ git+https://github.com/esploro-group/autoxgb.git"
 
 # public data: UCI "Default of Credit Card Clients" (30,000 rows, CC BY 4.0), downloaded at runtime
