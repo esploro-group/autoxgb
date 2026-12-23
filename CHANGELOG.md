@@ -208,6 +208,7 @@ package and the command stay `autoxgb`.
 - `LocalStorage.list` returns keys with `/` on every platform, so listing pipelines,
   models and runs works on Windows (#545).
 - `PipelineEngine` feature-engineering steps build date features from text date columns instead of encoding them as categories first, which made every date 1970-01-01.
+- `PipelineEngine` feature-engineering steps with `scale_features=True` no longer fail with a scikit-learn error when there are no numeric feature columns to scale.
 - `PipelineEngine` preprocess steps apply `max_missing_ratio` before filling missing values, so columns with too many gaps are dropped instead of always kept.
 - `PipelineEngine` preprocess steps fill missing values in `float32`, `int32` and nullable numeric columns with the requested mean, median or zero instead of the mode.
 - `PipelineEngine` preprocess steps reject an unknown `missing_strategy` instead of silently leaving numeric gaps unfilled.
