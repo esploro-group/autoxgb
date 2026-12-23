@@ -215,3 +215,41 @@ def test_json_result_normalizes_nonfinite_metrics_and_keeps_warnings_off_stdout(
     capture = capsys.readouterr()
     assert _strict_json(capture.out) == {"metrics": {"not_defined": None, "unbounded": None}}
     assert capture.err == "progress\n"
+
+
+def test_forecast_accepts_pq_parquet_suffix(tmp_path, monkeypatch):
+    import pandas as pd
+
+    dataset = tmp_path / "sales.pq"
+    dataset.write_bytes(b"read_parquet is monkeypatched so the bytes are not parsed")
+    frame = pd.DataFrame(
+        {
+            "date": pd.date_range("2025-01-01", periods=60, freq="D"),
+            "target": [float(i % 10) for i in range(60)],
+        }
+    )
+
+    def fake_read_parquet(path, *args, **kwargs):
+        assert Path(path) == dataset
+        return frame
+
+    monkeypatch.setattr(pd, "read_parquet", fake_read_parquet)
+    result = runner.invoke(
+        app,
+        [
+            "forecast",
+            str(dataset),
+            "date",
+            "target",
+            "--horizon",
+            "3",
+            "--output-dir",
+            str(tmp_path / "forecast"),
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    projected = _strict_json(result.stdout)
+    assert projected["steps"] == 3
+    assert Path(projected["forecast_path"]).is_file()

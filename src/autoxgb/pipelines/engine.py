@@ -608,7 +608,8 @@ class PipelineEngine:
             raise ValueError("No trained model")
 
         # Get data to predict on
-        data = config.get("data") or context.get("predict_data") or context.get("X_test")
+        candidates = (config.get("data"), context.get("predict_data"), context.get("X_test"))
+        data = next((d for d in candidates if d is not None), None)
 
         if data is None:
             raise ValueError("No data to predict on")
