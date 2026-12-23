@@ -187,7 +187,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
-- Storage `list_pipelines`, `list_models` and `list_runs` return ids that contain `.json` or `.pkl` unchanged, instead of cutting those letters out of the middle.
+- Storage `list_pipelines`, `list_models` and `list_runs` return ids that contain `.json` or `.pkl` unchanged, instead of cutting those letters out of the middle (#534).
 - `PipelineEngine` feature-engineering steps build date features from text date columns instead of encoding them as categories first, which made every date 1970-01-01.
 - `PipelineEngine` preprocess steps apply `max_missing_ratio` before filling missing values, so columns with too many gaps are dropped instead of always kept.
 - `PipelineEngine` preprocess steps fill missing values in `float32`, `int32` and nullable numeric columns with the requested mean, median or zero instead of the mode.
