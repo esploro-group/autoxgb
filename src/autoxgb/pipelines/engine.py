@@ -422,6 +422,17 @@ class PipelineEngine:
         config = step.config
         original_cols = len(df.columns)
 
+        # Create datetime features before encoding, which would replace text dates with category codes
+        datetime_cols = config.get("datetime_columns", [])
+        for col in datetime_cols:
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col], errors="coerce")
+                df[f"{col}_year"] = df[col].dt.year
+                df[f"{col}_month"] = df[col].dt.month
+                df[f"{col}_day"] = df[col].dt.day
+                df[f"{col}_dayofweek"] = df[col].dt.dayofweek
+                df = df.drop(columns=[col])
+
         # Encode categorical columns
         if config.get("encode_categorical", True):
             categorical_cols = df.select_dtypes(include=["object", "category", "string"]).columns
@@ -433,17 +444,6 @@ class PipelineEngine:
                     else:
                         dummies = pd.get_dummies(df[col], prefix=col, drop_first=True)
                         df = pd.concat([df.drop(columns=[col]), dummies], axis=1)
-
-        # Create datetime features
-        datetime_cols = config.get("datetime_columns", [])
-        for col in datetime_cols:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col], errors="coerce")
-                df[f"{col}_year"] = df[col].dt.year
-                df[f"{col}_month"] = df[col].dt.month
-                df[f"{col}_day"] = df[col].dt.day
-                df[f"{col}_dayofweek"] = df[col].dt.dayofweek
-                df = df.drop(columns=[col])
 
         # Scale numeric columns
         if config.get("scale_features", False):
