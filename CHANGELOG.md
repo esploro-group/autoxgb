@@ -185,6 +185,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `PipelineEngine` preprocess steps no longer change the DataFrame passed in through `context["data"]`, and no longer rely on chained `fillna(inplace=True)`.
 - `PipelineEngine` `load_data` steps match file extensions case-insensitively and accept `.pq` Parquet files (#525).
 - `Config` rejects `default_test_size` outside (0, 1) and `default_n_trials` or `early_stopping_rounds` below 1 instead of storing them (#511).
 - `autoxgb forecast` accepts `.pq` Parquet files, as `train`, `validate` and `explain` already do (#513).

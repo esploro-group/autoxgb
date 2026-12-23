@@ -359,6 +359,7 @@ class PipelineEngine:
 
         config = step.config
         original_shape = df.shape
+        df = df.copy()
 
         # Handle missing values
         if config.get("handle_missing", True):
@@ -368,15 +369,14 @@ class PipelineEngine:
                 if df[col].isnull().any():
                     if df[col].dtype in ["float64", "int64"]:
                         if strategy == "mean":
-                            df[col].fillna(df[col].mean(), inplace=True)
+                            df[col] = df[col].fillna(df[col].mean())
                         elif strategy == "median":
-                            df[col].fillna(df[col].median(), inplace=True)
+                            df[col] = df[col].fillna(df[col].median())
                         elif strategy == "zero":
-                            df[col].fillna(0, inplace=True)
+                            df[col] = df[col].fillna(0)
                     else:
-                        df[col].fillna(
-                            df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown",
-                            inplace=True,
+                        df[col] = df[col].fillna(
+                            df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown"
                         )
 
         # Remove duplicates
