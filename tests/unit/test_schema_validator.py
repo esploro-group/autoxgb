@@ -2,10 +2,11 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from autoxgb.preprocessing.validator import SchemaValidator
+from autoxgb.preprocessing.validator import DataSchema, SchemaValidator
 
 SAMPLE_CSV = Path(__file__).resolve().parents[2] / "examples" / "sample_classification.csv"
 
@@ -78,6 +79,37 @@ class TestSchemaValidator:
         assert validator.validate(bad) is False
         assert validator.get_report()["errors"][0]["error_type"] == "invalid_values"
 
+    @pytest.mark.parametrize("dtype", ["object", "string", "category"])
+    def test_unseen_category_fails_for_every_text_dtype(self, dtype):
+        train = pd.DataFrame({"region": ["north", "south", "north"]}).astype(dtype)
+        validator = SchemaValidator()
+        schema = validator.infer_schema(train)
+        assert schema.columns[0].allowed_values == ["north", "south"]
+        assert validator.validate(train) is True
+
+        bad = pd.DataFrame({"region": ["north", "mars"]}).astype(dtype)
+        assert validator.validate(bad) is False
+        assert [e["error_type"] for e in validator.get_report()["errors"]] == ["invalid_values"]
+
+    def test_string_column_with_missing_value_infers_plain_allowed_values(self):
+        train = pd.DataFrame({"region": ["north", None, "south", "north"]}, dtype="string")
+        validator = SchemaValidator()
+        schema = validator.infer_schema(train)
+
+        allowed = schema.columns[0].allowed_values
+        assert allowed == ["north", "south"]
+        assert all(type(value) is str for value in allowed)
+        assert DataSchema.model_validate_json(schema.model_dump_json()) == schema
+        assert validator.validate(train) is True
+
+    def test_object_schema_validates_same_data_as_string(self):
+        train = pd.DataFrame({"region": ["north", "south", "north"]}, dtype="object")
+        validator = SchemaValidator()
+        validator.infer_schema(train)
+
+        assert validator.validate(train.astype("string")) is True
+        assert validator.get_report()["errors"] == []
+
     def test_strict_mode_raises_on_error(self):
         df = _sample_df()
         validator = SchemaValidator(strict=True)
@@ -126,3 +158,32 @@ class TestSchemaValidator:
         assert len(errors) == 1
         assert errors[0]["error_type"] == "duplicates"
         assert "1 duplicate values" in errors[0]["message"]
+
+
+class TestSchemaNonStringColumnNames:
+    def test_infer_schema_accepts_integer_column_names(self):
+        df = pd.DataFrame(np.arange(6).reshape(3, 2))
+
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+
+        assert [c.name for c in schema.columns] == [0, 1]
+        assert validator.validate(df) is True
+
+    def test_mixed_column_labels_round_trip(self):
+        df = pd.DataFrame({0: [1, 2, 3], "region": ["north", "south", "north"]})
+
+        validator = SchemaValidator()
+        schema = validator.infer_schema(df)
+
+        assert [c.name for c in schema.columns] == [0, "region"]
+        assert validator.validate(df) is True
+
+    def test_missing_integer_column_is_named_in_the_error(self):
+        df = pd.DataFrame({0: [1, 2, 3], 1: ["a", "b", "c"]})
+        validator = SchemaValidator()
+        validator.infer_schema(df)
+
+        assert validator.validate(df.drop(columns=[0])) is False
+        errors = validator.get_report()["errors"]
+        assert any(e["error_type"] == "missing_columns" and "0" in e["message"] for e in errors)

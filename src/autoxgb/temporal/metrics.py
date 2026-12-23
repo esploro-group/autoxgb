@@ -10,15 +10,22 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 MetricInput = Union[np.ndarray, pd.Series, List[float]]
 
 
-def _as_array(values: MetricInput) -> np.ndarray:
-    """Convert a metric input to a float array."""
-    return np.asarray(values, dtype=float)
+def _as_array(values: MetricInput, name: str) -> np.ndarray:
+    """Convert a metric input to a finite float array.
+
+    Raises:
+        ValueError: If ``values`` contains missing (NaN) or infinite values.
+    """
+    array = np.asarray(values, dtype=float)
+    if not np.isfinite(array).all():
+        raise ValueError(f"{name} contains missing or infinite values")
+    return array
 
 
 def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.ndarray]:
-    """Convert a true/predicted pair, requiring matching, non-zero lengths."""
-    true_array = _as_array(y_true)
-    pred_array = _as_array(y_pred)
+    """Convert a true/predicted pair, requiring finite values and matching non-zero lengths."""
+    true_array = _as_array(y_true, "y_true")
+    pred_array = _as_array(y_pred, "y_pred")
     if len(true_array) != len(pred_array):
         raise ValueError(
             f"y_true and y_pred have different lengths: " f"{len(true_array)} != {len(pred_array)}"
@@ -29,7 +36,7 @@ def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.n
 
 
 def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Return actual and lagged values for the seasonal naive forecast."""
+    """Return actual and lagged finite values for the seasonal naive forecast."""
     if (
         isinstance(seasonal_period, bool)
         or not isinstance(seasonal_period, (int, np.integer))
@@ -37,7 +44,7 @@ def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarr
     ):
         raise ValueError("seasonal_period must be an integer >= 1")
     period = int(seasonal_period)
-    train = _as_array(y_train)
+    train = _as_array(y_train, "y_train")
     if len(train) <= period:
         raise ValueError(
             f"y_train length ({len(train)}) must be greater than seasonal_period ({period})"
@@ -76,6 +83,10 @@ class TemporalMetrics:
 
         Returns:
             MASE score (lower is better, < 1 means better than naive)
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values, have invalid
+                lengths, or ``seasonal_period`` is invalid.
         """
         y_true, y_pred = _as_pair(y_true, y_pred)
         naive_actual, naive_forecast = _seasonal_pair(y_train, seasonal_period)
@@ -99,7 +110,8 @@ class TemporalMetrics:
     ) -> float:
         """Calculate Symmetric Mean Absolute Percentage Error (SMAPE).
 
-        SMAPE is bounded between 0 and 200%.
+        SMAPE is bounded between 0 and 200%. Rows where both actual and forecast
+        are zero count as zero error and remain in the average.
 
         Args:
             y_true: True values
@@ -107,18 +119,22 @@ class TemporalMetrics:
 
         Returns:
             SMAPE score (0-200%, lower is better)
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values or have
+                mismatched or empty lengths.
         """
         y_true, y_pred = _as_pair(y_true, y_pred)
 
         numerator = np.abs(y_true - y_pred)
         denominator = (np.abs(y_true) + np.abs(y_pred)) / 2
 
-        # Handle zero denominator
-        mask = denominator != 0
-        if not np.any(mask):
-            return 0.0
-
-        smape_values = numerator[mask] / denominator[mask]
+        smape_values = np.divide(
+            numerator,
+            denominator,
+            out=np.zeros_like(numerator),
+            where=denominator != 0,
+        )
         return float(100 * np.mean(smape_values))
 
     @staticmethod
@@ -138,6 +154,10 @@ class TemporalMetrics:
 
         Returns:
             MAPE score (percentage, lower is better)
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values or have
+                mismatched or empty lengths.
         """
         y_true, y_pred = _as_pair(y_true, y_pred)
 
@@ -176,6 +196,10 @@ class TemporalMetrics:
 
         Returns:
             RMSSE score (lower is better, < 1 means better than naive)
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values, have invalid
+                lengths, or ``seasonal_period`` is invalid.
         """
         y_true, y_pred = _as_pair(y_true, y_pred)
         naive_actual, naive_forecast = _seasonal_pair(y_train, seasonal_period)
@@ -210,6 +234,10 @@ class TemporalMetrics:
 
         Returns:
             Forecast bias
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values or have
+                mismatched or empty lengths.
         """
         y_true, y_pred = _as_pair(y_true, y_pred)
 
@@ -232,10 +260,14 @@ class TemporalMetrics:
 
         Returns:
             Coverage percentage (0-100%)
+
+        Raises:
+            ValueError: If inputs contain missing or infinite values, have
+                mismatched or empty lengths, or ``lower_bound > upper_bound``.
         """
-        y_true = _as_array(y_true)
-        lower_bound = _as_array(lower_bound)
-        upper_bound = _as_array(upper_bound)
+        y_true = _as_array(y_true, "y_true")
+        lower_bound = _as_array(lower_bound, "lower_bound")
+        upper_bound = _as_array(upper_bound, "upper_bound")
         if not (len(y_true) == len(lower_bound) == len(upper_bound)):
             raise ValueError(
                 "y_true, lower_bound and upper_bound have different lengths: "
@@ -278,7 +310,17 @@ class TemporalMetrics:
 
         Returns:
             Dictionary of all metrics
+
+        Raises:
+            ValueError: If exactly one prediction interval bound is provided or
+                any input contains missing or infinite values.
         """
+        if (lower_bound is None) != (upper_bound is None):
+            missing = "lower_bound" if lower_bound is None else "upper_bound"
+            raise ValueError(
+                f"{missing} is missing: lower_bound and upper_bound must be given together"
+            )
+
         y_true, y_pred = _as_pair(y_true, y_pred)
         metrics = {}
 

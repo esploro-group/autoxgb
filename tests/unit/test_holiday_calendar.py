@@ -11,6 +11,30 @@ from autoxgb.temporal.holidays import HolidayCalendar
 class TestHolidayCalendar:
     """Test HolidayCalendar functionality."""
 
+    @pytest.mark.parametrize("include_custom", [True, False])
+    @pytest.mark.parametrize(
+        "dates",
+        [
+            pd.Series(pd.to_datetime(["2024-01-01", None, None]), index=[10, 20, 30]),
+            pd.DatetimeIndex(["2024-01-01", pd.NaT, "2024-07-04"]),
+            ["2024-01-01", None, "2024-07-04"],
+            pd.PeriodIndex(["2024-01", pd.NaT], freq="M"),
+        ],
+    )
+    def test_first_missing_date_position(self, dates, include_custom):
+        calendar = HolidayCalendar(years=[2024], include_custom=include_custom)
+        with pytest.raises(ValueError, match="missing value at position 1"):
+            calendar.generate_features(dates)
+
+    @pytest.mark.parametrize("include_custom", [True, False])
+    def test_valid_dates_match_across_input_types(self, include_custom):
+        calendar = HolidayCalendar(years=[2024], include_custom=include_custom)
+        dates = ["2024-01-01", "2024-01-02", "2024-07-04"]
+        expected = calendar.generate_features(pd.DatetimeIndex(dates))
+        assert expected["is_holiday"].tolist() == [True, False, True]
+        for values in (dates, pd.Series(pd.to_datetime(dates), index=[10, 20, 30])):
+            pd.testing.assert_frame_equal(calendar.generate_features(values), expected)
+
     def test_initialization_default(self):
         """Test default initialization."""
         calendar = HolidayCalendar()
@@ -136,6 +160,22 @@ class TestHolidayCalendar:
 
         assert calendar.custom_events["promo"] == {date(2024, 11, 29)}
 
+    @pytest.mark.parametrize(
+        "single_date",
+        [
+            "2024-11-29",
+            date(2024, 11, 29),
+            datetime(2024, 11, 29, 13),
+            pd.Timestamp("2024-11-29T18:15:00"),
+        ],
+    )
+    def test_add_custom_event_single_date_is_one_item_list(self, single_date):
+        calendar = HolidayCalendar(years=[2024])
+        calendar.add_custom_event("Black Friday", single_date)
+
+        assert calendar.custom_events["Black Friday"] == {date(2024, 11, 29)}
+        assert calendar.is_custom_event("2024-11-29")
+
     @pytest.mark.parametrize("as_series", [False, True], ids=["index", "series"])
     def test_monthly_period_inputs_match_timestamps(self, as_series):
         calendar = HolidayCalendar(country="US", years=[2024])
@@ -203,6 +243,21 @@ class TestHolidayCalendar:
         # Check other days are not marked
         assert features["is_custom_event"].iloc[0] is False
         assert features["is_custom_event"].iloc[2] is False
+
+    def test_include_custom_false_omits_column_even_with_custom_events(self):
+        """include_custom=False must omit is_custom_event even after adding events."""
+        calendar = HolidayCalendar(country="US", years=[2024], include_custom=False)
+        dates = pd.date_range("2024-02-28", periods=4, freq="D")
+
+        before = calendar.generate_features(dates)
+        assert "is_custom_event" not in before.columns
+
+        calendar.add_custom_event("promo", ["2024-03-01"])
+        assert calendar.is_custom_event("2024-03-01") is True
+
+        after = calendar.generate_features(dates)
+        assert "is_custom_event" not in after.columns
+        assert list(after.columns) == list(before.columns)
 
     def test_days_to_next_holiday(self):
         """Test days_to_next_holiday calculation."""
@@ -360,8 +415,8 @@ class TestHolidayCalendar:
         dates = pd.date_range("2024-06-14", "2024-06-16", freq="D")
         features = calendar.generate_features(dates)
 
-        # Custom event feature should still be present
-        assert "is_custom_event" in features.columns
+        # Custom event feature must be omitted when include_custom=False
+        assert "is_custom_event" not in features.columns
 
     def test_year_boundary_handling(self):
         """Test holiday detection across year boundaries."""

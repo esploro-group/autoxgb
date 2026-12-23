@@ -59,9 +59,24 @@ class BiasAnalyzer:
             np.array(true_labels) if not isinstance(true_labels, np.ndarray) else true_labels
         )
         self.sensitive_features = sensitive_features.copy()
+        if task_type not in ("classification", "regression"):
+            raise ValueError(
+                f"task_type must be 'classification' or 'regression', got {task_type!r}"
+            )
         self.task_type = task_type
+        self._validate_lengths()
 
         self.bias_metrics: Dict[str, Any] = {}
+
+    def _validate_lengths(self) -> None:
+        n_predictions = len(self.predictions)
+        n_labels = len(self.true_labels)
+        n_rows = len(self.sensitive_features)
+        if not n_predictions == n_labels == n_rows:
+            raise ValueError(
+                "predictions, true_labels and sensitive_features must have the same length, "
+                f"got {n_predictions}, {n_labels} and {n_rows}"
+            )
 
     def holdout_report(
         self,
@@ -76,8 +91,7 @@ class BiasAnalyzer:
             np.isin(values, [0, 1]).all() for values in (self.predictions, self.true_labels)
         ):
             raise ValueError("Holdout group metrics require binary indicators")
-        if not len(self.true_labels) == len(self.predictions) == len(self.sensitive_features):
-            raise ValueError("Group labels and predictions must have matching lengths")
+        self._validate_lengths()
         if (
             isinstance(min_group_size, bool)
             or not isinstance(min_group_size, int)
@@ -161,8 +175,12 @@ class BiasAnalyzer:
         """
         if self.task_type == "classification":
             self.bias_metrics = self._analyze_classification_bias()
-        else:
+        elif self.task_type == "regression":
             self.bias_metrics = self._analyze_regression_bias()
+        else:
+            raise ValueError(
+                f"task_type must be 'classification' or 'regression', got {self.task_type!r}"
+            )
 
         return self.bias_metrics
 
@@ -548,7 +566,7 @@ class BiasAnalyzer:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         report = self.generate_report()
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(report)
 
         return output_path

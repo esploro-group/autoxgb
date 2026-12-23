@@ -63,3 +63,23 @@ def test_generate_report_distinguishes_booleans_from_integers(tmp_path):
 
     assert "- count: 1.0000" in lines
     assert "- passed: True" in lines
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["", ".", "..", "../outside", "a/b", "a\\b"],
+)
+def test_invalid_model_name_raises_without_creating_directories(tmp_path, model_name):
+    with pytest.raises(ValueError, match="model_name must be a single folder name"):
+        ModelRegistry(tmp_path / "registry", model_name)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_valid_model_name_creates_metadata_on_register(tmp_path):
+    model_file = tmp_path / "model.pkl"
+    model_file.write_bytes(b"model")
+    registry = ModelRegistry(tmp_path / "registry", "churn_model")
+    registry.register_model(model_file, metrics={"accuracy": 0.92})
+
+    assert (tmp_path / "registry" / "churn_model" / "metadata.json").exists()

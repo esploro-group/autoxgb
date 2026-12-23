@@ -150,14 +150,18 @@ class DomainTemplate(ABC):
         }
 
         # Check required features
-        missing_required = set(self.required_features) - set(data.columns)
+        missing_required = [
+            feature for feature in self.required_features if feature not in data.columns
+        ]
         if missing_required:
             results["valid"] = False
             results["errors"].append(f"Missing required features: {', '.join(missing_required)}")
             results["missing_required"] = list(missing_required)
 
         # Check optional features
-        missing_optional = set(self.optional_features) - set(data.columns)
+        missing_optional = [
+            feature for feature in self.optional_features if feature not in data.columns
+        ]
         if missing_optional:
             results["warnings"].append(f"Missing optional features: {', '.join(missing_optional)}")
             results["missing_optional"] = list(missing_optional)
@@ -214,10 +218,10 @@ class DomainTemplate(ABC):
             "domain": self.domain,
             "use_case": self.use_case,
             "description": self.description,
-            "required_features": self.required_features,
-            "optional_features": self.optional_features,
-            "evaluation_metrics": self.evaluation_metrics,
-            "sensitive_columns": self.sensitive_columns,
+            "required_features": list(self.required_features),
+            "optional_features": list(self.optional_features),
+            "evaluation_metrics": list(self.evaluation_metrics),
+            "sensitive_columns": list(self.sensitive_columns),
             "alert_budget": self.alert_budget,
         }
 
@@ -270,6 +274,7 @@ class DomainTemplate(ABC):
             Path to saved report
         """
         output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         report = self.generate_report()
-        output_path.write_text(report)
+        output_path.write_text(report, encoding="utf-8")
         return output_path

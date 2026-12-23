@@ -1,5 +1,6 @@
 """Unit tests for SHAPAnalyzer."""
 
+import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import make_classification
@@ -156,6 +157,60 @@ def test_shap_analyzer_regression():
 
     assert shap_values is not None
     assert shap_values.shape[0] == 20
+
+
+@pytest.mark.skipif(not SHAP_AVAILABLE, reason="SHAP not installed")
+def test_shap_analyzer_multiclass_feature_importance():
+    """Test feature importance averages over all classes for multiclass models."""
+    import xgboost as xgb
+
+    X, y = make_classification(
+        n_samples=120, n_features=6, n_informative=4, n_classes=3, random_state=42
+    )
+    feature_names = [f"feature_{i}" for i in range(X.shape[1])]
+    X_df = pd.DataFrame(X, columns=feature_names)
+
+    model = xgb.XGBClassifier(n_estimators=10, max_depth=3, random_state=42)
+    model.fit(X_df, y)
+
+    analyzer = SHAPAnalyzer(model)
+    analyzer.fit(X_df)
+    shap_values = analyzer.explain(X_df)
+
+    raw_values = analyzer.explainer(X_df).values
+    assert raw_values.ndim == 3
+    assert raw_values.shape[2] == 3
+    # Per-row values still use class 1
+    np.testing.assert_allclose(shap_values, raw_values[:, :, 1])
+
+    importance_df = analyzer.get_feature_importance().sort_values("feature")
+    expected_df = pd.DataFrame(
+        {"feature": feature_names, "importance": np.abs(raw_values).mean(axis=(0, 2))}
+    ).sort_values("feature")
+    np.testing.assert_allclose(importance_df["importance"].values, expected_df["importance"].values)
+
+
+@pytest.mark.skipif(not SHAP_AVAILABLE, reason="SHAP not installed")
+def test_shap_analyzer_binary_feature_importance_unchanged():
+    """Test binary feature importance remains mean absolute SHAP of 2D values."""
+    import xgboost as xgb
+
+    X, y = make_classification(n_samples=100, n_features=6, n_informative=4, random_state=42)
+    feature_names = [f"feature_{i}" for i in range(X.shape[1])]
+    X_df = pd.DataFrame(X, columns=feature_names)
+
+    model = xgb.XGBClassifier(n_estimators=10, max_depth=3, random_state=42)
+    model.fit(X_df, y)
+
+    analyzer = SHAPAnalyzer(model)
+    analyzer.fit(X_df)
+    shap_values = analyzer.explain(X_df)
+
+    importance_df = analyzer.get_feature_importance().sort_values("feature")
+    expected_df = pd.DataFrame(
+        {"feature": feature_names, "importance": np.abs(shap_values).mean(axis=0)}
+    ).sort_values("feature")
+    np.testing.assert_allclose(importance_df["importance"].values, expected_df["importance"].values)
 
 
 def test_shap_not_installed_error():

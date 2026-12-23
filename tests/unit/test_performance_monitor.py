@@ -160,6 +160,25 @@ def test_good_batch_without_a_baseline_is_not_degraded():
     assert monitor.get_degradation_alerts().empty
 
 
+def test_exact_list_predictions_are_not_degraded():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([10.0, 20.0, 30.0], [10.0, 20.0, 30.0])
+
+    assert "error" not in metrics
+    assert metrics["mape"] == 0.0
+    assert monitor.is_degraded() is False
+
+
+def test_list_input_with_a_zero_actual_skips_mape():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([0.0, 2.0], [1.0, 2.0])
+
+    assert "error" not in metrics
+    assert "mape" not in metrics
+
+
 @pytest.mark.parametrize("task_type", ["Classification", "classifier", "binary", ""])
 def test_unknown_task_type_rejected_at_construction(task_type):
     with pytest.raises(ValueError, match="task_type") as excinfo:
@@ -265,3 +284,21 @@ def test_multiclass_probabilities_use_weighted_ovr_auc():
 
     assert metrics["roc_auc"] == pytest.approx(1.0)
     assert metrics["log_loss"] == pytest.approx(-np.mean(np.log([0.8, 0.8, 0.8, 0.2])))
+
+
+@pytest.mark.parametrize("lookback_periods", [0, -1, True, 1.5, "1"])
+def test_is_degraded_rejects_invalid_lookback_periods(lookback_periods):
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    with pytest.raises(ValueError, match="lookback_periods"):
+        monitor.is_degraded(lookback_periods)
+
+
+def test_is_degraded_lookback_counts_only_recent_periods():
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 0, 0]), np.array([5.0, 5, 5]))
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    assert monitor.is_degraded(1) is False
+    assert monitor.is_degraded(2) is True

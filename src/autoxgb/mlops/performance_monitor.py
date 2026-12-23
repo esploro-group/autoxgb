@@ -9,7 +9,7 @@ This module tracks model performance over time and detects degradation:
 
 from datetime import datetime
 from math import isfinite
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -27,8 +27,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-# Metrics where a lower value means better performance.
-LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape", "log_loss"})
+from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS  # noqa: F401  (re-exported)
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -196,6 +195,8 @@ class PerformanceMonitor:
         metrics: Dict[str, Any] = {}
 
         try:
+            y_true = np.asarray(y_true, dtype=float)
+            y_pred = np.asarray(y_pred, dtype=float)
             metrics["mae"] = float(mean_absolute_error(y_true, y_pred))
             metrics["mse"] = float(mean_squared_error(y_true, y_pred))
             metrics["rmse"] = float(np.sqrt(metrics["mse"]))
@@ -265,7 +266,16 @@ class PerformanceMonitor:
 
         Returns:
             True if degradation detected in recent periods
+
+        Raises:
+            ValueError: If ``lookback_periods`` is not an integer >= 1.
         """
+        if (
+            isinstance(lookback_periods, bool)
+            or not isinstance(lookback_periods, Integral)
+            or lookback_periods < 1
+        ):
+            raise ValueError(f"lookback_periods must be an integer >= 1, got {lookback_periods!r}")
         if not self.performance_history:
             return False
 
@@ -450,7 +460,7 @@ class PerformanceMonitor:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         report = self.generate_report()
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(report)
 
         return output_path

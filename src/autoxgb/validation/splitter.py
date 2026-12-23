@@ -9,7 +9,7 @@ from sklearn.model_selection import BaseCrossValidator
 
 def parse_gap(gap: int | str) -> tuple[int, pd.Timedelta | None]:
     """Return the count used to size windows and an optional elapsed-time cutoff."""
-    if isinstance(gap, (int, np.integer)):
+    if isinstance(gap, (int, np.integer)) and not isinstance(gap, bool):
         if gap < 0:
             raise ValueError("gap must be non-negative")
         return int(gap), None

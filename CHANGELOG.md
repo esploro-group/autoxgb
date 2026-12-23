@@ -24,7 +24,20 @@ package and the command stay `autoxgb`.
 ### Added
 - `autoxgb predict` scores a CSV or Parquet file and writes the id columns, predictions, class
   probabilities and model hash. The MCP `predict` tool takes `id_columns` to return keyed records (#376).
+- Optional bearer-token authentication with `read`, `train` and `admin` scopes for the
+  Studio API and the MCP HTTP transports (`--tokens-file`, `AUTOXGB_API_TOKENS_FILE`,
+  `autoxgb hash-token`); off by default. Deleting, activating and downloading models
+  need `admin`. Non-loopback binds without tokens log a warning unless
+  `--insecure-no-auth` (#76).
+- `SeasonalityDetector.get_seasonal_periods("B")` returns business-day periods `[5, 21, 252]` (#393).
+- `score_forecasts` and `compare_forecasts` in `autoxgb.validation.forecast_scoring` score externally supplied binary probabilities (Brier with Murphy decomposition, log loss with a documented clipping epsilon and a count of clipped forecasts, Wilson-interval calibration bins, optional groups) and compare two forecasts with paired bootstrap intervals (#380).
+- `calibration_report` returns expected and maximum calibration error (`ece`, `mce`), and the model card shows them next to the Brier score (#379).
+- Write canonical model artefact manifests and add read-only `autoxgb verify-artefact` (#373).
+- Write versioned JSON model cards alongside Markdown reports, including validation evidence and model/data hashes (#374).
 - Add `--mlflow-experiment` and `--mlflow-tracking-uri` flags to `autoxgb train` for optional MLflow run tracking (#39).
+- Add opt-in native XGBoost save and load with a versioned JSON preprocessing
+  specification for uncalibrated tabular models. Model cards can record the save
+  format. Pickle remains the default (#375).
 - A governed model keeps its out-of-time holdout sealed outside its experiment:
   `compare_models`, `autoxgb compare` and `autoxgb validate` refuse labelled rows from
   the sealed window with `HOLDOUT_SEALED` and record a `holdout_evaluated` ledger entry
@@ -174,11 +187,84 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `PipelineEngine` feature-engineering steps build date features from text date columns instead of encoding them as categories first, which made every date 1970-01-01.
+- `PipelineEngine` preprocess steps apply `max_missing_ratio` before filling missing values, so columns with too many gaps are dropped instead of always kept.
+- `PipelineEngine` preprocess steps fill missing values in `float32`, `int32` and nullable numeric columns with the requested mean, median or zero instead of the mode.
+- `PipelineEngine` preprocess steps reject an unknown `missing_strategy` instead of silently leaving numeric gaps unfilled.
+- `PipelineEngine` preprocess steps no longer change the DataFrame passed in through `context["data"]`, and no longer rely on chained `fillna(inplace=True)`.
+- `PipelineEngine` `load_data` steps match file extensions case-insensitively and accept `.pq` Parquet files (#525).
+- `Config` rejects `default_test_size` outside (0, 1) and `default_n_trials` or `early_stopping_rounds` below 1 instead of storing them (#511).
+- `autoxgb forecast` accepts `.pq` Parquet files, as `train`, `validate` and `explain` already do (#513).
+- `PipelineEngine` checks a pipeline id before reading or writing its file: an id must be one plain name (letters, digits, `.`, `_`, `-`), and `GET /api/pipelines/{pipeline_id}` answers 404 for a malformed id.
+- `PipelineEngine` predict steps accept a DataFrame in `config["data"]` or
+  `context["predict_data"]` instead of failing with "The truth value of a DataFrame is
+  ambiguous" (#510).
+- `SHAPAnalyzer.get_feature_importance` averages over all classes of a multiclass model instead of reporting class 1 only (#505).
+- `setup_logger` closes the handlers it replaces, so an earlier log file is released when the logger is set up again (#504).
+- `WalkForwardValidator.cross_val_score` checks `scoring` before fitting any fold and rejects the bookkeeping columns `fold`, `train_size` and `test_size` (#493).
+- PerformanceMonitor regression metrics no longer crash when actual or predicted values arrive as plain Python lists instead of NumPy arrays (#351).
+- `TemporalMetrics` raises `ValueError` for missing or infinite values in `y_true`, `y_pred`, `y_train` or interval bounds instead of returning `nan` or counting the row as outside the interval (#487).
+- `DomainTemplate.get_template_info` returns copies of the feature, metric and sensitive-column lists, so editing the result no longer changes the template (#494).
+- Reject empty or path-like `model_name` values in `ModelRegistry`, so a registry can no longer be written outside `registry_dir` (#473).
+- Reject an unknown `status` in `NotificationService.send_retraining_notification` instead of reporting it as a failed retrain (#464).
+- check_leakage rejects a single string for id_columns and proxy thresholds outside 0 < proxy_warning <= proxy_error <= 1, instead of flagging the declared ID column or silently skipping proxy checks (#478).
+- AutoEncoder rejects a max_categories that is not an integer >= 1 instead of failing during fit or silently target encoding every categorical column.
+- Raise a clear `ValueError` naming the position of a missing date in `HolidayCalendar.generate_features`, instead of an unrelated custom-event error or a `TypeError` (#474).
+- Reject predictions, labels and sensitive features of different lengths in `BiasAnalyzer` with a clear `ValueError` instead of an unrelated `IndexError` (#472).
+- Store feature ranges as Python floats so scaling suggestions for integer columns can be saved as JSON (#471).
+- `Pipeline.validate` reports repeated step ids, which made a pipeline run its first step twice and silently skip the other (#495).
+- HyperparameterOptimizer rejects an n_trials that is not a positive integer when it is created, matching AutoXGBTrainer, instead of failing after the study with "No trials are completed yet".
+- `WalkForwardValidator.validate()` adds cross-fold `_mean` and `_std` to `overall_metrics` for every metric in the fold table, so `rmsse`, `bias` and `r2` are summarised too (#454).
+- Return plain Python booleans for per-feature `drift_detected` in `DriftDetector.detect_drift`, so the result can be saved as JSON (#470).
+- `TemporalForecaster` rejects `quantiles` that are not two increasing values between 0 and 1 when it is created, instead of failing inside `fit` with an `IndexError` or `XGBoostError` (#488).
+- Return a NumPy array from `TimeSeriesDecomposer.get_deseasonalized` for array input, matching `deseasonalize` (#465).
+- Write reports and template catalogues as UTF-8 so symbols such as ✅ save on Windows (#443).
+- Reject a `lookback_periods` below 1 in `PerformanceMonitor.is_degraded`; `0` used to check the whole history (#463).
+- `S3Storage.delete()` checks `exists()` before calling `delete_object()` and returns `False` for missing keys, matching `LocalStorage.delete()` (#456).
+- `TemporalMetrics.smape()` counts rows where both actual and forecast are zero as zero error and keeps them in the average, instead of dropping them and inflating the score (#453).
+- `DatasetDiagnostics._analyze_basic_info()` returns `duplicates` as a plain Python `int` and `duplicate_percentage` as a plain Python `float`, so `DatasetDiagnostics.analyze()` results with duplicate rows can be serialized with `json.dumps()` (#455).
+- `DomainTemplate.save_report()` and `TemplateRegistry.save_catalog()` create missing parent directories before writing the output file (#444).
+- `TemplateRegistry.recommend_template()` applies both `domain` and `use_case` filters (case-insensitively) when both are provided, instead of ignoring `use_case` (#441).
+- `calibration_report()` validates `y_true` and `scores` through `_binary_inputs()` so column-vector scores, mismatched lengths, non-binary labels and non-finite scores raise `ValueError`, and Python list inputs work like arrays (#421).
+- `NotificationService` closes SMTP connections on success and failure, and applies a 10-second SMTP timeout (#445).
+- `HolidayCalendar.add_custom_event` treats a single date string, `date`, `datetime` or `Timestamp` as a one-item list instead of iterating over the characters of a string and reporting `Invalid date '2'` (#446).
+- `LocalStorage` rejects keys that are absolute or resolve outside its
+  `base_path`, with a `ValueError`.
+- `autoxgb.narrative.generator` imports on its own again: `LOWER_IS_BETTER_METRICS` now lives in a dependency-free `autoxgb._metric_direction` module (still re-exported from `autoxgb.mlops.performance_monitor`), which breaks the import cycle through `autoxgb.mlops.notifications`.
+- Template validation lists missing required and optional features in their declared order, keeping messages stable across runs (#442).
+- `TimeSeriesDecomposer.reseasonalize` adds the seasonal component by position, so series with a date index no longer come back as all `NaN` with doubled length. (#389)
+- `OutOfTimeWindow.split` aligns timezone-aware and naive time columns and holdout boundaries (`start` and `end`) instead of raising `TypeError` (#407).
+- `SuggestionsEngine._check_temporal_features()` skips numeric and boolean columns so columns like `lifetime_value` and `runtime_minutes` are no longer flagged as dates (#428).
+- `LLMNarrativeGenerator.generate_performance_summary()` raises `ValueError` for any `task_type` other than `"classification"` or `"regression"` instead of silently generating a regression summary (#431).
+- `LLMNarrativeGenerator` rounds percentages for accuracy, explained variance and feature drift without reporting near-perfect accuracy as perfect (#430).
+- `AutoTemporalFeatures` validates `seasonal_period` in `__init__()` (raising `ValueError` for booleans, non-integers, or values `< 1`) and checks `self.seasonal_period is not None` in `fit()` (#433).
+- `SuggestionsEngine._check_data_types()` and `_check_categorical_encoding()` now handle pandas `string` dtype columns alongside `object` columns (#429).
+- `LLMNarrativeGenerator` comparisons (`_generate_comparison()` and `generate_retraining_summary()`) now reuse `LOWER_IS_BETTER_METRICS` (including `log_loss`) and report unchanged metrics (`change == 0`) as unchanged instead of declined (#432).
+- `DatasetDiagnostics` rejects frames with no rows or no columns instead of reporting a NaN duplicate rate and a misleading quality score, and `Workspace.profile_dataset` reports such a file as a `WorkspaceError` (#422).
+- `BiasAnalyzer` rejects any `task_type` other than `"classification"` or `"regression"` (including typos and non-strings) with `ValueError`, and `analyze()` uses an explicit `"regression"` branch (#419).
+- `ExperimentLedger.verify()` reports malformed or non-object JSON lines in `ledger.jsonl` as problems using their 1-based entry number instead of crashing with `json.JSONDecodeError`, while `entries()` and `append()` keep raising on damaged files (#420).
+- `bootstrap_holdout_intervals` rejects non-integer or boolean `n_resamples` and `seed` with `ValueError`, and stores NumPy integer arguments as plain `int` so the result is JSON-serializable (#412).
+- `ModelEvaluator.evaluate` accepts plain Python lists when `task="auto"`, instead of failing with `AttributeError` in task detection (#410).
+- `AutoLagSelector`'s docstring now documents `method` (not `selection_method`) and `include_seasonal_lags`, and says that `min_lags` is capped at `max_lags` (#411).
+- `OutOfTimeWindow` rejects an empty, `None` or unparseable `start` or `end` with `GovernanceError(code="INVALID_HOLDOUT_WINDOW")` instead of treating it as `NaT` (#408).
+- `ModelEvaluator` raises `ValueError` naming the value when `task` is not `"classification"`, `"regression"` or `"auto"`, instead of scoring a typo such as `"clasification"` as regression (#409).
+- `SeasonalityDetector` rejects a `significance_level` outside (0, 1) when it is created, and its docstring says the value is not used by detection (#392).
+- `SchemaValidator.infer_schema` records allowed values for pandas `string` columns, so `validate` reports unseen categories whatever the text dtype (#399).
+- `TemporalMetrics.calculate_all` raises `ValueError` when only one interval bound is given, instead of silently leaving out `interval_coverage` (#394).
+- `AutoTemporalFeatures(rolling_windows=[])` no longer falls back to the default windows, and window sizes below 1 are rejected when the object is created (#390).
+- `SchemaValidator.infer_schema` accepts DataFrames with non-string column names (for example integer columns from a NumPy array) instead of failing with a pydantic `ValidationError` (#398).
+- `gap` rejects `True` and `False` instead of treating them as gaps of 1 and 0 rows, matching how `n_splits` and `test_size` handle booleans.
+- `SeasonalityDetector.detect` accepts a plain Python list instead of failing with `AttributeError` (#391).
+- `HolidayCalendar(include_custom=False)` never adds the `is_custom_event`
+  column, even after custom events are added, so feature columns no longer
+  depend on calendar state (#263).
+- `NotificationService` retraining methods annotate metric values as `Optional[float]`, matching the None values they accept (#386).
 - AutoTemporalFeatures adds hour and minute features for multiple-unit intraday frequencies such as "15min" and "4h" (#363).
 - `SeasonalityDetector.detect()` now includes the backward-compatible `"periods": []` key when no seasonality is found (#364).
 - AutoLagSelector no longer selects seasonal lags as long as or longer than the fitted series, which produced all-NaN lag columns (#360).
 - BiasAnalyzer treats a true-positive rate or precision with no cases as undefined instead of 0, so it no longer flags perfect classifiers as unfair (#294).
 - AutoTemporalFeatures now falls back to 12 months for MS and ME and 4 weeks for anchored weekly frequencies such as W-SUN when no seasonality is detected (#353).
+- DriftDetector now checks boolean feature columns for drift instead of silently skipping them (#352).
 - NotificationService sends retraining notifications whose metrics include None instead of crashing, and shows a training duration of 0.0s (#346).
 - The finance template puts applicants with zero income in the "very_low" income_bracket instead of leaving it blank (#337).
 - DatasetDiagnostics no longer reports constant numeric columns as "not normally distributed (p=nan)"; the normality line is omitted for them (#347).
@@ -347,6 +433,9 @@ package and the command stay `autoxgb`.
   severity-appropriate wording: warnings say the column "strongly separates
   the target" instead of "separates the target almost perfectly", which is
   kept for errors (#139).
+- Reject unsupported `AUTOXGB_STORAGE_TYPE` values instead of silently falling
+  back to local storage, and ignore surrounding whitespace and case differences
+  (#457).
 - **`fit_temporal(use_walk_forward=True)` now runs the walk-forward folds** (#50).
   It built a `WalkForwardValidator` and never ran it, so forecasts carried no
   out-of-sample metrics. Each fold now refits a fresh forecaster on past rows

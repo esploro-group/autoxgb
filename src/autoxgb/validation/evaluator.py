@@ -99,14 +99,34 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
 
 
 def calibration_report(y_true: np.ndarray, scores: np.ndarray, bands: pd.DataFrame) -> dict:
-    """Use the same tie-preserving deciles as the holdout gains table."""
+    """Use the same tie-preserving deciles as the holdout gains table.
+
+    ``ece`` is the count-weighted mean of ``|expected - observed|`` over the bands and
+    ``mce`` the largest gap. Empty bands are skipped; with none left both are nan.
+    """
+    y, scores = _binary_inputs(y_true, scores)
+    rows = [
+        {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
+        for row in bands.itertuples()
+    ]
+    counts = bands["count"].to_numpy(dtype=float)
+    gaps = np.abs(
+        bands["mean_score"].to_numpy(dtype=float) - bands["bad_rate"].to_numpy(dtype=float)
+    )
+    filled = counts > 0
     return {
-        "brier_score": float(np.mean((scores.astype(float) - y_true) ** 2)),
-        "bands": [
-            {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
-            for row in bands.itertuples()
-        ],
+        "brier_score": float(np.mean((scores - y) ** 2)),
+        "ece": (
+            float(np.sum(counts[filled] * gaps[filled]) / np.sum(counts[filled]))
+            if filled.any()
+            else float("nan")
+        ),
+        "mce": float(np.max(gaps[filled])) if filled.any() else float("nan"),
+        "bands": rows,
     }
+
+
+_TASKS = ("classification", "regression", "auto")
 
 
 class ModelEvaluator:
@@ -126,12 +146,19 @@ class ModelEvaluator:
 
         Args:
             task: Task type ('classification', 'regression', or 'auto')
+
+        Raises:
+            ValueError: If ``task`` is not one of those three values. Anything
+                else used to be scored silently as regression.
         """
+        if task not in _TASKS:
+            raise ValueError(f"task must be one of {', '.join(map(repr, _TASKS))}; got {task!r}")
         self.task = task
         self.metrics: Optional[Dict[str, float]] = None
 
     def _detect_task(self, y_true: np.ndarray) -> str:
         """Detect whether task is classification or regression."""
+        y_true = np.asarray(y_true)
         unique_values = np.unique(y_true)
         if unique_values.size and isinstance(unique_values[0], str):
             return "classification"
@@ -334,7 +361,7 @@ class ModelEvaluator:
 
         # Save to file if requested
         if output_path:
-            with open(output_path, "w") as f:
+            with open(output_path, "w", encoding="utf-8") as f:
                 f.write(report)
 
         return report

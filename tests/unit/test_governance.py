@@ -86,6 +86,20 @@ def test_ledger_verify_detects_edits_and_deletions(tmp_path: Path):
     assert ledger.verify()
 
 
+def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ExperimentLedger(path)
+    ledger.append("fit", fit=0)
+    ledger.append("fit", fit=1)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"format": 1, "seq": 3, "ev')
+
+    problems = ledger.verify()
+    assert problems == ["entry 3: line is not valid JSON"]
+    with pytest.raises(json.JSONDecodeError):
+        ledger.entries()
+
+
 def test_data_fingerprint_tracks_content_not_index():
     df = credit_frame(50)
     fp = data_fingerprint(df)
@@ -117,6 +131,108 @@ def test_window_rejects_bad_input():
     with pytest.raises(GovernanceError) as err:
         OutOfTimeWindow("t", "2020-01-01").split(df)
     assert err.value.code == "UNPARSEABLE_TIME"
+
+
+def test_window_rejects_missing_or_unparseable_start_and_end():
+    for start in ["", "nat", None, "soon"]:
+        with pytest.raises(GovernanceError) as err:
+            OutOfTimeWindow("t", start)
+        assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+        assert "Holdout start" in err.value.message
+    for end in ["", "nat", "soon"]:
+        with pytest.raises(GovernanceError) as err:
+            OutOfTimeWindow("t", "2020-01-01", end)
+        assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+        assert "Holdout end" in err.value.message
+    frame = pd.DataFrame({"t": ["2019-12-31", "2020-01-02"]})
+    dev, hold = OutOfTimeWindow("t", "2020-01-01", None).split(frame)
+    assert len(dev) == 1 and len(hold) == 1
+
+
+@pytest.mark.parametrize(
+    "dates, start, end, expected",
+    [
+        # Aware column (UTC) + naive start and end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Aware column (non-UTC) + naive start and end localized to column tz
+        (
+            pd.to_datetime(
+                ["2024-01-01 00:00", "2024-01-01 08:00", "2024-01-01 10:00", "2024-01-01 12:00"]
+            ).tz_localize("America/New_York"),
+            "2024-01-01 10:00",
+            "2024-01-01 11:00",
+            (2, 1),
+        ),
+        # Aware column (UTC) + aware start, naive end
+        (
+            pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"], utc=True),
+            "2024-01-03T00:00Z",
+            "2024-01-04",
+            (2, 1),
+        ),
+        # Aware column (non-UTC) + aware start, naive end that would appear earlier in UTC
+        (
+            pd.to_datetime(
+                ["2024-01-01 18:00", "2024-01-01 19:00", "2024-01-01 20:30", "2024-01-01 22:00"]
+            ).tz_localize("America/New_York"),
+            "2024-01-01 20:00-05:00",  # 2024-01-02 01:00 UTC
+            "2024-01-01 21:00",  # 2024-01-02 02:00 UTC in America/New_York
+            (2, 1),
+        ),
+    ],
+)
+def test_window_split_aligns_timezone_mismatches(dates, start, end, expected):
+    frame = pd.DataFrame({"t": dates, "y": [0, 1, 0, 1]})
+    dev, hold = OutOfTimeWindow("t", start, end).split(frame)
+    assert (len(dev), len(hold)) == expected
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        # Naive column + aware start (UTC) and naive end
+        ("2024-01-03T00:00Z", "2024-01-04"),
+        # Naive column + aware start and end with offset
+        ("2024-01-01 10:00+02:00", "2024-01-01 11:00+02:00"),
+        # Naive column + naive start, aware end
+        ("2024-01-03", "2024-01-04T00:00Z"),
+    ],
+)
+def test_window_split_rejects_aware_boundary_for_naive_column(start, end):
+    frame = pd.DataFrame(
+        {
+            "t": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"]),
+            "y": [0, 1, 0, 1],
+        }
+    )
+    with pytest.raises(GovernanceError) as err:
+        OutOfTimeWindow("t", start, end).split(frame)
+    assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+    assert "time zone" in err.value.message
+    assert "naive" in " ".join(err.value.next_actions)
+
+
+def test_window_split_rejects_end_before_start_after_alignment():
+    frame = pd.DataFrame(
+        {
+            "t": pd.to_datetime(
+                ["2024-01-01 18:00", "2024-01-01 19:00", "2024-01-01 20:30", "2024-01-01 22:00"]
+            ).tz_localize("America/New_York"),
+            "y": [0, 1, 0, 1],
+        }
+    )
+    # 2024-01-01 22:00-05:00 is after 2024-01-01 21:00 in America/New_York,
+    # even though 21:00 UTC would look earlier than 03:00 UTC on Jan 2.
+    window = OutOfTimeWindow("t", "2024-01-01 22:00-05:00", "2024-01-01 21:00")
+    with pytest.raises(GovernanceError) as err:
+        window.split(frame)
+    assert err.value.code == "INVALID_HOLDOUT_WINDOW"
+    assert "is before its start" in err.value.message
 
 
 def test_sealed_holdout_blocks_until_a_single_unseal(tmp_path: Path):
@@ -251,6 +367,41 @@ def test_check_leakage_unknown_columns():
     with pytest.raises(GovernanceError) as err:
         check_leakage(pd.DataFrame({"a": [1]}), "y")
     assert err.value.code == "COLUMN_NOT_FOUND"
+
+
+def test_check_leakage_rejects_string_id_columns():
+    df = pd.DataFrame({"acct_id": np.arange(30), "x": np.linspace(0, 1, 30), "y": [0, 1] * 15})
+    with pytest.raises(GovernanceError) as err:
+        check_leakage(df, "y", id_columns="acct_id")
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert '["acct_id"]' in str(err.value) or "['acct_id']" in str(err.value)
+
+    report = check_leakage(df, "y", id_columns=["acct_id"])
+    assert "acct_id" not in report.to_dict()["columns_to_drop"]
+
+
+@pytest.mark.parametrize(
+    ("proxy_error", "proxy_warning"),
+    [
+        (1.5, 1.2),
+        (0.9, 0.95),
+        (0.98, 0.0),
+        (-0.1, -0.2),
+    ],
+)
+def test_check_leakage_rejects_invalid_proxy_thresholds(proxy_error, proxy_warning):
+    df = pd.DataFrame({"x": [0.0, 1.0], "y": [0, 1]})
+    with pytest.raises(GovernanceError) as err:
+        check_leakage(df, "y", proxy_error=proxy_error, proxy_warning=proxy_warning)
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert str(proxy_warning) in str(err.value)
+    assert str(proxy_error) in str(err.value)
+
+
+def test_check_leakage_accepts_default_and_unit_proxy_thresholds():
+    df = pd.DataFrame({"x": [0.0, 1.0], "y": [0, 1]})
+    assert check_leakage(df, "y").ok
+    assert check_leakage(df, "y", proxy_error=1.0, proxy_warning=1.0).ok
 
 
 def test_check_leakage_missingness_proxy_flags_outcome_tracked_nulls():

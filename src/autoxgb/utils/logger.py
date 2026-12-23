@@ -68,8 +68,10 @@ def setup_logger(
     logger = logging.getLogger(name)
     logger.setLevel(getattr(logging, level.upper()))
 
-    # Remove existing handlers
-    logger.handlers.clear()
+    # Remove and close existing handlers so earlier file handlers release their files
+    for old_handler in list(logger.handlers):
+        logger.removeHandler(old_handler)
+        old_handler.close()
 
     console_handler: logging.Handler
     if json_logging():

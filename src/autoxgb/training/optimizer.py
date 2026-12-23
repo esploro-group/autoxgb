@@ -3,6 +3,7 @@
 import os
 from typing import Any, Callable, Dict, Optional
 
+import numpy as np
 import optuna
 from optuna.samplers import TPESampler
 
@@ -40,7 +41,17 @@ class HyperparameterOptimizer:
             random_seed: Random seed for reproducibility
             direction: Optimization direction ('maximize' or 'minimize')
             pruner: Optional rule for stopping trials on intermediate scores
+
+        Raises:
+            ValueError: If n_trials is not a positive integer.
         """
+        if (
+            isinstance(n_trials, bool)
+            or not isinstance(n_trials, (int, np.integer))
+            or n_trials < 1
+        ):
+            raise ValueError("n_trials must be a positive integer")
+
         self.n_trials = n_trials
         self.timeout = timeout
         self.n_jobs = n_jobs

@@ -82,11 +82,15 @@ the completed model remains available.
 | `AUTOXGB_HOME` | `~/.autoxgb` | Where models (`models/<id>/model.pkl`), metadata (`meta.json`) and model cards are stored |
 | `AUTOXGB_ALLOWED_DIRS` | unset | `os.pathsep`-separated allowlist of directories datasets may be read from |
 | `AUTOXGB_MCP_WORKERS` | `1` | Concurrent training jobs |
+| `AUTOXGB_API_TOKENS_FILE` | unset | HTTP transports only: TOML file of hashed bearer tokens with scopes; turns authentication on (also `--tokens-file`) |
 
 Models are loaded only by id from the workspace, never from a client-supplied path,
 because model files are pickles. Over stdio, anything a library prints is redirected
 to stderr so it cannot corrupt the protocol stream. The HTTP transport binds to
-`127.0.0.1` and has no authentication. See [SECURITY.md](../SECURITY.md).
+`127.0.0.1` and has no authentication unless tokens are configured: with
+`--tokens-file tokens.toml` every request needs `Authorization: Bearer <token>`,
+read-only tools need the `read` scope and the others `train`. See
+[SECURITY.md](../SECURITY.md#optional-token-authentication).
 
 ## Install
 

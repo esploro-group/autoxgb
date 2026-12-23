@@ -1,5 +1,8 @@
 """Tests for NotificationService."""
 
+import smtplib
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 from autoxgb.mlops.notifications import NotificationService
@@ -67,3 +70,56 @@ def test_retraining_notification_with_zero_duration_shows_duration(tmp_path):
 
     assert result == {"file": True}
     assert "Duration: 0.0s" in notifier.notification_history[-1]["message"]
+
+
+@pytest.mark.parametrize("status", ["succeeded", "Success", "", None])
+def test_retraining_notification_rejects_unknown_status(tmp_path, status):
+    notifier = _file_notifier(tmp_path)
+
+    with pytest.raises(ValueError, match="'success' or 'failed'"):
+        notifier.send_retraining_notification(status)
+
+    assert notifier.notification_history == []
+
+
+@pytest.mark.parametrize(("status", "severity"), [("success", "info"), ("failed", "error")])
+def test_retraining_notification_severity_follows_status(tmp_path, status, severity):
+    notifier = _file_notifier(tmp_path)
+
+    assert notifier.send_retraining_notification(status) == {"file": True}
+    assert notifier.notification_history[-1]["severity"] == severity
+
+
+@pytest.mark.parametrize("failing_step", ["starttls", "login", "send_message", None])
+def test_email_connection_is_closed(failing_step):
+    notifier = NotificationService(
+        enabled_channels=["email"],
+        use_narrative=False,
+        config={
+            "email": {
+                "smtp_host": "smtp.example.com",
+                "smtp_port": 587,
+                "from_addr": "a@example.com",
+                "to_addrs": ["b@example.com"],
+                "username": "u",
+                "password": "p",
+            }
+        },
+    )
+    server = MagicMock(spec=smtplib.SMTP)
+    # Exercise the real SMTP context-manager cleanup without opening a socket.
+    server.__enter__.return_value = server
+    smtp_exit = smtplib.SMTP.__exit__
+    server.__exit__.side_effect = lambda *args: smtp_exit(server, *args)
+    server.docmd.return_value = (221, b"Bye")
+    server.quit.side_effect = server.close
+    if failing_step:
+        getattr(server, failing_step).side_effect = smtplib.SMTPException("SMTP failure")
+
+    with patch("smtplib.SMTP", return_value=server) as smtp:
+        assert notifier.send_custom_alert("Subject", "Message") == {"email": failing_step is None}
+
+    server.close.assert_called_once_with()
+    smtp.assert_called_once_with("smtp.example.com", 587, timeout=10)
+    if failing_step is None:
+        server.send_message.assert_called_once()
