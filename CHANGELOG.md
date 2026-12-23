@@ -187,6 +187,9 @@ package and the command stay `autoxgb`.
 ### Fixed
 - `autoxgb forecast` accepts `.pq` Parquet files, as `train`, `validate` and `explain` already do (#513).
 - `PipelineEngine` checks a pipeline id before reading or writing its file: an id must be one plain name (letters, digits, `.`, `_`, `-`), and `GET /api/pipelines/{pipeline_id}` answers 404 for a malformed id.
+- `PipelineEngine` predict steps accept a DataFrame in `config["data"]` or
+  `context["predict_data"]` instead of failing with "The truth value of a DataFrame is
+  ambiguous" (#510).
 - `SHAPAnalyzer.get_feature_importance` averages over all classes of a multiclass model instead of reporting class 1 only (#505).
 - `setup_logger` closes the handlers it replaces, so an earlier log file is released when the logger is set up again (#504).
 - `WalkForwardValidator.cross_val_score` checks `scoring` before fitting any fold and rejects the bookkeeping columns `fold`, `train_size` and `test_size` (#493).
