@@ -336,11 +336,12 @@ class PipelineEngine:
         if not filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
 
-        if filepath.suffix == ".csv":
+        suffix = filepath.suffix.lower()
+        if suffix == ".csv":
             df = pd.read_csv(filepath)
-        elif filepath.suffix == ".parquet":
+        elif suffix in (".parquet", ".pq"):
             df = pd.read_parquet(filepath)
-        elif filepath.suffix in (".xls", ".xlsx"):
+        elif suffix in (".xls", ".xlsx"):
             df = pd.read_excel(filepath)
         else:
             raise ValueError(f"Unsupported file format: {filepath.suffix}")
