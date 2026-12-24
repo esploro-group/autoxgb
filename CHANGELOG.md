@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
+### Fixed
+- Validate logging level names and raise a clear `ValueError` for unknown levels (#561).
 ### Migrations
 <!-- For each schema change list the version transition, affected data and upgrade notes. -->
 - Studio schema 0 → 1 converts managed dataset and model paths to paths relative

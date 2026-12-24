@@ -66,8 +66,15 @@ def setup_logger(
         logger: Configured logger instance
     """
     logger = logging.getLogger(name)
-    logger.setLevel(getattr(logging, level.upper()))
+    levels = logging.getLevelNamesMapping()
+    normalized_level = level.upper()
 
+    if normalized_level not in levels:
+        accepted = ", ".join(sorted(levels))
+        raise ValueError(f"unknown log level {level!r}; expected one of {accepted}")
+
+    logger = logging.getLogger(name)
+    logger.setLevel(levels[normalized_level])
     # Remove and close existing handlers so earlier file handlers release their files
     for old_handler in list(logger.handlers):
         logger.removeHandler(old_handler)
