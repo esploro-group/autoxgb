@@ -62,6 +62,20 @@ def test_clone_keeps_period_splits():
     assert info["holdout_period"] == [32, 39]
 
 
+def test_clone_keeps_purged_kfold():
+    X, y = _data()
+    X["time"] = np.arange(len(X))
+    options = {"cv": "purged_kfold", "label_horizon": 2, "embargo": 1}
+    clf = clone(AutoXGBClassifier(time_column="time", n_trials=1, **options))
+    assert options.items() <= clf.get_params().items()
+    info = clf.fit(X, y).trainer_.validation_summary()
+    assert info["strategy"] == "purged_kfold"
+    # The final two labels before the holdout would overlap it.
+    assert info["train_period"] == [0, 189]
+    assert info["holdout_period"] == [192, 239]
+    assert info["folds"][0]["embargoed_rows"] == 1
+
+
 def test_clone_keeps_entity_column():
     X, y = _data()
     X["time"] = np.arange(len(X))

@@ -47,6 +47,9 @@ class _AutoXGBBase(BaseEstimator):
         early_stopping_rounds: int | None = None,
         calibration: str | None = None,
         monotone_constraints: dict[str, int] | None = None,
+        cv: str = "walk_forward",
+        label_horizon: int = 0,
+        embargo: int = 0,
     ) -> None:
         self.n_trials = n_trials
         self.pruning = pruning
@@ -59,6 +62,9 @@ class _AutoXGBBase(BaseEstimator):
         self.metric = metric
         self.time_column = time_column
         self.split_by = split_by
+        self.cv = cv
+        self.label_horizon = label_horizon
+        self.embargo = embargo
         self.entity_column = entity_column
         self.n_splits = n_splits
         self.gap = gap
@@ -80,6 +86,9 @@ class _AutoXGBBase(BaseEstimator):
             metric=self.metric,
             time_column=self.time_column,
             split_by=self.split_by,
+            cv=self.cv,
+            label_horizon=self.label_horizon,
+            embargo=self.embargo,
             entity_column=self.entity_column,
             n_splits=self.n_splits,
             gap=self.gap,

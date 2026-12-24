@@ -14,8 +14,8 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | --- | --- | --- |
 | `profile_dataset(path, target?)` | read | Shape, dtypes, missingness, duplicates, quality score, likely time columns and their date ranges, class balance or target distribution, suggested task |
 | `list_domain_templates()` | read | Domain templates (e.g. `finance_credit_scoring`, `finance_fraud_detection`) with required and optional features, columns flagged as sensitive, headline metrics and any alert budget. Templates do not set hyperparameters |
-| `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | write | Starts a training job and returns a `job_id`. With `time_column`: expanding-window walk-forward tuning, `gap` rows embargoed between train and test, and an out-of-time holdout |
-| `get_job(job_id)` | read | `queued` / `running` / `cancelling` / `cancelled` / `interrupted` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, walk-forward summary and top SHAP features |
+| `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, split_by?, monotone_constraints?, evaluation_only_columns?, min_group_size?, cv?, label_horizon?, embargo?)` | write | Starts a training job and returns a `job_id`. With `time_column`, tuning defaults to walk-forward and the latest observations form an out-of-time holdout |
+| `get_job(job_id)` | read | `queued` / `running` / `cancelling` / `cancelled` / `interrupted` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, tuning summary and top SHAP features |
 | `list_jobs()` | read | Jobs in this workspace, most recent first |
 | `cancel_job(job_id)` | write | Request cancellation and return the current job status |
 | `list_models()` | read | Models in the workspace with task, target, validation strategy and holdout metrics |
@@ -46,6 +46,13 @@ Ties at the boundary affect the exact share. Before starting a governed
 experiment, clean invalid times and convert integer dates to explicit dates.
 The holdout parser may also need mixed date formats and offsets to be
 normalised first.
+
+For overlapping labels, pass `time_column` and `cv="purged_kfold"` to
+`train_model`. Set `label_horizon` and `embargo` in rows or, with
+`split_by="period"`, distinct timestamps. Both default to zero.
+[Purged k-fold tuning](time-series-validation.md#purged-k-fold-for-overlapping-labels)
+can train on rows after each test window. Use the out-of-time holdout to
+assess performance on later data.
 
 For binary classification, pass `evaluation_only_columns` (e.g. `["region"]`)
 to `train_model` to exclude those columns from training. `generate_model_card`

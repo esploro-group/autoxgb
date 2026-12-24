@@ -18,7 +18,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List, Literal
 import pandas as pd
 import json
@@ -160,6 +160,9 @@ def create_app(
         task: Optional[str] = "auto"
         timestamp_column: Optional[str] = None
         split_by: Literal["row", "period"] = "row"
+        cv: Literal["walk_forward", "purged_kfold"] = "walk_forward"
+        label_horizon: int = Field(default=0, ge=0, strict=True)
+        embargo: int = Field(default=0, ge=0, strict=True)
         entity_column: Optional[str] = None
         gap: int | str = 0
         n_trials: int = 50
@@ -532,12 +535,21 @@ def create_app(
             )
         if request.split_by == "period" and not request.timestamp_column:
             raise HTTPException(status_code=422, detail="Period splits require a timestamp_column")
+        if request.cv == "purged_kfold" and not request.timestamp_column:
+            raise HTTPException(status_code=422, detail="purged_kfold requires a timestamp_column")
+        if request.cv != "purged_kfold" and (request.label_horizon or request.embargo):
+            raise HTTPException(
+                status_code=422, detail="label_horizon and embargo require cv='purged_kfold'"
+            )
 
         config = {
             "n_trials": request.n_trials,
             "test_size": request.test_size,
             "timestamp_column": request.timestamp_column,
             "split_by": request.split_by,
+            "cv": request.cv,
+            "label_horizon": request.label_horizon,
+            "embargo": request.embargo,
             "entity_column": request.entity_column,
             "gap": request.gap,
             "horizon": request.horizon,
@@ -635,7 +647,11 @@ def create_app(
         if wf:
             card.add_performance_metrics(
                 {f"{k} (mean of {wf['n_splits']} folds)": v for k, v in wf["mean"].items()},
-                dataset="walk-forward",
+                dataset=(
+                    "purged k-fold"
+                    if validation.get("strategy") == "purged_kfold"
+                    else "walk-forward"
+                ),
             )
         encoder = trainer.preprocessor
         card.add_feature_info(

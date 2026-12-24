@@ -22,6 +22,9 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- The scikit-learn estimators, MCP `train_model` and Studio now support purged k-fold
+  tuning with `cv`, `label_horizon` and `embargo`. Walk-forward remains the default
+  for time-ordered data (#69).
 - `autoxgb predict` scores a CSV or Parquet file and writes the id columns, predictions, class
   probabilities and model hash. The MCP `predict` tool takes `id_columns` to return keyed records (#376).
 - Optional bearer-token authentication with `read`, `train` and `admin` scopes for the

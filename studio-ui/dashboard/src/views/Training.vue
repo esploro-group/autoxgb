@@ -46,7 +46,7 @@
             </div>
           </div>
 
-          <!-- Time column: walk-forward validation -->
+          <!-- Time-based validation -->
           <div v-if="config.targetColumn">
             <label class="block text-sm font-medium mb-2">
               Time column <span class="text-gray-400 font-normal">(optional)</span>
@@ -70,6 +70,36 @@
                 <option value="period">Distinct timestamps</option>
               </select>
             </label>
+            <label class="block text-sm font-medium">
+              Tuning strategy
+              <select v-model="config.cv" class="input mt-2" data-testid="cv">
+                <option value="walk_forward">Walk-forward</option>
+                <option value="purged_kfold">Purged k-fold</option>
+              </select>
+            </label>
+            <template v-if="usePurgedKFold">
+              <p class="text-xs text-gray-500">
+                Tuning may train on rows after each test window. Use the final holdout to assess
+                performance on later data.
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="block text-sm font-medium">
+                  Label horizon
+                  <input v-model.number="config.labelHorizon" type="number" min="0" step="1"
+                    class="input mt-2" data-testid="label-horizon" />
+                </label>
+                <label class="block text-sm font-medium">
+                  Embargo
+                  <input v-model.number="config.embargo" type="number" min="0" step="1"
+                    class="input mt-2" data-testid="embargo" />
+                </label>
+              </div>
+              <p class="text-xs text-gray-500">
+                The horizon sets how far each label extends. The embargo skips extra
+                {{ config.splitBy === 'period' ? 'timestamps' : 'rows' }} after the last test label ends.
+                Both values count {{ config.splitBy === 'period' ? 'distinct timestamps' : 'rows' }}.
+              </p>
+            </template>
             <label class="block text-sm font-medium">
               Entity ID <span class="text-gray-400 font-normal">(optional)</span>
               <select v-model="config.entityColumn" class="input mt-2" data-testid="entity-column">
@@ -95,7 +125,8 @@
                 class="input mt-2" data-testid="gap" />
             </label>
             <p class="text-xs text-gray-500">
-              The gap is left out before each test window and the holdout.
+              <span v-if="usePurgedKFold">The gap applies only before the final holdout.</span>
+              <span v-else>The gap is left out before each test window and the holdout.</span>
               <span v-if="config.gapUnit === 'duration'">
                 Use a positive duration such as 1D. Rows exactly on the cutoff are excluded.
               </span>
@@ -313,6 +344,9 @@ const config = reactive({
   timestampColumn: null as string | null,
   entityColumn: null as string | null,
   splitBy: 'row' as 'row' | 'period',
+  cv: 'walk_forward' as 'walk_forward' | 'purged_kfold',
+  labelHorizon: 0,
+  embargo: 0,
   gap: 0,
   gapUnit: 'count',
   duration: '1D',
@@ -342,11 +376,16 @@ watch(() => [config.datasetId, config.targetColumn, config.timestampColumn], () 
   config.entityColumn = null
 })
 
+const usePurgedKFold = computed(() => !!config.timestampColumn && config.cv === 'purged_kfold')
+
 const canTrain = computed(() => {
   const validGap = !config.timestampColumn || (config.gapUnit === 'duration'
     ? config.duration.length > 0
     : Number.isInteger(config.gap) && config.gap >= 0)
-  return config.datasetId && config.targetColumn && config.name && validGap
+  const validPurging = !usePurgedKFold.value || [config.labelHorizon, config.embargo].every(
+    value => Number.isInteger(value) && value >= 0
+  )
+  return config.datasetId && config.targetColumn && config.name && validGap && validPurging
 })
 
 async function onDatasetChange() {
@@ -372,6 +411,9 @@ async function startTraining() {
       timestampColumn: config.timestampColumn || undefined,
       entityColumn: config.timestampColumn ? config.entityColumn ?? undefined : undefined,
       splitBy: config.timestampColumn ? config.splitBy : 'row',
+      cv: config.timestampColumn ? config.cv : undefined,
+      labelHorizon: usePurgedKFold.value ? config.labelHorizon : undefined,
+      embargo: usePurgedKFold.value ? config.embargo : undefined,
       gap: config.timestampColumn ? (config.gapUnit === 'duration' ? config.duration : config.gap) : 0,
       nTrials: config.nTrials,
       testSize: config.testSize,

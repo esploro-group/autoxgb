@@ -33,10 +33,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
-from pydantic import StrictInt
+from pydantic import Field, StrictInt
 
 try:  # mcp >= 2.0 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as _ServerClass
@@ -58,9 +58,9 @@ AutoXGBoost trains, explains and documents XGBoost models on tabular files (CSV/
 Typical flow: profile_dataset -> train_model (returns job_id) -> get_job until status is
 'completed' -> get_model / explain_model / generate_model_card / predict.
 For time-ordered data (prices, factor panels, loan vintages, transactions) ALWAYS pass
-time_column so validation is walk-forward with an out-of-time holdout instead of a
-random split, which would leak future information. Metrics are estimates on held-out
-data, not guarantees; never present model output as investment advice.
+time_column to reserve the latest rows for an out-of-time holdout. Walk-forward
+tuning is the default. Purged k-fold tuning can train on later rows. Metrics estimate
+performance on held-out data. Never present model output as investment advice.
 A model fitted in a governed experiment keeps its out-of-time holdout sealed here too:
 compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
 predict, check_stability and explain_model on those rows are recorded in its ledger.
@@ -230,14 +230,20 @@ def create_server(
         monotone_constraints: dict[str, StrictInt] | None = None,
         evaluation_only_columns: list[str] | None = None,
         min_group_size: StrictInt = 30,
+        cv: Literal["walk_forward", "purged_kfold"] = "walk_forward",
+        label_horizon: Annotated[StrictInt, Field(ge=0)] = 0,
+        embargo: Annotated[StrictInt, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
         Returns a job_id immediately; poll get_job(job_id). Set wait_seconds (max 300)
         to block until done for small datasets.
 
-        - time_column: column ordering rows in time. Enables walk-forward validation:
-          expanding-window folds (n_splits) and a final out-of-time holdout.
+        - time_column: order rows by this column and hold out the latest observations.
+        - cv: "walk_forward" (default) uses only earlier rows in each tuning fold.
+          "purged_kfold" requires time_column and may train on rows after the test window.
+        - label_horizon: for purged k-fold, how far each label extends in split_by units.
+        - embargo: extra units to skip after the last test label ends in purged k-fold.
         - entity_column: with time_column, omit test IDs from each training window.
         - gap: integer count or a duration such as "1D" with time_column.
         - split_by: count the test_size fraction and integer gaps in rows (default) or use
@@ -260,6 +266,9 @@ def create_server(
             task=task,
             time_column=time_column,
             split_by=split_by,
+            cv=cv,
+            label_horizon=label_horizon,
+            embargo=embargo,
             entity_column=entity_column,
             n_trials=max(1, min(int(n_trials), 500)),
             pruning=pruning,
@@ -289,7 +298,7 @@ def create_server(
     def get_job(job_id: str) -> dict[str, Any]:
         """Status of a training job: queued | running | cancelling | cancelled | interrupted | completed | failed, Optuna
         progress (trial / n_trials / best_value), and on completion the model_id,
-        holdout metrics, walk-forward fold summary and top SHAP features."""
+        holdout metrics, tuning fold summary and top SHAP features."""
         return jobs.get(job_id).view()
 
     @mcp.tool(annotations=WRITES)
@@ -321,7 +330,7 @@ def create_server(
     @_log_tool
     def get_model(model_id: str) -> dict[str, Any]:
         """Full training record for a model: validation scheme (train/holdout periods,
-        fold boundaries), holdout metrics, per-fold walk-forward metrics, best
+        fold boundaries), holdout metrics, per-fold tuning metrics, best
         hyperparameters, SHAP importance and input columns."""
         return ws.get_model(model_id)
 
