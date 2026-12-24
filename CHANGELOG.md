@@ -187,6 +187,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `TimeSeriesDecomposer.get_seasonal_strength` and `get_trend_strength` return 0.0 for a constant series instead of a value driven by floating-point rounding (#489).
 - Reject unsupported severity values in `NotificationService.send_custom_alert` with a clear `ValueError` (#536).
 - `NotificationService` no longer adds a default `file` entry to the config dict passed in by the
   caller (#535).
