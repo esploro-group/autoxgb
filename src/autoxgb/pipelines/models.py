@@ -92,9 +92,7 @@ class PipelineStep:
                 {
                     "status": self.result.status.value,
                     "output": (
-                        str(self.result.output)[:500]
-                        if self.result and self.result.output
-                        else None
+                        str(self.result.output)[:500] if self.result.output is not None else None
                     ),
                     "error": self.result.error,
                     "duration_seconds": self.result.duration_seconds,

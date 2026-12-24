@@ -1,6 +1,9 @@
 """Validation and dependency order for pipeline steps."""
 
-from autoxgb.pipelines.models import Pipeline, PipelineStep, StepType
+import pandas as pd
+import pytest
+
+from autoxgb.pipelines.models import Pipeline, PipelineStep, StepResult, StepStatus, StepType
 
 
 def test_repeated_step_ids_are_reported_once_each():
@@ -25,3 +28,19 @@ def test_distinct_steps_run_in_dependency_order():
 
     assert pipeline.validate() == []
     assert pipeline.get_execution_order() == [load, train]
+
+
+@pytest.mark.parametrize("output", [0, False, "", [], {}, pd.DataFrame({"x": [1]})])
+def test_step_to_dict_preserves_non_none_output(output):
+    step = PipelineStep(id="custom", name="Custom", step_type=StepType.CUSTOM)
+    step.result = StepResult(status=StepStatus.COMPLETED, output=output)
+
+    assert step.to_dict()["result"]["output"] == str(output)[:500]
+
+
+def test_step_to_dict_preserves_absent_output():
+    step = PipelineStep(id="custom", name="Custom", step_type=StepType.CUSTOM)
+    assert step.to_dict()["result"] is None
+
+    step.result = StepResult(status=StepStatus.COMPLETED)
+    assert step.to_dict()["result"]["output"] is None
