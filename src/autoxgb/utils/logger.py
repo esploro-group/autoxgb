@@ -65,7 +65,6 @@ def setup_logger(
     Returns:
         logger: Configured logger instance
     """
-    logger = logging.getLogger(name)
     levels = logging.getLevelNamesMapping()
     normalized_level = level.upper()
 
