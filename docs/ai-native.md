@@ -52,7 +52,7 @@ Five properties hold in every governed experiment:
 | Sealed OOT holdout | `autoxgb.governance.OutOfTimeWindow`, `SealedHoldout` | Done |
 | Leakage checks with structured findings | `autoxgb.governance.check_leakage` | Done (heuristics, see below) |
 | Governed experiment (ties the above to the workspace) | `autoxgb.governance.GovernedExperiment` | Done |
-| Model card and inventory record with governance section | `GovernedExperiment.model_card`, reusing `Workspace.inventory` from #122 / PR #123 | Done; schema in [#130](https://github.com/esploro-group/autoxgb/issues/130) |
+| Model card and inventory record with governance section | `GovernedExperiment.model_card`, reusing `Workspace.inventory` from #122 / PR #123 | Done; [schemas](model-risk.md#governed-experiments) |
 | Governed MCP tools | `python -m autoxgb.governance.mcp` | Done as a separate server; merge into `autoxgb mcp` in [#124](https://github.com/esploro-group/autoxgb/issues/124) |
 | JSON output from the CLI | `autoxgb train/validate/forecast --json` | Done; governed CLI in [#125](https://github.com/esploro-group/autoxgb/issues/125) |
 | `llms.txt` | [`llms.txt`](../llms.txt) | Done; link check in [#134](https://github.com/esploro-group/autoxgb/issues/134) |
@@ -218,7 +218,8 @@ $AUTOXGB_HOME/experiments/<experiment_id>/
 ```
 
 Models themselves are stored in the ordinary workspace (`models/<model_id>/`).
-Each ledger line holds the SHA-256 of the previous line. `experiment_report`
+Each ledger line follows the [ledger schema](schemas/ledger.schema.json) and holds the
+SHA-256 of the previous line. `experiment_report`
 shows whether the chain is intact, which makes a casual edit visible. The chain
 is not a signature: anyone who can write the file can rebuild it. A
 tamper-evident audit log for Studio and MCP actions is tracked in
@@ -257,7 +258,7 @@ under the `ai-native` label:
 - [#127](https://github.com/esploro-group/autoxgb/issues/127) Report entity overlap between development rows and the OOT holdout
 - [#128](https://github.com/esploro-group/autoxgb/issues/128) Record each trial's hyperparameters and score in the ledger
 - [#129](https://github.com/esploro-group/autoxgb/issues/129) Enforce the seal when governed models are scored outside their experiment (done)
-- [#130](https://github.com/esploro-group/autoxgb/issues/130) JSON schemas for ledger entries and the inventory governance block
+- [#130](https://github.com/esploro-group/autoxgb/issues/130) JSON schemas for ledger entries and the inventory governance block (done)
 - [#131](https://github.com/esploro-group/autoxgb/issues/131) Agent evaluation harness for the governed MCP tools
 
 Good first issues:

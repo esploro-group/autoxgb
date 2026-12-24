@@ -289,11 +289,13 @@ def build_inventory(
     }
 
 
-def _object(properties: dict[str, Any], *, nullable: bool = False) -> dict[str, Any]:
+def _object(
+    properties: dict[str, Any], *, nullable: bool = False, optional: tuple[str, ...] = ()
+) -> dict[str, Any]:
     return {
         "type": ["object", "null"] if nullable else "object",
         "properties": properties,
-        "required": list(properties),
+        "required": [key for key in properties if key not in optional],
         "additionalProperties": False,
     }
 
@@ -351,6 +353,64 @@ _COMPARISON = _object(
             "additionalProperties": _COUNT,
         },
     }
+)
+_STRINGS = {"type": "array", "items": _STRING}
+_DIGEST = {**_STRING, "pattern": _SHA256}
+_REASONS = {"type": "object", "additionalProperties": _STRING}
+_AVAILABILITY = {**_REASONS, "type": ["object", "null"]}
+_WINDOW = _object({"time_column": _STRING, "start": _STRING, "end": _OPTIONAL_STRING})
+_FINDING = _object({"code": _STRING, "severity": {"enum": ["error", "warning"]}, "column": _STRING})
+_ENTITY_OVERLAP = _object(
+    {
+        "column": _STRING,
+        "overlap_count": _COUNT,
+        "holdout_entities": _COUNT,
+        "share": _PROBABILITY,
+        "disjoint_required": {"type": "boolean"},
+    }
+)
+_HOLDOUT_METRICS = {
+    "type": "object",
+    "required": ["rows"],
+    "properties": {"rows": _COUNT, "group_report": _STRING},
+    "additionalProperties": _OPTIONAL_NUMBER,
+}
+# Added to the record by GovernedExperiment.model_card.
+_GOVERNANCE = _object(
+    {
+        "experiment_id": _STRING,
+        "ledger_path": _STRING,
+        "ledger_intact": {"type": "boolean"},
+        "fit": _COUNT,
+        "fits_in_experiment": _COUNT,
+        "fit_attempts_in_experiment": _COUNT,
+        "trials_in_experiment": _COUNT,
+        "training_data_sha256": _DIGEST,
+        "dropped_columns": _STRINGS,
+        "acknowledged_findings": _REASONS,
+        "leakage_findings_at_fit": {"type": ["array", "null"], "items": _FINDING},
+        "evaluation_only_columns": _STRINGS,
+        "time_column": _OPTIONAL_STRING,
+        "availability": _AVAILABILITY,
+        "holdout": _object(
+            {
+                "window": _WINDOW,
+                "rows": _COUNT,
+                "state": {"enum": ["sealed", "unsealed"]},
+                "unsealed_for": _OPTIONAL_STRING,
+                "unseal_reason": _OPTIONAL_STRING,
+                "metrics": {**_HOLDOUT_METRICS, "type": ["object", "null"]},
+                "fits_after_unseal": _COUNT,
+                "evaluations_after_unseal": _COUNT,
+                "unlabelled_scorings": _COUNT,
+                "entity_overlap": _ENTITY_OVERLAP,
+            },
+            nullable=True,
+            optional=("entity_overlap",),
+        ),
+        "notes": _STRINGS,
+    },
+    nullable=True,
 )
 INVENTORY_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -414,6 +474,8 @@ INVENTORY_SCHEMA = {
             **dict.fromkeys(_INSTITUTION_FIELDS, {"type": "null"}),
             "missing": {"const": _INSTITUTION_FIELDS},
             "requires_institution_input": {"const": _INSTITUTION_FIELDS},
-        }
+            "governance": _GOVERNANCE,
+        },
+        optional=("governance",),
     ),
 }

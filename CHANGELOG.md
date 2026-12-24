@@ -22,6 +22,8 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- JSON Schema for governed experiment ledger entries, and an optional `governance` block
+  in the model inventory schema, which rejected governed records before (#130).
 - Governed experiments can declare when each column becomes available with
   `availability`. A column known only after the row's own time blocks the fit. The
   governed MCP `fit` now also accepts a duration `gap` such as `"31D"` (#126).
