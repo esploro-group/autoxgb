@@ -302,3 +302,13 @@ def test_is_degraded_lookback_counts_only_recent_periods():
 
     assert monitor.is_degraded(1) is False
     assert monitor.is_degraded(2) is True
+
+
+def test_report_formats_missing_and_numeric_baselines():
+    monitor = _monitor({"mae": None, "rmse": 1.0})
+    monitor.log_performance([1.0, 2.0], [1.0, 2.0])
+
+    report = monitor.generate_report()
+
+    assert "- **mae:** None" in report
+    assert "- **rmse:** 1.0000" in report
