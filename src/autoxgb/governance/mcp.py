@@ -109,6 +109,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         name: str | None = None,
         entity_column: str | None = None,
         entity_disjoint: bool = False,
+        availability: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Declare an experiment on a CSV/Parquet file. With time_column, holdout_start (ISO
         date) is required: rows on or after it are sealed out-of-time rows that no fit or
@@ -118,7 +119,10 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         overlap share uses distinct nonmissing holdout IDs as its denominator (undefined
         if none). Overlap warns unless entity_disjoint is true, which blocks fit. Entity
         IDs are excluded from features and used to purge overlapping entities in internal
-        development folds; development IDs must not be missing for training."""
+        development folds; development IDs must not be missing for training. availability
+        maps columns to how long after time_column their value is known, as ISO 8601
+        durations (P0D, P1M). A column known later than fit's gap covers blocks the fit;
+        features without an entry are warnings."""
         exp = GovernedExperiment.start(
             path,
             target,
@@ -128,6 +132,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
             entity_column=entity_column,
             entity_disjoint=entity_disjoint,
             id_columns=id_columns,
+            availability=availability,
             name=name,
             workspace=ws,
         )
@@ -146,14 +151,18 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         experiment_id: str,
         drop_columns: list[str] | None = None,
         evaluation_only_columns: list[str] | None = None,
+        gap: int | str = 0,
     ) -> dict[str, Any]:
         """Check the development rows for target leakage, post-dated columns, identifiers and
         row counters. With a declared entity_column, also check distinct nonmissing ID
         overlap between development and the sealed window without evaluating holdout labels.
         Errors block fit; each finding has a code, column and suggested_action.
-        Findings on evaluation_only_columns are warnings. Pass the same columns to fit."""
+        Findings on evaluation_only_columns are warnings. Pass the same columns and gap to
+        fit; declared column availability is checked against the gap."""
         return (
-            experiment(experiment_id).check_leakage(drop_columns, evaluation_only_columns).to_dict()
+            experiment(experiment_id)
+            .check_leakage(drop_columns, evaluation_only_columns, gap)
+            .to_dict()
         )
 
     @mcp.tool(annotations=WRITES)
@@ -164,7 +173,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         drop_columns: list[str] | None = None,
         acknowledged: dict[str, str] | None = None,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         metric: str | None = None,
         template: str | None = None,
         calibration: str | None = None,
@@ -175,7 +184,8 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         """Fit a model on development rows only (never the sealed holdout). Runs the leakage
         check first; blocking findings return error LEAKAGE_DETECTED. Resolve feature errors
         using drop_columns, or acknowledged as {column: reason} after you have checked them.
-        Strict entity overlap cannot be acknowledged or resolved by dropping the ID column;
+        gap is a row count or a duration such as "31D"; only a duration covers a column's
+        declared availability. Strict entity overlap cannot be acknowledged or resolved by dropping the ID column;
         use an entity-disjoint holdout in a new experiment. Every fit and trial is recorded.
         Returns development metrics and ledger counts, or FIT_FAILED with the reason and fit number if training fails. For binary classification,
         evaluation_only_columns stay out of training. The selected model's card shows metrics

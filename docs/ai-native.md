@@ -99,6 +99,33 @@ The declared entity ID is excluded from features and Workspace's existing
 group-aware time-series training purges overlapping entities in internal
 development folds; development IDs must be present for training.
 
+#### When each column becomes known
+
+A column can hold a value that did not exist yet at the row's own time, such as a
+month-end balance or a bureau score refreshed after the application. The data alone
+cannot show this, so declare it at start, as ISO 8601 durations after `time_column`:
+
+```python
+exp = GovernedExperiment.start(
+    "loans.csv",
+    "default",
+    time_column="application_date",
+    holdout_start="2024-01-01",
+    availability={"bureau_score": "P0D", "balance_eom": "P1M"},
+)
+exp.fit(gap="31D")                   # without the gap, balance_eom blocks the fit
+```
+
+- A column known later than the fit's `gap` covers is an `available_after_decision`
+  error, and the fit fails with `LEAKAGE_DETECTED`. Drop the column or use a longer gap.
+- Only a duration gap covers a lag. A gap counted in rows or periods has no fixed
+  length in time, so with one, any lag above zero blocks the fit.
+- A month counts as 31 days and a year as 366, the longest they can be.
+- Each feature without an entry gives one `undeclared_availability` warning.
+
+Without `availability`, neither check runs. The declaration is stored in
+`experiment.json` and shown in the model card's governance section.
+
 ### MCP
 
 ```bash
@@ -111,9 +138,9 @@ claude mcp add autoxgb-governed -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
 
 | Tool | What it does |
 | --- | --- |
-| `start_experiment(path, target, time_column?, holdout_start?, holdout_end?, id_columns?, name?, entity_column?, entity_disjoint?)` | Declare the experiment and seal the OOT window |
+| `start_experiment(path, target, time_column?, holdout_start?, holdout_end?, id_columns?, name?, entity_column?, entity_disjoint?, availability?)` | Declare the experiment and seal the OOT window |
 | `list_governed_experiments()` | Experiment declarations with `holdout_state` (sealed, unsealed or null for no holdout), `ledger_intact` (false if missing, empty, or corrupted), `fits` and `fit_attempts` (including blocked and failed fits) |
-| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | Findings on development rows and declared OOT entity ID overlap; recorded |
+| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?, gap?)` | Findings on development rows, declared column availability and declared OOT entity ID overlap; recorded |
 | `fit(experiment_id, n_trials?, drop_columns?, acknowledged?, n_splits?, gap?, metric?, template?, calibration?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | Leakage check, then a fit on development rows; recorded. Synchronous for now |
 | `experiment_report(experiment_id)` | Counts, each fit's features and development metrics, holdout state and declared entity overlap |
 | `unseal_holdout(experiment_id, model_id, reason)` | The single unseal; returns OOT metrics |
@@ -208,14 +235,16 @@ tamper-evident audit log for Studio and MCP actions is tracked in
 | `missing_time_column` | warning | No `time_column` was given but a column looks like a date |
 | `id_column` | error, or warning for an increasing integer | An identifier by name or by near-unique text values |
 | `outcome_name` | warning | The name suggests a post-outcome field (`chargeoff`, `recovery`, `collection`, the target's own name, ...) |
+| `available_after_decision` | error | A column's declared availability is later than the fit's `gap` covers |
+| `undeclared_availability` | warning | Availability was declared for the experiment, but not for this column |
 
-These are heuristics on the data alone. They catch the blunt cases. They can't
+The last two run only when you [declare availability](#when-each-column-becomes-known).
+The rest are heuristics on the data alone. They catch the blunt cases. They can't
 detect a feature that was computed with future information before it reached
 autoxgb, such as a bureau attribute refreshed after the application date.
 Whether that can be detected from data at all is the research question in
-[#21](https://github.com/esploro-group/autoxgb/issues/21). The practical answer
-is probably to declare when each column becomes available
-([#126](https://github.com/esploro-group/autoxgb/issues/126)).
+[#21](https://github.com/esploro-group/autoxgb/issues/21). Until then,
+declare when each column becomes available.
 
 ## Roadmap
 
@@ -224,7 +253,7 @@ under the `ai-native` label:
 
 - [#124](https://github.com/esploro-group/autoxgb/issues/124) Serve the governed tools from `autoxgb mcp` and run governed fits as jobs (after #38)
 - [#125](https://github.com/esploro-group/autoxgb/issues/125) `autoxgb experiment` CLI with `--json`
-- [#126](https://github.com/esploro-group/autoxgb/issues/126) Declare when each column becomes available, and block fits that use it too early
+- [#126](https://github.com/esploro-group/autoxgb/issues/126) Declare when each column becomes available, and block fits that use it too early (done)
 - [#127](https://github.com/esploro-group/autoxgb/issues/127) Report entity overlap between development rows and the OOT holdout
 - [#128](https://github.com/esploro-group/autoxgb/issues/128) Record each trial's hyperparameters and score in the ledger
 - [#129](https://github.com/esploro-group/autoxgb/issues/129) Enforce the seal when governed models are scored outside their experiment (done)
