@@ -397,7 +397,10 @@ class PerformanceMonitor:
         if self.baseline_metrics:
             sections.append("## Baseline Metrics\n")
             for metric, value in self.baseline_metrics.items():
-                sections.append(f"- **{metric}:** {value:.4f}")
+                if _is_finite_number(value):
+                    sections.append(f"- **{metric}:** {value:.4f}")
+                else:
+                    sections.append(f"- **{metric}:** {value}")
             sections.append("")
 
         # Recent performance
