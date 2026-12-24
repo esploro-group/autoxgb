@@ -35,3 +35,15 @@ def test_setup_logger_accepts_mixed_case_levels(level):
         for handler in list(logger.handlers):
             logger.removeHandler(handler)
             handler.close()
+
+
+def test_setup_logger_writes_to_string_path(tmp_path):
+    path = tmp_path / "logs" / "run.log"
+    logger = setup_logger("autoxgb.string_path", log_file=str(path))
+    try:
+        logger.info("started training")
+    finally:
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+    assert "started training" in path.read_text()
