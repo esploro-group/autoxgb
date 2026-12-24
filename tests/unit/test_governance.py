@@ -900,26 +900,23 @@ def _availability_findings(report) -> list[tuple[str, str, str]]:
 
 
 @pytest.mark.parametrize(
-    "lag, gap, blocked",
+    "lag, blocked",
     [
-        ("P0D", 0, False),
-        ("P30D", 0, True),
-        ("P30D", "30D", False),
-        ("P30D", "29D", True),
-        ("P1M", "30D", True),  # a month can have 31 days
-        ("P1M", "31D", False),
-        ("P1Y", "365D", True),
-        ("P1Y", "366D", False),
-        ("P2W", "14D", False),
-        ("PT36H", "1D", True),
-        ("P1DT12H", "36h", False),
-        ("P1D", 500, True),  # rows have no fixed length in time
+        ("P0D", False),
+        ("PT0S", False),
+        ("P0Y0M0DT0H", False),
+        ("PT1S", True),
+        ("P10D", True),
+        ("P2W", True),
+        ("P1M", True),
+        ("P1Y", True),
+        ("P0DT12H", True),
     ],
 )
-def test_check_leakage_compares_availability_with_the_gap(lag, gap, blocked):
+def test_check_leakage_blocks_any_positive_availability_lag(lag, blocked):
     df = credit_frame()[["application_date", "income", "default"]]
     report = check_leakage(
-        df, "default", time_column="application_date", availability={"income": lag}, gap=gap
+        df, "default", time_column="application_date", availability={"income": lag}
     )
     expected = [("available_after_decision", "error", "income")] if blocked else []
     assert _availability_findings(report) == expected
@@ -942,7 +939,7 @@ def test_check_leakage_warns_once_per_undeclared_column():
 
 
 @pytest.mark.parametrize(
-    "value", ["", "P", "PT", "P1DT", "30D", "-P1D", "P1.5D", "p1d", "P1D\n", "P9999999Y", 30, None]
+    "value", ["", "P", "PT", "P1DT", "30D", "-P1D", "P1.5D", "p1d", "P1D\n", 30, None]
 )
 def test_availability_rejects_values_that_are_not_iso_durations(value):
     with pytest.raises(GovernanceError, match="'income' must be an ISO 8601 duration") as err:
@@ -960,10 +957,9 @@ def test_check_leakage_rejects_unusable_availability_arguments():
     with pytest.raises(GovernanceError) as err:
         check_leakage(df, "default", availability={"income": "P0D"})
     assert err.value.code == "TIME_COLUMN_REQUIRED"
-    for bad in ({"availability": ["income"]}, {"availability": {}, "gap": "soon"}):
-        with pytest.raises(GovernanceError) as err:
-            check_leakage(df, "default", time_column="application_date", **bad)
-        assert err.value.code == "INVALID_ARGUMENT"
+    with pytest.raises(GovernanceError) as err:
+        check_leakage(df, "default", time_column="application_date", availability=["income"])
+    assert err.value.code == "INVALID_ARGUMENT"
 
 
 @pytest.mark.parametrize(
@@ -990,19 +986,19 @@ def test_start_rejects_bad_availability(tmp_path: Path, credit_csv: Path, overri
     assert list_experiments(ws) == []
 
 
-def test_governed_fit_blocks_columns_known_after_the_gap(tmp_path: Path):
+def test_governed_fit_blocks_late_columns_whatever_the_gap(tmp_path: Path):
     availability = {"income": "P30D", "utilization_rate": "P0D", "late_payments": "P0D"}
     exp = _availability_experiment(tmp_path, availability)
     assert exp.spec["availability"] == availability
     assert exp.ledger.entries("experiment_started")[0]["availability"] == availability
 
-    for gap in ({}, {"gap": 10}, {"gap": "29D"}):
+    for gap in ({}, {"gap": 10}, {"gap": "60D"}):
         with pytest.raises(LeakageError) as err:
             exp.fit(n_trials=1, n_splits=2, **gap)
         assert err.value.code == "LEAKAGE_DETECTED"
         (finding,) = err.value.details["findings"]
         assert (finding["code"], finding["column"]) == ("available_after_decision", "income")
-        assert finding["evidence"] == {"availability": "P30D", "gap": gap.get("gap", 0)}
+        assert finding["evidence"] == {"availability": "P30D"}
     assert exp.report()["counts"]["fits"] == 0
     assert len(exp.ledger.entries("fit_blocked")) == 3
     assert {
@@ -1012,27 +1008,24 @@ def test_governed_fit_blocks_columns_known_after_the_gap(tmp_path: Path):
     } in exp.ledger.entries("leakage_check")[-1]["findings"]
 
     assert exp.check_leakage().columns_to_drop == ["income"]
-    assert exp.check_leakage(gap="30D").ok
-    fit = exp.fit(n_trials=1, n_splits=2, gap="30D")
-    assert "income" in fit["features"]
+    fit = exp.fit(n_trials=1, n_splits=2, drop_columns=["income"])
+    assert "income" not in fit["features"]
     assert [
         f["column"] for f in fit["leakage_warnings"] if f["code"] == "undeclared_availability"
     ] == ["region"]
-    dropped = exp.fit(n_trials=1, n_splits=2, drop_columns=["income"])
-    assert "income" not in dropped["features"]
 
     card = exp.model_card(fit["model_id"])
     assert (
         "- Declared availability after `application_date`: `income` P30D, "
-        "`utilization_rate` P0D, `late_payments` P0D (this fit's gap: 30D)" in card["markdown"]
+        "`utilization_rate` P0D, `late_payments` P0D\n" in card["markdown"]
     )
-    governance = card["inventory"]["governance"]
-    assert governance["availability"] == availability
-    assert governance["gap"] == "30D"
+    assert card["inventory"]["governance"]["availability"] == availability
     assert "undeclared_availability on `region` (warning)" in card["markdown"]
 
-    accepted = exp.fit(n_trials=1, n_splits=2, acknowledged={"income": "lag is an upper bound"})
+    accepted = exp.fit(n_trials=1, n_splits=2, acknowledged={"income": "only scores past rows"})
+    assert "income" in accepted["features"]
     markdown = exp.model_card(accepted["model_id"])["markdown"]
+    assert "Leakage finding on `income` acknowledged: only scores past rows" in markdown
     assert "available_after_decision on `income` (error)" in markdown
     assert exp.holdout.is_sealed
     assert exp.report()["counts"]["holdout_evaluations"] == 0

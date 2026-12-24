@@ -361,13 +361,19 @@ def test_availability_over_mcp(tmp_path: Path, monkeypatch):
             assert started["availability"] == {"income": "P1M"}
             exp = started["experiment_id"]
 
-            blocked = await call("fit", experiment_id=exp, n_trials=1, n_splits=2)
+            assert not (await call("check_leakage", experiment_id=exp))["ok"]
+            blocked = await call("fit", experiment_id=exp, n_trials=1, n_splits=2, gap="60D")
             assert blocked["error"]["code"] == "LEAKAGE_DETECTED"
             assert blocked["error"]["details"]["columns_to_drop"] == ["income"]
 
-            assert not (await call("check_leakage", experiment_id=exp))["ok"]
-            assert (await call("check_leakage", experiment_id=exp, gap="31D"))["ok"]
-            fitted = await call("fit", experiment_id=exp, n_trials=1, n_splits=2, gap="31D")
-            assert fitted["ok"] and "income" in fitted["features"]
+            fitted = await call(
+                "fit",
+                experiment_id=exp,
+                n_trials=1,
+                n_splits=2,
+                gap="31D",
+                drop_columns=["income"],
+            )
+            assert fitted["ok"] and "income" not in fitted["features"]
 
     anyio.run(run)

@@ -113,14 +113,14 @@ exp = GovernedExperiment.start(
     holdout_start="2024-01-01",
     availability={"bureau_score": "P0D", "balance_eom": "P1M"},
 )
-exp.fit(gap="31D")                   # without the gap, balance_eom blocks the fit
+exp.fit(drop_columns=["balance_eom"])   # with balance_eom, the fit is blocked
 ```
 
-- A column known later than the fit's `gap` covers is an `available_after_decision`
-  error, and the fit fails with `LEAKAGE_DETECTED`. Drop the column or use a longer gap.
-- Only a duration gap covers a lag. A gap counted in rows or periods has no fixed
-  length in time, so with one, any lag above zero blocks the fit.
-- A month counts as 31 days and a year as 366, the longest they can be.
+- Any lag above zero is an `available_after_decision` error, and the fit fails with
+  `LEAKAGE_DETECTED`: when a new row is scored, the value does not exist yet. A `gap`
+  only separates training rows from test rows, so it does not change this.
+- If the model has a genuine reason to use the column, for example because it only ever
+  scores past rows, pass `acknowledged={"balance_eom": "reason"}`. The reason is recorded.
 - Each feature without an entry gives one `undeclared_availability` warning.
 
 Without `availability`, neither check runs. The declaration is stored in
@@ -140,7 +140,7 @@ claude mcp add autoxgb-governed -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
 | --- | --- |
 | `start_experiment(path, target, time_column?, holdout_start?, holdout_end?, id_columns?, name?, entity_column?, entity_disjoint?, availability?)` | Declare the experiment and seal the OOT window |
 | `list_governed_experiments()` | Experiment declarations with `holdout_state` (sealed, unsealed or null for no holdout), `ledger_intact` (false if missing, empty, or corrupted), `fits` and `fit_attempts` (including blocked and failed fits) |
-| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?, gap?)` | Findings on development rows, declared column availability and declared OOT entity ID overlap; recorded |
+| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | Findings on development rows, declared column availability and declared OOT entity ID overlap; recorded |
 | `fit(experiment_id, n_trials?, drop_columns?, acknowledged?, n_splits?, gap?, metric?, template?, calibration?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | Leakage check, then a fit on development rows; recorded. Synchronous for now |
 | `experiment_report(experiment_id)` | Counts, each fit's features and development metrics, holdout state and declared entity overlap |
 | `unseal_holdout(experiment_id, model_id, reason)` | The single unseal; returns OOT metrics |
@@ -235,7 +235,7 @@ tamper-evident audit log for Studio and MCP actions is tracked in
 | `missing_time_column` | warning | No `time_column` was given but a column looks like a date |
 | `id_column` | error, or warning for an increasing integer | An identifier by name or by near-unique text values |
 | `outcome_name` | warning | The name suggests a post-outcome field (`chargeoff`, `recovery`, `collection`, the target's own name, ...) |
-| `available_after_decision` | error | A column's declared availability is later than the fit's `gap` covers |
+| `available_after_decision` | error | The column is declared as known only after the row's own time |
 | `undeclared_availability` | warning | Availability was declared for the experiment, but not for this column |
 
 The last two run only when you [declare availability](#when-each-column-becomes-known).

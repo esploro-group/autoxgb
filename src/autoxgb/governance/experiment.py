@@ -40,7 +40,7 @@ from autoxgb.governance.leakage import (
     LeakageFinding,
     LeakageReport,
     check_leakage,
-    parse_availability,
+    validate_availability,
 )
 from autoxgb.governance.ledger import ExperimentLedger, data_fingerprint
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
@@ -168,7 +168,7 @@ class GovernedExperiment:
 
         ``availability`` maps columns to how long after ``time_column`` their value is
         known, as ISO 8601 durations such as ``P0D`` or ``P1M``. Fits then fail on a
-        column known later than their ``gap`` covers, and warn about undeclared ones.
+        column with any lag above zero, and warn about undeclared ones.
         """
         ws = workspace or Workspace()
         try:
@@ -176,7 +176,7 @@ class GovernedExperiment:
         except WorkspaceError as exc:
             raise GovernanceError(str(exc), code="DATA_NOT_FOUND") from exc
         if availability is not None:
-            parse_availability(availability)
+            validate_availability(availability)
             if time_column is None:
                 raise GovernanceError(
                     "availability needs a time_column to measure from",
@@ -333,22 +333,18 @@ class GovernedExperiment:
         self,
         drop_columns: list[str] | None = None,
         evaluation_only_columns: list[str] | None = None,
-        gap: int | str = 0,
     ) -> LeakageReport:
         """Check development rows, treating evaluation-only findings as warnings.
 
         For a declared entity column, also report the overlap of distinct nonmissing
         IDs across development and the sealed out-of-time window, without evaluating
-        holdout labels. Pass the ``gap`` you will fit with, so declared column
-        availability is checked against it.
+        holdout labels.
         """
-        _, report = self._checked_frame(
-            list(drop_columns or []), evaluation_only_columns, "check", gap
-        )
+        _, report = self._checked_frame(list(drop_columns or []), evaluation_only_columns, "check")
         return report
 
     def _checked_frame(
-        self, drop: list[str], evaluation_only: list[str] | None, context: str, gap: int | str
+        self, drop: list[str], evaluation_only: list[str] | None, context: str
     ) -> tuple[pd.DataFrame, LeakageReport]:
         frame = self._training_frame(drop)
         target, time_column = self.spec["target"], self.spec["time_column"]
@@ -368,7 +364,6 @@ class GovernedExperiment:
             time_column=time_column,
             id_columns=[entity] if entity else [],
             availability=self.spec.get("availability"),
-            gap=gap,
         )
         overlap = (self.spec.get("holdout") or {}).get("entity_overlap")
         if overlap is not None:
@@ -469,9 +464,7 @@ class GovernedExperiment:
             )
         drop = list(drop_columns or [])
         acknowledged = {str(k): str(v) for k, v in (acknowledged or {}).items()}
-        frame, report = self._checked_frame(
-            drop, evaluation_only_columns, "fit", train_kwargs.get("gap", 0)
-        )
+        frame, report = self._checked_frame(drop, evaluation_only_columns, "fit")
         target, time_column = self.spec["target"], self.spec["time_column"]
         blocking = [
             f for f in report.errors if f.code == "entity_overlap" or f.column not in acknowledged
@@ -943,7 +936,6 @@ def _governance_block(exp: GovernedExperiment, model_id: str, report: dict[str, 
         "evaluation_only_columns": fit["params"].get("evaluation_only_columns") or [],
         "time_column": report["time_column"],
         "availability": report["availability"],
-        "gap": fit["params"].get("gap", 0),
         "holdout": holdout,
         "notes": report["notes"],
     }
@@ -975,10 +967,7 @@ def _governance_markdown(g: dict[str, Any]) -> str:
         lines.append(f"- Leakage finding on `{column}` acknowledged: {reason}")
     if g["availability"] is not None:
         declared = ", ".join(f"`{c}` {lag}" for c, lag in g["availability"].items()) or "none"
-        lines.append(
-            f"- Declared availability after `{g['time_column']}`: {declared} "
-            f"(this fit's gap: {g['gap']})"
-        )
+        lines.append(f"- Declared availability after `{g['time_column']}`: {declared}")
     findings = g["leakage_findings_at_fit"] or []
     if findings:
         listed = ", ".join(f"{f['code']} on `{f['column']}` ({f['severity']})" for f in findings)

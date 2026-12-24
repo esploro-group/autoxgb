@@ -23,8 +23,8 @@ package and the command stay `autoxgb`.
 
 ### Added
 - Governed experiments can declare when each column becomes available with
-  `availability`. A column known later than the fit's `gap` covers blocks the fit, and
-  the governed MCP `fit` now accepts a duration `gap` such as `"31D"` (#126).
+  `availability`. A column known only after the row's own time blocks the fit. The
+  governed MCP `fit` now also accepts a duration `gap` such as `"31D"` (#126).
 - Governed experiments can report distinct entity-ID overlap across the out-of-time
   boundary, or block a fit when `entity_disjoint=True` (#127).
 - The scikit-learn estimators, MCP `train_model` and Studio now support purged k-fold

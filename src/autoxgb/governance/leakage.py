@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 
 from autoxgb.governance.errors import GovernanceError
-from autoxgb.validation.splitter import parse_gap
 
 Severity = Literal["error", "warning"]
 
@@ -46,8 +45,8 @@ CHECKS = (
 AVAILABILITY_CHECKS = ("available_after_decision", "undeclared_availability")
 
 _ISO_DURATION = re.compile(
-    r"P(?=[0-9T])(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?"
-    r"(?:T(?=[0-9])(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?"
+    r"P(?=[0-9T])(?:[0-9]+Y)?(?:[0-9]+M)?(?:[0-9]+W)?(?:[0-9]+D)?"
+    r"(?:T(?=[0-9])(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+S)?)?"
 )
 
 _ID_NAME = re.compile(
@@ -211,40 +210,21 @@ def _tokens(name: str) -> set[str]:
     return {t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t}
 
 
-def parse_availability(availability: dict[str, str]) -> dict[str, pd.Timedelta]:
-    """Read ``{column: ISO 8601 duration}`` as the longest elapsed time it can mean.
-
-    A month counts as 31 days and a year as 366, so ``P1M`` is not covered by a
-    30-day gap.
-    """
+def validate_availability(availability: dict[str, str]) -> None:
+    """Raise unless ``availability`` maps column names to ISO 8601 durations."""
     if not isinstance(availability, dict):
         raise GovernanceError(
             "availability must map column names to ISO 8601 durations",
             code="INVALID_ARGUMENT",
         )
-    lags = {}
     for column, value in availability.items():
-        match = _ISO_DURATION.fullmatch(value) if isinstance(value, str) else None
-        try:
-            if match is None:
-                raise ValueError
-            years, months, weeks, days, hours, minutes, seconds = (
-                int(part or 0) for part in match.groups()
-            )
-            lags[column] = pd.Timedelta(
-                days=366 * years + 31 * months + 7 * weeks + days,
-                hours=hours,
-                minutes=minutes,
-                seconds=seconds,
-            )
-        except (ValueError, OverflowError) as exc:
+        if not (isinstance(value, str) and _ISO_DURATION.fullmatch(value)):
             raise GovernanceError(
                 f"Availability of {column!r} must be an ISO 8601 duration such as 'P0D', "
                 f"'P30D' or 'P1M', got {value!r}",
                 code="INVALID_ARGUMENT",
                 details={"column": str(column), "value": str(value)},
-            ) from exc
-    return lags
+            )
 
 
 def check_leakage(
@@ -256,7 +236,6 @@ def check_leakage(
     proxy_error: float = 0.98,
     proxy_warning: float = 0.90,
     availability: dict[str, str] | None = None,
-    gap: int | str = 0,
 ) -> LeakageReport:
     """Check a dataset for common kinds of leakage before fitting.
 
@@ -272,10 +251,9 @@ def check_leakage(
         proxy_warning: The same measure at or above which a column is a warning.
         availability: How long after ``time_column`` each column's value is known, as
             ISO 8601 durations (``{"bureau_score": "P0D", "balance_eom": "P1M"}``).
-            A column known later than ``gap`` allows is an error; a feature without an
-            entry is a warning. ``None`` skips both checks.
-        gap: The gap the fit will use. Only a duration such as ``"31D"`` can cover a
-            lag, because a count of rows or periods has no fixed length in time.
+            Any lag above zero is an error, because the value does not exist yet when a
+            new row is scored; a feature without an entry is a warning. ``None`` skips
+            both checks.
 
     Returns:
         A :class:`LeakageReport`. Nothing is raised for findings; call
@@ -308,17 +286,12 @@ def check_leakage(
             details={"proxy_warning": proxy_warning, "proxy_error": proxy_error},
         )
 
-    lags: dict[str, pd.Timedelta] | None = None
     if availability is not None:
         if time_column is None:
             raise GovernanceError(
                 "availability needs a time_column to measure from", code="TIME_COLUMN_REQUIRED"
             )
-        lags = parse_availability(availability)
-        try:
-            gap_duration = parse_gap(gap)[1] or pd.Timedelta(0)
-        except ValueError as exc:
-            raise GovernanceError(str(exc), code="INVALID_ARGUMENT") from exc
+        validate_availability(availability)
 
     y = frame[target]
     n = len(frame)
@@ -341,8 +314,8 @@ def check_leakage(
         name = str(col)
 
         # --- declared availability
-        if lags is not None and availability is not None:
-            if col not in lags:
+        if availability is not None:
+            if col not in availability:
                 add(
                     "undeclared_availability",
                     "warning",
@@ -350,16 +323,14 @@ def check_leakage(
                     f"No availability was declared for {name!r}",
                     f"Declare how long after {time_column!r} its value is known",
                 )
-            elif lags[col] > gap_duration:
+            elif re.search("[1-9]", availability[col]):
                 add(
                     "available_after_decision",
                     "error",
                     col,
-                    f"{name!r} is known {availability[col]} after {time_column!r}, "
-                    f"which gap={gap!r} does not cover",
-                    "Drop the column, or fit with a duration gap at least as long as its lag",
+                    f"{name!r} is only known {availability[col]} after {time_column!r}",
+                    "Drop the column; its value does not exist yet when a new row is scored",
                     availability=availability[col],
-                    gap=gap,
                 )
 
         # --- copies and proxies of the target
@@ -545,7 +516,7 @@ def check_leakage(
         time_column=time_column,
         n_rows=n,
         findings=findings,
-        checks_run=CHECKS if lags is None else (*CHECKS, *AVAILABILITY_CHECKS),
+        checks_run=CHECKS if availability is None else (*CHECKS, *AVAILABILITY_CHECKS),
     )
 
 
