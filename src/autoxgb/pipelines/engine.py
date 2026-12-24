@@ -587,17 +587,32 @@ class PipelineEngine:
     def _handle_explain(self, step: PipelineStep, context: Dict[str, Any]) -> Any:
         """Generate model explanations."""
         trainer = context.get("trainer")
+        X_test = context.get("X_test")
+
         if trainer is None:
             raise ValueError("No trained model")
 
-        # Get feature importance
-        feature_importance = trainer.get_feature_importance(top_n=20)
+        if X_test is None:
+            raise ValueError("Test data not found")
+
+        from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+
+        # Mean |SHAP| on the test rows, sampled as in the API's training job
+        X_explain = trainer.preprocessor.transform(X_test)
+        if len(X_explain) > 500:
+            X_explain = X_explain.sample(n=500, random_state=0)
+
+        analyzer = SHAPAnalyzer(trainer.model).fit(X_explain)
+        analyzer.explain(X_explain)
+        top = analyzer.get_feature_importance().head(20)
+        feature_importance = [
+            {"feature": str(feature), "importance": float(importance)}
+            for feature, importance in zip(top["feature"], top["importance"])
+        ]
 
         context["feature_importance"] = feature_importance
 
-        return {
-            "top_features": feature_importance[:10] if feature_importance else [],
-        }
+        return {"top_features": feature_importance[:10]}
 
     def _handle_save_model(self, step: PipelineStep, context: Dict[str, Any]) -> Any:
         """Save the trained model."""
