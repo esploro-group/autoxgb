@@ -165,3 +165,26 @@ def test_empty_completion_does_not_look_like_a_local_answer(clients):
     with pytest.raises(ValueError, match="no text"):
         assistant.chat("help")
     assert assistant.context.conversation_history == []
+
+
+def test_zero_context_window_keeps_no_history():
+    assistant = ConversationalAssistant(context_window=0)
+    for _ in range(3):
+        assistant.chat("help")
+    assert assistant.context.conversation_history == []
+
+
+def test_context_window_of_one_keeps_the_last_turn():
+    assistant = ConversationalAssistant(context_window=1)
+    for _ in range(3):
+        assistant.chat("help")
+    assert [m.role for m in assistant.context.conversation_history] == [
+        "user",
+        "assistant",
+    ]
+
+
+@pytest.mark.parametrize("context_window", [-1, 1.5, "2", True, None])
+def test_invalid_context_window_is_rejected(context_window):
+    with pytest.raises(ValueError, match="context_window"):
+        ConversationalAssistant(context_window=context_window)

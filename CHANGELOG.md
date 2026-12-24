@@ -199,6 +199,9 @@ package and the command stay `autoxgb`.
 ### Fixed
 - Pipeline step serialisation preserves falsy outputs such as `0` and handles
   DataFrame outputs without evaluating their truth value (#557).
+- `ConversationalAssistant(context_window=0)` no longer keeps the whole conversation
+  history: a zero window now keeps no history, and a negative or non-integer
+  `context_window` is rejected with a clear `ValueError` (#558).
 - Worker tasks read and write `.CSV` and `.Parquet` files regardless of the case of the extension, as `autoxgb monitor` already does (#512).
 - `TimeSeriesDecomposer.get_seasonal_strength` and `get_trend_strength` return 0.0 for a constant series instead of a value driven by floating-point rounding (#489).
 - Reject unsupported severity values in `NotificationService.send_custom_alert` with a clear `ValueError` (#536).
@@ -210,6 +213,7 @@ package and the command stay `autoxgb`.
 - `LocalStorage.list` returns keys with `/` on every platform, so listing pipelines,
   models and runs works on Windows (#545).
 - `PipelineEngine` feature-engineering steps build date features from text date columns instead of encoding them as categories first, which made every date 1970-01-01.
+- `PipelineEngine` feature-engineering steps with `scale_features=True` no longer fail with a scikit-learn error when there are no numeric feature columns to scale.
 - `PipelineEngine` preprocess steps apply `max_missing_ratio` before filling missing values, so columns with too many gaps are dropped instead of always kept.
 - `PipelineEngine` preprocess steps fill missing values in `float32`, `int32` and nullable numeric columns with the requested mean, median or zero instead of the mode.
 - `PipelineEngine` preprocess steps reject an unknown `missing_strategy` instead of silently leaving numeric gaps unfilled.
