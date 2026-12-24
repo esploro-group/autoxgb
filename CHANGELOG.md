@@ -22,6 +22,18 @@ package and the command stay `autoxgb`.
 - Unused Studio chat endpoint `/api/chat` and WebSocket endpoint `/ws` (#14).
 
 ### Added
+- JSON Schema for governed experiment ledger entries, and an optional `governance` block
+  in the model inventory schema, which rejected governed records before (#130).
+- Governed experiments can declare when each column becomes available with
+  `availability`. A column known only after the row's own time blocks the fit. The
+  governed MCP `fit` now also accepts a duration `gap` such as `"31D"` (#126).
+- Governed experiments can report distinct entity-ID overlap across the out-of-time
+  boundary, or block a fit when `entity_disjoint=True` (#127).
+- The scikit-learn estimators, MCP `train_model` and Studio now support purged k-fold
+  tuning with `cv`, `label_horizon` and `embargo`. Walk-forward remains the default
+  for time-ordered data (#69).
+- `autoxgb predict` scores a CSV or Parquet file and writes the id columns, predictions, class
+  probabilities and model hash. The MCP `predict` tool takes `id_columns` to return keyed records (#376).
 - Optional bearer-token authentication with `read`, `train` and `admin` scopes for the
   Studio API and the MCP HTTP transports (`--tokens-file`, `AUTOXGB_API_TOKENS_FILE`,
   `autoxgb hash-token`); off by default. Deleting, activating and downloading models
@@ -186,6 +198,34 @@ package and the command stay `autoxgb`.
 
 ### Fixed
 - `ConversationalAssistant` reads "30 days" and "50 trials" from anywhere in a message, instead of matching numbers against the wrong word (#503).
+- Pipeline step serialisation preserves falsy outputs such as `0` and handles
+  DataFrame outputs without evaluating their truth value (#557).
+- `ConversationalAssistant(context_window=0)` no longer keeps the whole conversation
+  history: a zero window now keeps no history, and a negative or non-integer
+  `context_window` is rejected with a clear `ValueError` (#558).
+- Worker tasks read and write `.CSV` and `.Parquet` files regardless of the case of the extension, as `autoxgb monitor` already does (#512).
+- `TimeSeriesDecomposer.get_seasonal_strength` and `get_trend_strength` return 0.0 for a constant series instead of a value driven by floating-point rounding (#489).
+- Reject unsupported severity values in `NotificationService.send_custom_alert` with a clear `ValueError` (#536).
+- `NotificationService` no longer adds a default `file` entry to the config dict passed in by the
+  caller (#535).
+- `Config.from_file` raises a clear `ValueError` when the file does not hold a mapping of settings,
+  instead of a `TypeError` about `**`. Empty YAML and JSON `null` both load default settings (#537).
+- Storage `list_pipelines`, `list_models` and `list_runs` return ids that contain `.json` or `.pkl` unchanged, instead of cutting those letters out of the middle (#534).
+- `LocalStorage.list` returns keys with `/` on every platform, so listing pipelines,
+  models and runs works on Windows (#545).
+- `PipelineEngine` feature-engineering steps build date features from text date columns instead of encoding them as categories first, which made every date 1970-01-01.
+- `PipelineEngine` feature-engineering steps with `scale_features=True` no longer fail with a scikit-learn error when there are no numeric feature columns to scale.
+- `PipelineEngine` preprocess steps apply `max_missing_ratio` before filling missing values, so columns with too many gaps are dropped instead of always kept.
+- `PipelineEngine` preprocess steps fill missing values in `float32`, `int32` and nullable numeric columns with the requested mean, median or zero instead of the mode.
+- `PipelineEngine` preprocess steps reject an unknown `missing_strategy` instead of silently leaving numeric gaps unfilled.
+- `PipelineEngine` preprocess steps no longer change the DataFrame passed in through `context["data"]`, and no longer rely on chained `fillna(inplace=True)`.
+- `PipelineEngine` `load_data` steps match file extensions case-insensitively and accept `.pq` Parquet files (#525).
+- `Config` rejects `default_test_size` outside (0, 1) and `default_n_trials` or `early_stopping_rounds` below 1 instead of storing them (#511).
+- `autoxgb forecast` accepts `.pq` Parquet files, as `train`, `validate` and `explain` already do (#513).
+- `PipelineEngine` checks a pipeline id before reading or writing its file: an id must be one plain name (letters, digits, `.`, `_`, `-`), and `GET /api/pipelines/{pipeline_id}` answers 404 for a malformed id.
+- `PipelineEngine` predict steps accept a DataFrame in `config["data"]` or
+  `context["predict_data"]` instead of failing with "The truth value of a DataFrame is
+  ambiguous" (#510).
 - `SHAPAnalyzer.get_feature_importance` averages over all classes of a multiclass model instead of reporting class 1 only (#505).
 - `setup_logger` closes the handlers it replaces, so an earlier log file is released when the logger is set up again (#504).
 - `WalkForwardValidator.cross_val_score` checks `scoring` before fitting any fold and rejects the bookkeeping columns `fold`, `train_size` and `test_size` (#493).
@@ -470,6 +510,7 @@ package and the command stay `autoxgb`.
 - `HolidayCalendar._days_since_last_holiday` now measures from the most recent past holiday instead of the earliest one, so `days_since_last_holiday` is correct for calendars with several holidays (#162).
 
 ### Changed
+- Studio uses Vite 8 and vue-router 5 (#308).
 - Upgrade xgboost, scikit-learn, numpy, typer, scipy and related minor releases; fix the type errors they exposed (#305).
 - Categorical PSI in `DriftDetector` documents its 0.10 and 0.25 bands and is
   pinned by a worked-example test (#29).

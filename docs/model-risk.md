@@ -214,6 +214,19 @@ comparison per challenger. Runs made before these reports were saved cannot
 be recovered from the training record. A null monitoring report says nothing
 about whether the population has drifted.
 
+### Governed experiments
+
+A model card from a [governed experiment](ai-native.md) also writes an inventory
+record. It has the fields above and one more, `governance`: fit and trial counts, the
+training data hash, leakage findings, declared column availability, and the
+out-of-time holdout with its state and metrics. The field is optional in the
+[inventory schema](schemas/inventory.schema.json), because `autoxgb inventory` leaves
+it out.
+
+Each line of the experiment's `ledger.jsonl` follows the
+[ledger schema](schemas/ledger.schema.json), with one alternative per event. The
+schema checks the shape of a line. `ExperimentLedger.verify` checks the hash chain.
+
 ## Governance, policies, and controls
 
 The adopting team owns the following work.

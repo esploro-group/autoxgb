@@ -735,6 +735,102 @@ def validate(
     return None
 
 
+@app.command(cls=_JsonUsageCommand)
+@_json_command
+def predict(
+    model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
+    data_path: Path = typer.Argument(..., help="Path to the rows to score (CSV/Parquet)"),
+    id_cols: Optional[str] = typer.Option(
+        None, "--id-cols", help="Comma-separated columns to copy next to each prediction"
+    ),
+    output: Path = typer.Option(
+        Path("predictions.csv"), "--output", "-o", help="Predictions file (.csv or .parquet)"
+    ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
+    """
+    Score new data with a trained model. No target column is needed.
+
+    Example:
+        autoxgb predict model.pkl today.parquet --id-cols timestamp,symbol -o preds.parquet
+    """
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+    from autoxgb._model_files import model_checks
+    from autoxgb.governance.errors import GovernanceError
+    from autoxgb.workspace import (
+        SUPPORTED_SUFFIXES,
+        keyed_predictions,
+        predict_with_probabilities,
+        read_id_columns,
+        scoring_guard_for_file,
+    )
+
+    def fail(code: str, message: str) -> NoReturn:
+        console.print(f"[red]✗[/red] {message}")
+        _fail(json_output, code, message)
+
+    if not data_path.exists():
+        fail("input_not_found", f"Data file not found: {data_path}")
+    if not model_path.exists():
+        fail("model_not_found", f"Model file not found: {model_path}")
+    if data_path.suffix.lower() not in SUPPORTED_SUFFIXES:
+        fail("unsupported_input_format", f"Unsupported file format: {data_path.suffix}")
+    if output.suffix.lower() not in SUPPORTED_SUFFIXES:
+        fail("unsupported_output_format", f"Unsupported output format: {output.suffix}")
+    if output.resolve() in (data_path.resolve(), model_path.resolve()):
+        fail("output_is_input", f"Output would overwrite an input file: {output}")
+
+    try:
+        if data_path.suffix.lower() == ".csv":
+            df = pd.read_csv(data_path)
+        else:
+            df = pd.read_parquet(data_path)
+    except Exception as e:
+        fail("input_read_failed", f"Error loading data: {e}")
+
+    try:
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
+        model_sha256 = model_checks(model_path.read_bytes())[".sha256"].decode("ascii")
+    except Exception as e:
+        fail("model_load_failed", f"Error loading model: {e}")
+
+    try:
+        columns = [c.strip() for c in id_cols.split(",")] if id_cols else []
+        ids = read_id_columns(df, columns, data_path)
+        record = scoring_guard_for_file(model_path, df, labelled=False, source="predict")
+        predictions, probabilities = predict_with_probabilities(trainer, df)
+        scored = keyed_predictions(trainer, ids, predictions, probabilities)
+    except GovernanceError as e:
+        fail(e.code, e.message)
+    except ValueError as e:
+        fail("prediction_failed", f"Error generating predictions: {e}")
+    scored["model_sha256"] = model_sha256
+    record()
+
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if output.suffix.lower() == ".csv":
+            scored.to_csv(output, index=False)
+        else:
+            scored.to_parquet(output, index=False)
+    except Exception as e:
+        fail("output_write_failed", f"Error writing predictions: {e}")
+    console.print(f"[green]✓[/green] Scored {len(scored)} rows with model {model_sha256}")
+    console.print(f"[green]✓[/green] Predictions saved to: {output}")
+
+    if json_output:
+        return {
+            "rows": len(scored),
+            "model_sha256": model_sha256,
+            "predictions_path": str(output),
+        }
+    return None
+
+
 @app.command()
 def explain(
     model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
@@ -1022,7 +1118,7 @@ def forecast(
     try:
         if data_path.suffix == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix == ".parquet":
+        elif data_path.suffix in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")

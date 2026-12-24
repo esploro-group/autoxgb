@@ -42,9 +42,9 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to, _from, next) => {
+// vue-router 5 warns on next() in a guard (R0025): returning nothing lets the navigation go on.
+router.beforeEach((to) => {
   document.title = `${to.meta.title} - AutoXGBoost Studio` || 'AutoXGBoost Studio'
-  next()
 })
 
 export default router

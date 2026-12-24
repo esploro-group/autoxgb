@@ -27,6 +27,9 @@ export interface Experiment {
   targetColumn: string
   timestampColumn?: string
   splitBy?: 'row' | 'period'
+  cv?: 'walk_forward' | 'purged_kfold'
+  labelHorizon?: number
+  embargo?: number
   entityColumn?: string
   gap?: number | string
   nTrials: number

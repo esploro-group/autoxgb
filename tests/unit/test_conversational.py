@@ -187,3 +187,26 @@ def test_extract_parameters_reads_the_word_after_each_number(message, expected):
 def test_chat_uses_the_horizon_named_in_the_message():
     response = ConversationalAssistant().chat("Train a forecast model for the next 14 days")
     assert "14-step horizon" in response["message"]
+
+
+def test_zero_context_window_keeps_no_history():
+    assistant = ConversationalAssistant(context_window=0)
+    for _ in range(3):
+        assistant.chat("help")
+    assert assistant.context.conversation_history == []
+
+
+def test_context_window_of_one_keeps_the_last_turn():
+    assistant = ConversationalAssistant(context_window=1)
+    for _ in range(3):
+        assistant.chat("help")
+    assert [m.role for m in assistant.context.conversation_history] == [
+        "user",
+        "assistant",
+    ]
+
+
+@pytest.mark.parametrize("context_window", [-1, 1.5, "2", True, None])
+def test_invalid_context_window_is_rejected(context_window):
+    with pytest.raises(ValueError, match="context_window"):
+        ConversationalAssistant(context_window=context_window)

@@ -73,6 +73,7 @@ def test_studio_period_split_and_card(tmp_path, client):
     run = client.get(url).json()
     assert run["status"] == "completed", run["message"]
     info = run["config"]["validation"]
+    assert info["strategy"] == "walk_forward"
     assert info["split_by"] == "period"
     assert info["train_period"][1].startswith("2026-01-22")
     assert info["holdout_period"][0].startswith("2026-01-25")
@@ -84,6 +85,49 @@ def test_studio_period_split_and_card(tmp_path, client):
         assert fold["test_start"] in card
         assert fold["test_end"] in card
     assert all(date in card for date in info["holdout_period"])
+
+
+def test_studio_purged_kfold_and_card(client):
+    csv = "day,x,target\n" + "".join(f"{i // 4},{i},{i % 2}\n" for i in range(120))
+    data = client.post("/api/datasets", files={"file": ("panel.csv", csv, "text/csv")})
+    params = {
+        "dataset_id": data.json()["id"],
+        "target_column": "target",
+        "timestamp_column": "day",
+        "split_by": "period",
+        "cv": "purged_kfold",
+        "label_horizon": 2,
+        "embargo": 1,
+        "n_trials": 1,
+    }
+    experiment = client.post("/api/experiments", json=params)
+    assert wait_for_experiment(client, experiment.json()["id"]) == "completed"
+    url = f"/api/experiments/{experiment.json()['id']}"
+    info = client.get(url).json()["config"]["validation"]
+    assert info["strategy"] == "purged_kfold"
+    # The last two labels before the holdout reach into it. Each period has four rows.
+    assert info["train_period"] == [0, 21]
+    assert info["holdout_period"] == [24, 29]
+    assert info["folds"][0]["embargoed_rows"] == 4
+    card = client.get(f"{url}/model-card").json()["markdown"]
+    assert "### Purged k-fold" in card
+    assert "### Walk-forward" not in card
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"cv": "unknown"},
+        {"cv": "purged_kfold", "timestamp_column": None},
+        {"cv": "purged_kfold", "label_horizon": -1},
+        {"cv": "purged_kfold", "embargo": -1},
+        {"label_horizon": 1},
+        {"embargo": 1},
+    ],
+)
+def test_studio_rejects_invalid_cv_before_queueing(client, options):
+    params = {"dataset_id": 1, "target_column": "target", "timestamp_column": "day"}
+    assert client.post("/api/experiments", json={**params, **options}).status_code == 422
 
 
 @pytest.mark.parametrize("gap, excluded", [(0, 24), ("1D", 23)])

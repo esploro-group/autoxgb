@@ -16,6 +16,19 @@ def _validate_period(period: object, name: str = "period") -> None:
         raise ValueError(f"{name} must be an integer >= 2, got {period!r}")
 
 
+def _negligible_variance(
+    variance: float, data: Union[pd.Series, np.ndarray], *, additive: bool
+) -> bool:
+    """Detect flat data and variance negligible relative to the input signal."""
+    values = np.asarray(data, dtype=float)
+    if np.all(values == values.flat[0]):
+        return True
+    # Multiplicative seasonal/residual components are dimensionless; their
+    # variances cannot be compared directly with the variance of the input.
+    scale = np.var(values) if additive else 0.0
+    return bool(variance <= 1e-12 * scale)
+
+
 class TimeSeriesDecomposer:
     """Decompose time-series into trend, seasonal, and residual components.
 
@@ -262,7 +275,7 @@ class TimeSeriesDecomposer:
         var_residual = np.var(components["residual"].dropna())
         var_seasonal_residual = np.var((components["seasonal"] + components["residual"]).dropna())
 
-        if var_seasonal_residual == 0:
+        if _negligible_variance(var_seasonal_residual, data, additive=self.model == "additive"):
             return 0.0
 
         strength = max(0, 1 - var_residual / var_seasonal_residual)
@@ -288,7 +301,7 @@ class TimeSeriesDecomposer:
         var_residual = np.var(components["residual"].dropna())
         var_trend_residual = np.var((components["trend"] + components["residual"]).dropna())
 
-        if var_trend_residual == 0:
+        if _negligible_variance(var_trend_residual, data, additive=self.model == "additive"):
             return 0.0
 
         strength = max(0, 1 - var_residual / var_trend_residual)

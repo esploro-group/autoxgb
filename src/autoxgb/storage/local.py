@@ -121,7 +121,7 @@ class LocalStorage(StorageBackend):
         for path in search_dir.rglob("*"):
             if path.is_file():
                 # Get key relative to base path
-                key = str(path.relative_to(self.base_path))
+                key = path.relative_to(self.base_path).as_posix()
 
                 # Apply filters
                 if prefix and not key.startswith(prefix):

@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 import json
 import logging
+import re
 
 from .models import (
     Pipeline,
@@ -26,6 +27,18 @@ if TYPE_CHECKING:
     from autoxgb.storage import StorageBackend
 
 logger = logging.getLogger(__name__)
+
+# A pipeline id is one plain name: letters, digits, '.', '_' or '-', starting with a
+# letter or digit. Default ids (``uuid4`` strings) and hand-picked names such as
+# ``churn-v2`` both match; '.', '..', separators and absolute paths do not.
+_PIPELINE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def validate_pipeline_id(pipeline_id: Any) -> str:
+    """Return ``pipeline_id`` if it is a single safe name, else raise ``ValueError``."""
+    if not isinstance(pipeline_id, str) or not _PIPELINE_ID_RE.fullmatch(pipeline_id):
+        raise ValueError(f"Invalid pipeline id: {pipeline_id!r}")
+    return pipeline_id
 
 
 class PipelineEngine:
@@ -90,22 +103,41 @@ class PipelineEngine:
         if self._progress_callback:
             self._progress_callback(run_id, progress, message)
 
+    def _pipeline_file(self, pipeline_id: str) -> Path:
+        """Local file for ``pipeline_id``, checked to stay inside ``output_dir``."""
+        validate_pipeline_id(pipeline_id)
+        base = self.output_dir.resolve()
+        filepath = (base / f"pipeline_{pipeline_id}.json").resolve()
+        if filepath.parent != base:
+            raise ValueError(f"Invalid pipeline id: {pipeline_id!r}")
+        return filepath
+
     def save_pipeline(self, pipeline: Pipeline) -> str:
-        """Save a pipeline definition."""
+        """Save a pipeline definition.
+
+        Raises:
+            ValueError: If ``pipeline.id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline.id)
         self._pipelines[pipeline.id] = pipeline
 
         if self._storage is not None:
             self._storage.save_pipeline(pipeline.id, pipeline.to_dict())
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline.id}.json"
+            filepath = self._pipeline_file(pipeline.id)
             with open(filepath, "w") as f:
                 json.dump(pipeline.to_dict(), f, indent=2)
 
         return pipeline.id
 
     def load_pipeline(self, pipeline_id: str) -> Optional[Pipeline]:
-        """Load a pipeline by ID."""
+        """Load a pipeline by ID.
+
+        Raises:
+            ValueError: If ``pipeline_id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline_id)
         if pipeline_id in self._pipelines:
             return self._pipelines[pipeline_id]
 
@@ -115,7 +147,7 @@ class PipelineEngine:
             data = self._storage.load_pipeline(pipeline_id)
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            filepath = self._pipeline_file(pipeline_id)
             if filepath.exists():
                 with open(filepath) as f:
                     data = json.load(f)
@@ -134,6 +166,11 @@ class PipelineEngine:
         if self._storage is not None:
             pipeline_ids = self._storage.list_pipelines()
             for pid in pipeline_ids:
+                try:
+                    validate_pipeline_id(pid)
+                except ValueError:
+                    logger.warning(f"Skipping pipeline with invalid id: {pid!r}")
+                    continue
                 data = self._storage.load_pipeline(pid)
                 if data:
                     try:
@@ -153,7 +190,12 @@ class PipelineEngine:
         return pipelines
 
     def delete_pipeline(self, pipeline_id: str) -> bool:
-        """Delete a pipeline."""
+        """Delete a pipeline.
+
+        Raises:
+            ValueError: If ``pipeline_id`` is not a single safe name.
+        """
+        validate_pipeline_id(pipeline_id)
         if pipeline_id in self._pipelines:
             del self._pipelines[pipeline_id]
 
@@ -161,7 +203,7 @@ class PipelineEngine:
             return self._storage.delete_pipeline(pipeline_id)
         else:
             # Fallback to local file
-            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            filepath = self._pipeline_file(pipeline_id)
             if filepath.exists():
                 filepath.unlink()
                 return True
@@ -294,11 +336,12 @@ class PipelineEngine:
         if not filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
 
-        if filepath.suffix == ".csv":
+        suffix = filepath.suffix.lower()
+        if suffix == ".csv":
             df = pd.read_csv(filepath)
-        elif filepath.suffix == ".parquet":
+        elif suffix in (".parquet", ".pq"):
             df = pd.read_parquet(filepath)
-        elif filepath.suffix in (".xls", ".xlsx"):
+        elif suffix in (".xls", ".xlsx"):
             df = pd.read_excel(filepath)
         else:
             raise ValueError(f"Unsupported file format: {filepath.suffix}")
@@ -316,35 +359,50 @@ class PipelineEngine:
 
         config = step.config
         original_shape = df.shape
+        df = df.copy()
+
+        # Measure missing ratios before filling gaps.
+        if "max_missing_ratio" in config:
+            threshold = config["max_missing_ratio"]
+            cols_to_drop = [col for col in df.columns if df[col].isnull().mean() > threshold]
+            df = df.drop(columns=cols_to_drop)
 
         # Handle missing values
         if config.get("handle_missing", True):
             strategy = config.get("missing_strategy", "mean")
+            if strategy not in ("mean", "median", "zero"):
+                raise ValueError(
+                    f"Unknown missing_strategy {strategy!r}. Use one of: mean, median, zero."
+                )
 
             for col in df.columns:
                 if df[col].isnull().any():
-                    if df[col].dtype in ["float64", "int64"]:
-                        if strategy == "mean":
-                            df[col].fillna(df[col].mean(), inplace=True)
-                        elif strategy == "median":
-                            df[col].fillna(df[col].median(), inplace=True)
-                        elif strategy == "zero":
-                            df[col].fillna(0, inplace=True)
+                    dtype = df[col].dtype
+                    is_bool = pd.api.types.is_bool_dtype(dtype)
+                    if not is_bool and pd.api.types.is_numeric_dtype(dtype):
+                        if strategy == "zero":
+                            fill_value = 0
+                        elif strategy == "mean":
+                            fill_value = df[col].mean()
+                        else:
+                            # Avoid pandas overflowing on masked Int32 values on Windows.
+                            fill_value = df[col].dropna().median()
+
+                        if (
+                            pd.api.types.is_integer_dtype(dtype)
+                            and pd.notna(fill_value)
+                            and not float(fill_value).is_integer()
+                        ):
+                            df[col] = df[col].astype("Float64")
+                        df[col] = df[col].fillna(fill_value)
                     else:
-                        df[col].fillna(
-                            df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown",
-                            inplace=True,
+                        df[col] = df[col].fillna(
+                            df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown"
                         )
 
         # Remove duplicates
         if config.get("remove_duplicates", False):
             df = df.drop_duplicates()
-
-        # Drop columns with too many missing values
-        if "max_missing_ratio" in config:
-            threshold = config["max_missing_ratio"]
-            cols_to_drop = [col for col in df.columns if df[col].isnull().mean() > threshold]
-            df = df.drop(columns=cols_to_drop)
 
         context["df"] = df
 
@@ -364,6 +422,17 @@ class PipelineEngine:
         config = step.config
         original_cols = len(df.columns)
 
+        # Create datetime features before encoding, which would replace text dates with category codes
+        datetime_cols = config.get("datetime_columns", [])
+        for col in datetime_cols:
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col], errors="coerce")
+                df[f"{col}_year"] = df[col].dt.year
+                df[f"{col}_month"] = df[col].dt.month
+                df[f"{col}_day"] = df[col].dt.day
+                df[f"{col}_dayofweek"] = df[col].dt.dayofweek
+                df = df.drop(columns=[col])
+
         # Encode categorical columns
         if config.get("encode_categorical", True):
             categorical_cols = df.select_dtypes(include=["object", "category", "string"]).columns
@@ -376,28 +445,19 @@ class PipelineEngine:
                         dummies = pd.get_dummies(df[col], prefix=col, drop_first=True)
                         df = pd.concat([df.drop(columns=[col]), dummies], axis=1)
 
-        # Create datetime features
-        datetime_cols = config.get("datetime_columns", [])
-        for col in datetime_cols:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col], errors="coerce")
-                df[f"{col}_year"] = df[col].dt.year
-                df[f"{col}_month"] = df[col].dt.month
-                df[f"{col}_day"] = df[col].dt.day
-                df[f"{col}_dayofweek"] = df[col].dt.dayofweek
-                df = df.drop(columns=[col])
-
         # Scale numeric columns
         if config.get("scale_features", False):
             numeric_cols = df.select_dtypes(include=[np.number]).columns
             target_col = config.get("target_column")
             cols_to_scale = [c for c in numeric_cols if c != target_col]
 
-            from sklearn.preprocessing import StandardScaler
+            # StandardScaler rejects an empty selection
+            if cols_to_scale:
+                from sklearn.preprocessing import StandardScaler
 
-            scaler = StandardScaler()
-            df[cols_to_scale] = scaler.fit_transform(df[cols_to_scale])
-            context["scaler"] = scaler
+                scaler = StandardScaler()
+                df[cols_to_scale] = scaler.fit_transform(df[cols_to_scale])
+                context["scaler"] = scaler
 
         context["df"] = df
 
@@ -566,7 +626,8 @@ class PipelineEngine:
             raise ValueError("No trained model")
 
         # Get data to predict on
-        data = config.get("data") or context.get("predict_data") or context.get("X_test")
+        candidates = (config.get("data"), context.get("predict_data"), context.get("X_test"))
+        data = next((d for d in candidates if d is not None), None)
 
         if data is None:
             raise ValueError("No data to predict on")

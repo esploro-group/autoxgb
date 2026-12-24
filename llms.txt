@@ -31,6 +31,7 @@ Important notes for agents:
 ## Reference
 
 - [Inventory schema](https://github.com/esploro-group/autoxgb/blob/main/docs/schemas/inventory.schema.json): JSON Schema of the model inventory record
+- [Ledger schema](https://github.com/esploro-group/autoxgb/blob/main/docs/schemas/ledger.schema.json): JSON Schema of a governed experiment's ledger entries
 - [Governance package](https://github.com/esploro-group/autoxgb/tree/main/src/autoxgb/governance): ledger, sealed holdout, leakage checks, governed MCP server
 - [Workspace](https://github.com/esploro-group/autoxgb/blob/main/src/autoxgb/workspace.py): the file-based model store behind the MCP servers
 

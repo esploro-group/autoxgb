@@ -516,34 +516,40 @@ class Workspace:
         data_path: str | Path | None = None,
         records: list[dict[str, Any]] | None = None,
         max_rows: int = 100,
+        id_columns: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Predict for a file or inline records.
+
+        With ``id_columns``, ``records`` in the result pairs each returned prediction
+        with those columns of its input row.
+        """
         meta = self.get_model(model_id)
         if (data_path is None) == (records is None):
             raise WorkspaceError("Provide exactly one of data_path or records")
         df = self.load_data(data_path) if data_path is not None else pd.DataFrame(records)
+        ids = None
+        if id_columns:
+            source = self.resolve_data_path(data_path) if data_path is not None else None
+            ids = read_id_columns(df, id_columns, source)
         record = self._scoring_guard(model_id, df, labelled=False, source="predict")
         X = self._features_for(meta, df)
         trainer = self.load_trainer(model_id)
-        proba = None
-        if point := trainer.validation_info.get("operating_point"):
-            proba = trainer.predict_proba(X)
-            assert trainer.classes_ is not None
-            flagged = proba[:, 1].astype(float) >= point["threshold"]
-            preds = trainer.classes_[flagged.astype(int)]
-        else:
-            preds = trainer.predict(X)
+        preds, proba = predict_with_probabilities(trainer, X)
         out: dict[str, Any] = {
             "model_id": model_id,
             "n_rows": int(len(X)),
             "truncated": bool(len(X) > max_rows),
             "predictions": _jsonable(list(preds[:max_rows])),
         }
-        if trainer.task == "classification":
-            if proba is None:
-                proba = trainer.predict_proba(X)
+        if proba is not None:
             assert trainer.classes_ is not None  # set for classification by fit()
+            proba = np.round(proba[:max_rows], 6)
             out["classes"] = _jsonable(list(trainer.classes_))
-            out["probabilities"] = _jsonable(np.round(proba[:max_rows], 6))
+            out["probabilities"] = _jsonable(proba)
+        if ids is not None:
+            keyed = keyed_predictions(trainer, ids.head(max_rows), preds[:max_rows], proba)
+            keyed = keyed.astype(object).where(keyed.notna(), None)
+            out["records"] = _jsonable(keyed.to_dict("records"))
         record()
         return out
 
@@ -808,6 +814,63 @@ def scoring_guard_for_file(
     if not (folder / "meta.json").exists():
         return _nothing_to_record
     return Workspace(root)._scoring_guard(folder.name, frame, labelled=labelled, source=source)
+
+
+def predict_with_probabilities(
+    trainer: AutoXGBTrainer, X: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Predictions, and class probabilities for a classifier.
+
+    A model with an operating point is cut at its own threshold instead of 0.5.
+    """
+    if trainer.task != "classification":
+        return trainer.predict(X), None
+    proba = trainer.predict_proba(X)
+    if point := trainer.validation_info.get("operating_point"):
+        assert trainer.classes_ is not None
+        flagged = proba[:, 1].astype(float) >= point["threshold"]
+        return trainer.classes_[flagged.astype(int)], proba
+    return trainer.predict(X), proba
+
+
+def read_id_columns(
+    frame: pd.DataFrame, id_columns: list[str], path: Path | None = None
+) -> pd.DataFrame:
+    """Return the id columns of ``frame`` with the values they have in ``path``.
+
+    Reading a CSV can change an id: ``00123`` becomes 123 and ``NA`` becomes missing.
+    Such a column is returned as the text in the file.
+    """
+    missing = [c for c in id_columns if c not in frame.columns]
+    if missing:
+        raise WorkspaceError(f"Id columns not found: {missing}; columns: {list(frame.columns)}")
+    if len(set(id_columns)) != len(id_columns):
+        raise WorkspaceError(f"Id columns are repeated: {id_columns}")
+    ids = frame[id_columns].reset_index(drop=True)
+    if path is not None and path.suffix.lower() == ".csv":
+        text = pd.read_csv(path, usecols=id_columns, dtype=str, keep_default_na=False)
+        for column in id_columns:
+            if not (ids[column].astype(str) == text[column]).all():
+                ids[column] = text[column]
+    return ids
+
+
+def keyed_predictions(
+    trainer: AutoXGBTrainer,
+    ids: pd.DataFrame,
+    predictions: np.ndarray,
+    probabilities: np.ndarray | None,
+) -> pd.DataFrame:
+    """One row per prediction: the id columns, ``prediction`` and ``probability_<class>``."""
+    scores: dict[str, Any] = {"prediction": predictions}
+    if probabilities is not None:
+        assert trainer.classes_ is not None
+        for i, label in enumerate(trainer.classes_):
+            scores[f"probability_{label}"] = probabilities[:, i]
+    clash = [c for c in ids.columns if c in scores or c == "model_sha256"]
+    if clash:
+        raise WorkspaceError(f"Id columns have the same name as an output column: {clash}")
+    return pd.concat([ids, pd.DataFrame(scores, index=ids.index)], axis=1)
 
 
 def _get_template(name: str):

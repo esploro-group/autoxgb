@@ -301,3 +301,79 @@ def test_list_governed_experiments_ledger_intact(tmp_path: Path, monkeypatch):
             assert exp_item_deleted["ledger_intact"] is False
 
     anyio.run(run)
+
+
+def test_entity_disjoint_mcp(tmp_path):
+    frame = credit_frame()
+    frame["customer"] = "same"
+    data = tmp_path / "panel.csv"
+    frame.to_csv(data, index=False)
+    server = create_governed_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with client_for(server) as client:
+            started = _payload(
+                await client.call_tool(
+                    "start_experiment",
+                    {
+                        "path": str(data),
+                        "target": "default",
+                        "time_column": "application_date",
+                        "holdout_start": "2019-12-01",
+                        "entity_column": "customer",
+                        "entity_disjoint": True,
+                        "id_columns": LEAKS,
+                    },
+                )
+            )
+            args = {"experiment_id": started["experiment_id"]}
+            result = _payload(await client.call_tool("fit", args))
+            assert result["error"]["code"] == "LEAKAGE_DETECTED"
+            (finding,) = result["error"]["details"]["findings"]
+            assert finding["code"] == "entity_overlap"
+            report = _payload(await client.call_tool("experiment_report", args))
+            assert report["holdout"]["entity_overlap"]["share"] == 1.0
+            assert report["holdout"]["state"] == "sealed"
+
+    anyio.run(run)
+
+
+def test_availability_over_mcp(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("AUTOXGB_PROGRESS_BAR", "0")
+    data = tmp_path / "credit.csv"
+    credit_frame().drop(columns=LEAKS).to_csv(data, index=False)
+    server = create_governed_server(Workspace(tmp_path / "ws"))
+
+    async def run() -> None:
+        async with client_for(server) as client:
+
+            async def call(name: str, **args) -> dict:
+                return _payload(await client.call_tool(name, args))
+
+            started = await call(
+                "start_experiment",
+                path=str(data),
+                target="default",
+                time_column="application_date",
+                holdout_start="2019-12-01",
+                availability={"income": "P1M"},
+            )
+            assert started["availability"] == {"income": "P1M"}
+            exp = started["experiment_id"]
+
+            assert not (await call("check_leakage", experiment_id=exp))["ok"]
+            blocked = await call("fit", experiment_id=exp, n_trials=1, n_splits=2, gap="60D")
+            assert blocked["error"]["code"] == "LEAKAGE_DETECTED"
+            assert blocked["error"]["details"]["columns_to_drop"] == ["income"]
+
+            fitted = await call(
+                "fit",
+                experiment_id=exp,
+                n_trials=1,
+                n_splits=2,
+                gap="31D",
+                drop_columns=["income"],
+            )
+            assert fitted["ok"] and "income" not in fitted["features"]
+
+    anyio.run(run)

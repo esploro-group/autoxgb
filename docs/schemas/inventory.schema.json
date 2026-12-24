@@ -146,6 +146,85 @@
     },
     "requires_institution_input": {
       "const": ["intended_use","accountable_owner","approver","risk_tier","autonomy","human_involvement"]
+    },
+    "governance": {
+      "type": ["object","null"],
+      "properties": {
+        "experiment_id": {"type":"string"},
+        "ledger_path": {"type":"string"},
+        "ledger_intact": {"type":"boolean"},
+        "fit": {"type":"integer","minimum":0},
+        "fits_in_experiment": {"type":"integer","minimum":0},
+        "fit_attempts_in_experiment": {"type":"integer","minimum":0},
+        "trials_in_experiment": {"type":"integer","minimum":0},
+        "training_data_sha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "dropped_columns": {"type":"array","items":{"type":"string"}},
+        "acknowledged_findings": {"type":"object","additionalProperties":{"type":"string"}},
+        "leakage_findings_at_fit": {
+          "type": ["array","null"],
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {"type":"string"},
+              "severity": {"enum":["error","warning"]},
+              "column": {"type":"string"}
+            },
+            "required": ["code","severity","column"],
+            "additionalProperties": false
+          }
+        },
+        "evaluation_only_columns": {"type":"array","items":{"type":"string"}},
+        "time_column": {"type":["string","null"]},
+        "availability": {"type":["object","null"],"additionalProperties":{"type":"string"}},
+        "holdout": {
+          "type": ["object","null"],
+          "properties": {
+            "window": {
+              "type": "object",
+              "properties": {
+                "time_column": {"type":"string"},
+                "start": {"type":"string"},
+                "end": {"type":["string","null"]}
+              },
+              "required": ["time_column","start","end"],
+              "additionalProperties": false
+            },
+            "rows": {"type":"integer","minimum":0},
+            "state": {"enum":["sealed","unsealed"]},
+            "unsealed_for": {"type":["string","null"]},
+            "unseal_reason": {"type":["string","null"]},
+            "metrics": {
+              "type": ["object","null"],
+              "required": ["rows"],
+              "properties": {
+                "rows": {"type":"integer","minimum":0},
+                "group_report": {"type":"string"}
+              },
+              "additionalProperties": {"type":["number","null"]}
+            },
+            "fits_after_unseal": {"type":"integer","minimum":0},
+            "evaluations_after_unseal": {"type":"integer","minimum":0},
+            "unlabelled_scorings": {"type":"integer","minimum":0},
+            "entity_overlap": {
+              "type": "object",
+              "properties": {
+                "column": {"type":"string"},
+                "overlap_count": {"type":"integer","minimum":0},
+                "holdout_entities": {"type":"integer","minimum":0},
+                "share": {"type":["number","null"],"minimum":0,"maximum":1},
+                "disjoint_required": {"type":"boolean"}
+              },
+              "required": ["column","overlap_count","holdout_entities","share","disjoint_required"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["window","rows","state","unsealed_for","unseal_reason","metrics","fits_after_unseal","evaluations_after_unseal","unlabelled_scorings"],
+          "additionalProperties": false
+        },
+        "notes": {"type":"array","items":{"type":"string"}}
+      },
+      "required": ["experiment_id","ledger_path","ledger_intact","fit","fits_in_experiment","fit_attempts_in_experiment","trials_in_experiment","training_data_sha256","dropped_columns","acknowledged_findings","leakage_findings_at_fit","evaluation_only_columns","time_column","availability","holdout","notes"],
+      "additionalProperties": false
     }
   },
   "required": [

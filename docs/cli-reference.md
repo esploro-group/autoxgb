@@ -193,6 +193,23 @@ writes `validation_report.txt` and `predictions.csv` to `--output`
 (default `validation_output`). Use data the model has not seen. Scoring the
 training file reports in-sample numbers.
 
+## `autoxgb predict MODEL_PATH DATA_PATH`
+
+Scores new rows without needing the target column, and writes one row per input
+row to `--output` / `-o` (default `predictions.csv`; `.csv` or `.parquet`):
+
+- the columns named in `--id-cols` (comma-separated), so results can be joined back;
+- `prediction`;
+- `probability_<class>` for each class of a classification model;
+- `model_sha256`, the hash of the model file that made the prediction.
+
+```bash
+autoxgb predict model.pkl today.parquet --id-cols timestamp,symbol -o preds.parquet
+```
+
+Ids that change when a CSV is parsed, such as `00123` or `NA`, are kept as text.
+`--json` prints the number of rows, the model hash and the output path.
+
 ## `autoxgb explain MODEL_PATH DATA_PATH`
 
 Writes the following to `--output` (default `explanations`):

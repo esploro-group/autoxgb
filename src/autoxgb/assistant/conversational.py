@@ -89,6 +89,12 @@ class ConversationalAssistant:
         gpt4, claude, bedrock and openai-compatible. For azure-openai, supply
         the deployment name, azure_endpoint and api_version instead.
         """
+        if (
+            isinstance(context_window, bool)
+            or not isinstance(context_window, int)
+            or context_window < 0
+        ):
+            raise ValueError("context_window must be a non-negative integer")
         self.llm_provider = llm_provider
         self.api_key = api_key
         self.context_window = context_window
@@ -175,11 +181,13 @@ class ConversationalAssistant:
             )
         )
 
-        # Trim history to context window
-        if len(self.context.conversation_history) > self.context_window * 2:
-            self.context.conversation_history = self.context.conversation_history[
-                -(self.context_window * 2) :
-            ]
+        # Trim history to context window. A window of 0 keeps no history:
+        # history[-0:] would be the whole list, so clear it explicitly.
+        limit = self.context_window * 2
+        if len(self.context.conversation_history) > limit:
+            self.context.conversation_history = (
+                self.context.conversation_history[-limit:] if limit else []
+            )
 
         return response
 

@@ -14,6 +14,25 @@ from autoxgb import AutoXGBTrainer
 from autoxgb.assistant import SuggestionsEngine
 
 
+def _read_table(path: str) -> pd.DataFrame:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".csv":
+        return pd.read_csv(path)
+    if suffix == ".parquet":
+        return pd.read_parquet(path)
+    raise ValueError(f"Unsupported file format: {path}")
+
+
+def _write_table(df: pd.DataFrame, path: str) -> None:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".csv":
+        df.to_csv(path, index=False)
+    elif suffix == ".parquet":
+        df.to_parquet(path, index=False)
+    else:
+        raise ValueError(f"Unsupported file format: {path}")
+
+
 @task
 def train_model_task(
     experiment_id: int,
@@ -46,12 +65,7 @@ def train_model_task(
         Dictionary with metrics, model path, and feature importance
     """
     # Load data
-    if dataset_path.endswith(".csv"):
-        df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith(".parquet"):
-        df = pd.read_parquet(dataset_path)
-    else:
-        raise ValueError(f"Unsupported file format: {dataset_path}")
+    df = _read_table(dataset_path)
 
     y = df[target_column]
 
@@ -133,12 +147,7 @@ def analyze_dataset_task(
         Dictionary with suggestions
     """
     # Load data
-    if dataset_path.endswith(".csv"):
-        df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith(".parquet"):
-        df = pd.read_parquet(dataset_path)
-    else:
-        raise ValueError(f"Unsupported file format: {dataset_path}")
+    df = _read_table(dataset_path)
 
     # Analyze
     engine = SuggestionsEngine()
@@ -176,12 +185,7 @@ def batch_predict_task(
     trainer = AutoXGBTrainer.load(model_path)
 
     # Load input data
-    if input_data_path.endswith(".csv"):
-        df = pd.read_csv(input_data_path)
-    elif input_data_path.endswith(".parquet"):
-        df = pd.read_parquet(input_data_path)
-    else:
-        raise ValueError(f"Unsupported file format: {input_data_path}")
+    df = _read_table(input_data_path)
 
     # Predict
     predictions = trainer.predict(df)
@@ -189,12 +193,7 @@ def batch_predict_task(
     # Save predictions
     df["prediction"] = predictions
 
-    if output_data_path.endswith(".csv"):
-        df.to_csv(output_data_path, index=False)
-    elif output_data_path.endswith(".parquet"):
-        df.to_parquet(output_data_path, index=False)
-    else:
-        raise ValueError(f"Unsupported file format: {output_data_path}")
+    _write_table(df, output_data_path)
 
     return {
         "model_id": model_id,
@@ -228,12 +227,7 @@ def tune_hyperparameters_task(
         Dictionary with best parameters and performance
     """
     # Load data
-    if dataset_path.endswith(".csv"):
-        df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith(".parquet"):
-        df = pd.read_parquet(dataset_path)
-    else:
-        raise ValueError(f"Unsupported file format: {dataset_path}")
+    df = _read_table(dataset_path)
 
     X = df.drop(columns=[target_column])
     y = df[target_column]

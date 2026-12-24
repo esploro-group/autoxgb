@@ -35,7 +35,13 @@ from autoxgb.governance.holdout import (
     SealedHoldout,
     _parse_times,
 )
-from autoxgb.governance.leakage import LeakageError, LeakageReport, check_leakage
+from autoxgb.governance.leakage import (
+    LeakageError,
+    LeakageFinding,
+    LeakageReport,
+    check_leakage,
+    validate_availability,
+)
 from autoxgb.governance.ledger import ExperimentLedger, data_fingerprint
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 from autoxgb.workspace import Workspace, WorkspaceError, _jsonable, _nothing_to_record
@@ -141,21 +147,53 @@ class GovernedExperiment:
         time_column: str | None = None,
         holdout_start: str | None = None,
         holdout_end: str | None = None,
+        entity_column: str | None = None,
+        entity_disjoint: bool = False,
         id_columns: list[str] | None = None,
+        availability: dict[str, str] | None = None,
         name: str | None = None,
         workspace: Workspace | None = None,
     ) -> GovernedExperiment:
         """Declare an experiment and, for time-ordered data, seal its out-of-time window.
 
         With ``time_column`` set, ``holdout_start`` is required: rows on or after it
-        are sealed before any model is fitted.
+        are sealed before any model is fitted (through the optional inclusive holdout_end).
+        With ``entity_column`` set, distinct nonmissing IDs in the two partitions are
+        compared without evaluating holdout labels. The overlap share is relative to
+        distinct nonmissing holdout IDs; it is undefined if there are none. Overlap
+        warns by default; ``entity_disjoint=True`` makes it a non-acknowledgeable
+        blocking finding. The ID is excluded from model features and is used by
+        Workspace.train to purge overlapping entities in internal development folds;
+        development IDs must not be missing for training.
+
+        ``availability`` maps columns to how long after ``time_column`` their value is
+        known, as ISO 8601 durations such as ``P0D`` or ``P1M``. Fits then fail on a
+        column with any lag above zero, and warn about undeclared ones.
         """
         ws = workspace or Workspace()
         try:
             df = ws.load_data(data_path)
         except WorkspaceError as exc:
             raise GovernanceError(str(exc), code="DATA_NOT_FOUND") from exc
-        for column in [target, time_column, *(id_columns or [])]:
+        if availability is not None:
+            validate_availability(availability)
+            if time_column is None:
+                raise GovernanceError(
+                    "availability needs a time_column to measure from",
+                    code="TIME_COLUMN_REQUIRED",
+                )
+            if {target, time_column} & set(availability):
+                raise GovernanceError(
+                    "availability is for features, not the target or time column",
+                    code="INVALID_ARGUMENT",
+                )
+        for column in [
+            target,
+            time_column,
+            entity_column,
+            *(id_columns or []),
+            *(availability or {}),
+        ]:
             if column is not None and column not in df.columns:
                 raise GovernanceError(
                     f"Column {column!r} not found",
@@ -179,7 +217,16 @@ class GovernedExperiment:
                 ],
             )
 
-        holdout_spec = None
+        if entity_disjoint and entity_column is None:
+            raise GovernanceError("entity_disjoint needs an entity_column", code="INVALID_ARGUMENT")
+        if entity_column is not None and (
+            not time_column or entity_column in (target, time_column)
+        ):
+            raise GovernanceError(
+                "entity_column needs a time_column and must differ from the target and time column",
+                code="INVALID_ARGUMENT",
+            )
+        holdout_spec: dict[str, Any] | None = None
         development = df
         if time_column is not None:
             assert holdout_start is not None
@@ -198,6 +245,18 @@ class GovernedExperiment:
                 "sha256": data_fingerprint(sealed)["sha256"],
             }
 
+            if entity_column is not None:
+                dev_ids = pd.Index(development[entity_column].dropna().unique())
+                oot_ids = pd.Index(sealed[entity_column].dropna().unique())
+                count = int(oot_ids.isin(dev_ids).sum())
+                holdout_spec["entity_overlap"] = {
+                    "column": entity_column,
+                    "overlap_count": count,
+                    "holdout_entities": len(oot_ids),
+                    "share": count / len(oot_ids) if len(oot_ids) else None,
+                    "disjoint_required": entity_disjoint,
+                }
+
         created = datetime.now(timezone.utc)
         experiment_id = f"exp-{created:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         directory = _experiments_dir(ws) / experiment_id
@@ -211,7 +270,9 @@ class GovernedExperiment:
                 "data": data_fingerprint(df),
                 "target": target,
                 "time_column": time_column,
+                "entity_column": entity_column,
                 "id_columns": list(id_columns or []),
+                "availability": availability,
                 "development_rows": int(len(development)),
                 "holdout": holdout_spec,
             }
@@ -225,6 +286,7 @@ class GovernedExperiment:
             target=target,
             time_column=time_column,
             id_columns=spec["id_columns"],
+            availability=availability,
             holdout=holdout_spec,
         )
         return exp
@@ -255,14 +317,15 @@ class GovernedExperiment:
                 code="COLUMN_NOT_FOUND",
                 details={"columns": unknown},
             )
-        protected = {self.spec["target"], self.spec["time_column"]} & set(drop_columns)
+        entity = self.spec.get("entity_column")
+        protected = {self.spec["target"], self.spec["time_column"], entity} & set(drop_columns)
         if protected:
             raise GovernanceError(
-                f"Cannot drop the target or time column: {sorted(protected)}",
+                f"Cannot drop the target, time or declared entity column: {sorted(protected)}",
                 code="INVALID_DROP",
             )
         drop = list(dict.fromkeys([*self.spec["id_columns"], *drop_columns]))
-        return df.drop(columns=drop)
+        return df.drop(columns=[c for c in drop if c != entity])
 
     # ------------------------------------------------------------ leakage
 
@@ -271,7 +334,12 @@ class GovernedExperiment:
         drop_columns: list[str] | None = None,
         evaluation_only_columns: list[str] | None = None,
     ) -> LeakageReport:
-        """Check development rows, treating evaluation-only findings as warnings."""
+        """Check development rows, treating evaluation-only findings as warnings.
+
+        For a declared entity column, also report the overlap of distinct nonmissing
+        IDs across development and the sealed out-of-time window, without evaluating
+        holdout labels.
+        """
         _, report = self._checked_frame(list(drop_columns or []), evaluation_only_columns, "check")
         return report
 
@@ -280,16 +348,41 @@ class GovernedExperiment:
     ) -> tuple[pd.DataFrame, LeakageReport]:
         frame = self._training_frame(drop)
         target, time_column = self.spec["target"], self.spec["time_column"]
+        entity = self.spec.get("entity_column")
         if evaluation_only:
             self._require_holdout()
         try:
             training, _ = split_evaluation_columns(
-                frame, evaluation_only, target=target, time_column=time_column, entity_column=None
+                frame, evaluation_only, target=target, time_column=time_column, entity_column=entity
             )
         except ValueError as exc:
             raise GovernanceError(str(exc), code="INVALID_ARGUMENT") from exc
 
-        report = check_leakage(frame, target, time_column=time_column)
+        report = check_leakage(
+            frame,
+            target,
+            time_column=time_column,
+            id_columns=[entity] if entity else [],
+            availability=self.spec.get("availability"),
+        )
+        overlap = (self.spec.get("holdout") or {}).get("entity_overlap")
+        if overlap is not None:
+            report.checks_run = (*report.checks_run, "entity_overlap")
+            if overlap["overlap_count"]:
+                report.findings.append(
+                    LeakageFinding(
+                        code="entity_overlap",
+                        severity="error" if overlap["disjoint_required"] else "warning",
+                        column=overlap["column"],
+                        message="Some holdout entities also appear in development rows.",
+                        suggested_action=(
+                            "Review whether sharing entities matches the intended use."
+                            if not overlap["disjoint_required"]
+                            else "Use an entity-disjoint holdout."
+                        ),
+                        evidence=overlap,
+                    )
+                )
         if evaluation_only:
             # Keep proxy findings visible without blocking training on unrelated features.
             report.findings = [
@@ -304,7 +397,7 @@ class GovernedExperiment:
                 )
                 for f in report.findings
             ]
-            report.findings.sort(key=lambda f: f.severity != "error")
+        report.findings.sort(key=lambda f: f.severity != "error")
         self._record_leakage(report, training, drop, context=context)
         return training, report
 
@@ -344,7 +437,9 @@ class GovernedExperiment:
             n_trials: Optuna trials; each is recorded in the ledger.
             drop_columns: Columns to leave out of this fit.
             acknowledged: ``{column: reason}`` for leakage errors you have checked and
-                judge to be false positives. The reasons are recorded.
+                judge to be false positives. The reasons are recorded. A strict
+                entity-overlap finding cannot be acknowledged or resolved by dropping
+                the entity column; use an entity-disjoint holdout in a new experiment.
             evaluation_only_columns: Group columns excluded from training. Only the
                 selected model gets group metrics, when its out-of-time holdout is unsealed.
             min_group_size: Minimum number of holdout rows for a group to be reported.
@@ -352,9 +447,16 @@ class GovernedExperiment:
                 ``metric``, ``template``, ``calibration``, ...).
 
         Raises:
-            LeakageError: unacknowledged leakage errors; the attempt is recorded as
-                ``fit_blocked``.
+            LeakageError: strict entity overlap or unacknowledged feature leakage errors;
+                the attempt is recorded as ``fit_blocked``.
         """
+        entity = self.spec.get("entity_column")
+        if entity is not None:
+            if train_kwargs.get("entity_column", entity) != entity:
+                raise GovernanceError(
+                    "Cannot override the declared entity_column", code="INVALID_ARGUMENT"
+                )
+            train_kwargs["entity_column"] = entity
         bad = sorted(_RESERVED & set(train_kwargs))
         if bad:
             raise GovernanceError(
@@ -364,7 +466,9 @@ class GovernedExperiment:
         acknowledged = {str(k): str(v) for k, v in (acknowledged or {}).items()}
         frame, report = self._checked_frame(drop, evaluation_only_columns, "fit")
         target, time_column = self.spec["target"], self.spec["time_column"]
-        blocking = [f for f in report.errors if f.column not in acknowledged]
+        blocking = [
+            f for f in report.errors if f.code == "entity_overlap" or f.column not in acknowledged
+        ]
         params = {"n_trials": n_trials, **train_kwargs}
         if evaluation_only_columns:
             if (
@@ -396,7 +500,13 @@ class GovernedExperiment:
                 data=fingerprint,
                 blocking=[f.to_dict() for f in blocking],
             )
-            blocked = LeakageReport(report.target, report.time_column, report.n_rows, blocking)
+            blocked = LeakageReport(
+                report.target,
+                report.time_column,
+                report.n_rows,
+                blocking,
+                checks_run=report.checks_run,
+            )
             raise LeakageError(blocked)
 
         path = self._cache(frame, fingerprint["sha256"])
@@ -663,6 +773,8 @@ class GovernedExperiment:
                 "evaluations_after_unseal": len(self.ledger.entries("holdout_evaluated")),
                 "unlabelled_scorings": len(self.ledger.entries("holdout_scored")),
             }
+            if "entity_overlap" in self.spec["holdout"]:
+                holdout["entity_overlap"] = self.spec["holdout"]["entity_overlap"]
         notes = []
         if self.holdout is None:
             notes.append("No out-of-time holdout: validation is within the development data only.")
@@ -682,6 +794,7 @@ class GovernedExperiment:
             "name": self.spec["name"],
             "target": self.spec["target"],
             "time_column": self.spec["time_column"],
+            "availability": self.spec.get("availability"),
             "data": self.spec["data"],
             "development_rows": self.spec["development_rows"],
             "counts": self._counts(),
@@ -821,6 +934,8 @@ def _governance_block(exp: GovernedExperiment, model_id: str, report: dict[str, 
         "acknowledged_findings": fit.get("acknowledged") or {},
         "leakage_findings_at_fit": last["findings"] if last else None,
         "evaluation_only_columns": fit["params"].get("evaluation_only_columns") or [],
+        "time_column": report["time_column"],
+        "availability": report["availability"],
         "holdout": holdout,
         "notes": report["notes"],
     }
@@ -850,6 +965,9 @@ def _governance_markdown(g: dict[str, Any]) -> str:
         lines.append(f"- Columns dropped: {', '.join(f'`{c}`' for c in g['dropped_columns'])}")
     for column, reason in g["acknowledged_findings"].items():
         lines.append(f"- Leakage finding on `{column}` acknowledged: {reason}")
+    if g["availability"] is not None:
+        declared = ", ".join(f"`{c}` {lag}" for c, lag in g["availability"].items()) or "none"
+        lines.append(f"- Declared availability after `{g['time_column']}`: {declared}")
     findings = g["leakage_findings_at_fit"] or []
     if findings:
         listed = ", ".join(f"{f['code']} on `{f['column']}` ({f['severity']})" for f in findings)
@@ -863,6 +981,13 @@ def _governance_markdown(g: dict[str, Any]) -> str:
         w = h["window"]
         span = f"{w['start']} to {w['end']}" if w.get("end") else f"from {w['start']}"
         lines.append(f"- Out-of-time holdout: `{w['time_column']}` {span}, {h['rows']} rows")
+        if overlap := h.get("entity_overlap"):
+            share = "undefined" if overlap["share"] is None else f"{overlap['share']:.1%}"
+            lines.append(
+                f"- Entity overlap (`{overlap['column']}`): {overlap['overlap_count']} / "
+                f"{overlap['holdout_entities']} distinct non-missing holdout IDs ({share}) "
+                "also occur in development. Measured on IDs only, not feature similarity."
+            )
         if h["state"] == "sealed":
             lines.append("- Holdout state: sealed; no out-of-time metric has been computed")
         else:

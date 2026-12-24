@@ -157,10 +157,14 @@ def test_full_tool_flow(tmp_path, credit_csv):
                                 "region": "north",
                             }
                         ],
+                        "id_columns": ["application_date"],
                     },
                 )
             )
             assert pred["n_rows"] == 1 and len(pred["probabilities"][0]) == 2
+            [keyed] = pred["records"]
+            assert keyed["application_date"] == "2020-01-01"
+            assert keyed["prediction"] == pred["predictions"][0]
 
             current = tmp_path / "current.csv"
             pd.read_csv(credit_csv).drop(columns="default").to_csv(current, index=False)
@@ -417,6 +421,36 @@ def test_period_split_through_mcp(tmp_path, credit_csv, gap, last_train):
             assert "split by period: 60 dates" in card["markdown"]
             assert info["folds"][0]["test_start"] in card["markdown"]
             assert info["holdout_period"][0] in card["markdown"]
+
+    anyio.run(run)
+
+
+def test_purged_kfold_through_mcp(tmp_path, credit_csv):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "application_date",
+                "cv": "purged_kfold",
+                "label_horizon": 2,
+                "embargo": 1,
+                "n_trials": 1,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            model = {"model_id": job["result"]["model_id"]}
+            saved = _payload(await client.call_tool("get_model", model))
+            info = saved["validation"]
+            assert info["strategy"] == "purged_kfold"
+            assert (info["label_horizon"], info["embargo"]) == (2, 1)
+            card = _payload(await client.call_tool("generate_model_card", model))
+            assert "### Purged k-fold" in card["markdown"]
+            assert "### Walk-forward" not in card["markdown"]
+            assert _err(await client.call_tool("train_model", {**params, "embargo": -1}))
 
     anyio.run(run)
 

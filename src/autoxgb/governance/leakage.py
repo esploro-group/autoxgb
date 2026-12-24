@@ -41,6 +41,13 @@ CHECKS = (
     "id_column",
     "outcome_name",
 )
+# Run only when the caller declares when columns become available.
+AVAILABILITY_CHECKS = ("available_after_decision", "undeclared_availability")
+
+_ISO_DURATION = re.compile(
+    r"P(?=[0-9T])(?:[0-9]+Y)?(?:[0-9]+M)?(?:[0-9]+W)?(?:[0-9]+D)?"
+    r"(?:T(?=[0-9])(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+S)?)?"
+)
 
 _ID_NAME = re.compile(
     r"(^|_)(id|uuid|guid|key|row|index|idx)$|^(id|uuid|guid)_|"
@@ -87,6 +94,7 @@ class LeakageReport:
     time_column: str | None
     n_rows: int
     findings: list[LeakageFinding]
+    checks_run: tuple[str, ...] = CHECKS
 
     @property
     def errors(self) -> list[LeakageFinding]:
@@ -103,8 +111,8 @@ class LeakageReport:
 
     @property
     def columns_to_drop(self) -> list[str]:
-        """Columns behind error findings, in first-seen order."""
-        return list(dict.fromkeys(f.column for f in self.errors))
+        """Columns to remove for feature errors, not for an entity-disjointness violation."""
+        return list(dict.fromkeys(f.column for f in self.errors if f.code != "entity_overlap"))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -116,7 +124,7 @@ class LeakageReport:
             "n_warnings": len(self.warnings),
             "columns_to_drop": self.columns_to_drop,
             "findings": [f.to_dict() for f in self.findings],
-            "checks_run": list(CHECKS),
+            "checks_run": list(self.checks_run),
             "limitations": LIMITATIONS,
         }
 
@@ -131,14 +139,18 @@ class LeakageError(GovernanceError):
     code = "LEAKAGE_DETECTED"
 
     def __init__(self, report: LeakageReport) -> None:
-        cols = ", ".join(report.columns_to_drop)
+        cols = ", ".join(dict.fromkeys(f.column for f in report.errors))
         super().__init__(
             f"Leakage check found {len(report.errors)} blocking issue(s) in: {cols}",
             details=report.to_dict(),
-            next_actions=[
-                f"Refit with drop_columns={report.columns_to_drop!r}",
-                "Or, if a finding is a false positive, refit with acknowledged={column: reason}",
-            ],
+            next_actions=(
+                ["Use an entity-disjoint holdout in a new experiment"]
+                if any(f.code == "entity_overlap" for f in report.errors)
+                else [
+                    f"Refit with drop_columns={report.columns_to_drop!r}",
+                    "Or, if a finding is a false positive, refit with acknowledged={column: reason}",
+                ]
+            ),
         )
         self.report = report
 
@@ -198,6 +210,23 @@ def _tokens(name: str) -> set[str]:
     return {t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t}
 
 
+def validate_availability(availability: dict[str, str]) -> None:
+    """Raise unless ``availability`` maps column names to ISO 8601 durations."""
+    if not isinstance(availability, dict):
+        raise GovernanceError(
+            "availability must map column names to ISO 8601 durations",
+            code="INVALID_ARGUMENT",
+        )
+    for column, value in availability.items():
+        if not (isinstance(value, str) and _ISO_DURATION.fullmatch(value)):
+            raise GovernanceError(
+                f"Availability of {column!r} must be an ISO 8601 duration such as 'P0D', "
+                f"'P30D' or 'P1M', got {value!r}",
+                code="INVALID_ARGUMENT",
+                details={"column": str(column), "value": str(value)},
+            )
+
+
 def check_leakage(
     frame: pd.DataFrame,
     target: str,
@@ -206,6 +235,7 @@ def check_leakage(
     id_columns: list[str] | tuple[str, ...] = (),
     proxy_error: float = 0.98,
     proxy_warning: float = 0.90,
+    availability: dict[str, str] | None = None,
 ) -> LeakageReport:
     """Check a dataset for common kinds of leakage before fitting.
 
@@ -219,6 +249,11 @@ def check_leakage(
         proxy_error: Single-column AUC (binary target) or absolute Spearman
             correlation (continuous target) at or above which a column is an error.
         proxy_warning: The same measure at or above which a column is a warning.
+        availability: How long after ``time_column`` each column's value is known, as
+            ISO 8601 durations (``{"bureau_score": "P0D", "balance_eom": "P1M"}``).
+            Any lag above zero is an error, because the value does not exist yet when a
+            new row is scored; a feature without an entry is a warning. ``None`` skips
+            both checks.
 
     Returns:
         A :class:`LeakageReport`. Nothing is raised for findings; call
@@ -251,6 +286,13 @@ def check_leakage(
             details={"proxy_warning": proxy_warning, "proxy_error": proxy_error},
         )
 
+    if availability is not None:
+        if time_column is None:
+            raise GovernanceError(
+                "availability needs a time_column to measure from", code="TIME_COLUMN_REQUIRED"
+            )
+        validate_availability(availability)
+
     y = frame[target]
     n = len(frame)
     skip = {target, time_column, *id_columns}
@@ -270,6 +312,26 @@ def check_leakage(
     for col in features:
         x = frame[col]
         name = str(col)
+
+        # --- declared availability
+        if availability is not None:
+            if col not in availability:
+                add(
+                    "undeclared_availability",
+                    "warning",
+                    col,
+                    f"No availability was declared for {name!r}",
+                    f"Declare how long after {time_column!r} its value is known",
+                )
+            elif re.search("[1-9]", availability[col]):
+                add(
+                    "available_after_decision",
+                    "error",
+                    col,
+                    f"{name!r} is only known {availability[col]} after {time_column!r}",
+                    "Drop the column; its value does not exist yet when a new row is scored",
+                    availability=availability[col],
+                )
 
         # --- copies and proxies of the target
         both = x.notna() & y.notna()
@@ -449,7 +511,13 @@ def check_leakage(
             )
 
     findings.sort(key=lambda f: (f.severity != "error", f.column, f.code))
-    return LeakageReport(target=str(target), time_column=time_column, n_rows=n, findings=findings)
+    return LeakageReport(
+        target=str(target),
+        time_column=time_column,
+        n_rows=n,
+        findings=findings,
+        checks_run=CHECKS if availability is None else (*CHECKS, *AVAILABILITY_CHECKS),
+    )
 
 
 def is_dt(series: pd.Series) -> bool:

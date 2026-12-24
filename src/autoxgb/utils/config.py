@@ -32,9 +32,9 @@ class Config(BaseSettings):
     verbose: bool = Field(default=True, description="Enable verbose output")
 
     # Training settings
-    default_n_trials: int = Field(default=100, description="Default Optuna trials")
-    default_test_size: float = Field(default=0.2, description="Default test set size")
-    early_stopping_rounds: int = Field(default=50, description="Early stopping rounds")
+    default_n_trials: int = Field(default=100, ge=1, description="Default Optuna trials")
+    default_test_size: float = Field(default=0.2, gt=0, lt=1, description="Default test set size")
+    early_stopping_rounds: int = Field(default=50, ge=1, description="Early stopping rounds")
 
     # Output settings
     output_dir: Path = Field(
@@ -64,7 +64,9 @@ class Config(BaseSettings):
     @classmethod
     def from_file(cls, config_path: Path) -> "Config":
         """
-        Load configuration from YAML or JSON file.
+        Load configuration from a YAML or JSON mapping.
+
+        A null document uses the default settings.
 
         Args:
             config_path: Path to config file (.yaml, .yml, or .json)
@@ -73,7 +75,7 @@ class Config(BaseSettings):
             Config instance
 
         Raises:
-            ValueError: If file format is not supported
+            ValueError: If the format is unsupported or the settings are not a mapping
             FileNotFoundError: If file doesn't exist
         """
         config_path = Path(config_path)
@@ -84,22 +86,25 @@ class Config(BaseSettings):
         suffix = config_path.suffix.lower()
 
         if suffix == ".json":
-            return cls._load_json(config_path)
+            with open(config_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
         elif suffix in (".yaml", ".yml"):
-            return cls._load_yaml(config_path)
+            data = cls._load_yaml(config_path)
         else:
             raise ValueError(f"Unsupported config file format: {suffix}. Use .json, .yaml, or .yml")
 
-    @classmethod
-    def _load_json(cls, path: Path) -> "Config":
-        """Load config from JSON file."""
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return cls(**data)
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Config file {config_path} must contain a mapping of settings, "
+                f"got {type(data).__name__}"
+            )
+        return cls.from_dict(data)
 
-    @classmethod
-    def _load_yaml(cls, path: Path) -> "Config":
-        """Load config from YAML file."""
+    @staticmethod
+    def _load_yaml(path: Path) -> Any:
+        """Read the contents of a YAML config file."""
         try:
             import yaml
         except ImportError:
@@ -108,9 +113,7 @@ class Config(BaseSettings):
             )
 
         with open(path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-
-        return cls(**data) if data else cls()
+            return yaml.safe_load(f)
 
     def save(self, path: Path, format: str = "json") -> None:
         """
