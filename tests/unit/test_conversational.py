@@ -7,7 +7,7 @@ from unittest.mock import Mock, call
 import pandas as pd
 import pytest
 
-from autoxgb.assistant import ConversationalAssistant
+from autoxgb.assistant import ConversationalAssistant, Intent
 
 
 @pytest.fixture
@@ -188,3 +188,25 @@ def test_context_window_of_one_keeps_the_last_turn():
 def test_invalid_context_window_is_rejected(context_window):
     with pytest.raises(ValueError, match="context_window"):
         ConversationalAssistant(context_window=context_window)
+
+
+@pytest.mark.parametrize(
+    "message,expected_intent",
+    [
+        ("Show statistics for profit", Intent.ANALYZE_DATA),
+        ("What is the benefit of SHAP?", Intent.EXPLAIN),
+        ("Train a classification model", Intent.TRAIN_MODEL),
+        ("Fit a regression model", Intent.TRAIN_MODEL),
+        ("Forecast next month's sales", Intent.FORECAST),
+        ("Explain feature importance", Intent.EXPLAIN),
+        ("Analyze the dataset", Intent.ANALYZE_DATA),
+        ("Tune hyperparameters", Intent.TUNE_PARAMETERS),
+        ("Compare two models", Intent.COMPARE_MODELS),
+        ("Help me get started", Intent.HELP),
+        ("Hello there", Intent.UNKNOWN),
+    ],
+)
+def test_detect_intent_respects_word_boundaries(message, expected_intent):
+    assistant = ConversationalAssistant()
+    intent, _ = assistant._detect_intent(message)
+    assert intent is expected_intent

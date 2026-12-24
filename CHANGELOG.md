@@ -197,6 +197,10 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- `ConversationalAssistant._detect_intent` matches intent keywords at word starts
+  so words such as `"profit"` and `"benefit"` are no longer treated as training
+  requests via `"fit"`, while stems such as `"classif"` and `"regress"` keep
+  matching (#559).
 - Pipeline step serialisation preserves falsy outputs such as `0` and handles
   DataFrame outputs without evaluating their truth value (#557).
 - `ConversationalAssistant(context_window=0)` no longer keeps the whole conversation

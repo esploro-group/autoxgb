@@ -204,17 +204,18 @@ class ConversationalAssistant:
         message_lower = message.lower()
         parameters = {}
 
+        def _has_keyword(keywords: List[str]) -> bool:
+            return any(re.search(rf"\b{re.escape(word)}", message_lower) for word in keywords)
+
         # Training intents
-        if any(word in message_lower for word in ["train", "build", "create model", "fit"]):
-            if any(
-                word in message_lower for word in ["forecast", "predict", "time series", "temporal"]
-            ):
+        if _has_keyword(["train", "build", "create model", "fit"]):
+            if _has_keyword(["forecast", "predict", "time series", "temporal"]):
                 intent = Intent.FORECAST
                 parameters["action"] = "train"
-            elif any(word in message_lower for word in ["classif", "churn", "detect"]):
+            elif _has_keyword(["classif", "churn", "detect"]):
                 intent = Intent.TRAIN_MODEL
                 parameters["task"] = "classification"
-            elif any(word in message_lower for word in ["regress", "estimate", "predict value"]):
+            elif _has_keyword(["regress", "estimate", "predict value"]):
                 intent = Intent.TRAIN_MODEL
                 parameters["task"] = "regression"
             else:
@@ -222,38 +223,28 @@ class ConversationalAssistant:
                 parameters["task"] = "auto"
 
         # Forecasting intents
-        elif any(word in message_lower for word in ["forecast", "predict future", "project"]):
+        elif _has_keyword(["forecast", "predict future", "project"]):
             intent = Intent.FORECAST
             parameters["action"] = "predict"
 
         # Explanation intents
-        elif any(
-            word in message_lower
-            for word in ["explain", "why", "interpret", "shap", "feature importance"]
-        ):
+        elif _has_keyword(["explain", "why", "interpret", "shap", "feature importance"]):
             intent = Intent.EXPLAIN
 
         # Data analysis intents
-        elif any(
-            word in message_lower
-            for word in ["analyze", "explore", "show data", "statistics", "summary"]
-        ):
+        elif _has_keyword(["analyze", "explore", "show data", "statistics", "summary"]):
             intent = Intent.ANALYZE_DATA
 
         # Tuning intents
-        elif any(
-            word in message_lower for word in ["tune", "optimize", "hyperparameter", "improve"]
-        ):
+        elif _has_keyword(["tune", "optimize", "hyperparameter", "improve"]):
             intent = Intent.TUNE_PARAMETERS
 
         # Comparison intents
-        elif any(
-            word in message_lower for word in ["compare", "difference", "better", "versus", "vs"]
-        ):
+        elif _has_keyword(["compare", "difference", "better", "versus", "vs"]):
             intent = Intent.COMPARE_MODELS
 
         # Help intents
-        elif any(word in message_lower for word in ["help", "how to", "what can", "guide"]):
+        elif _has_keyword(["help", "how to", "what can", "guide"]):
             intent = Intent.HELP
 
         else:
