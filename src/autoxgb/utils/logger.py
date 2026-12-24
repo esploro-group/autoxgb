@@ -47,7 +47,7 @@ class JsonFormatter(logging.Formatter):
 def setup_logger(
     name: str = "autoxgb",
     level: str = "INFO",
-    log_file: Optional[Path] = None,
+    log_file: str | Path | None = None,
     format_string: Optional[str] = None,
     *,
     stderr: bool = False,
@@ -99,6 +99,7 @@ def setup_logger(
 
     # File handler if specified
     if log_file:
+        log_file = Path(log_file)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(log_file)
         file_handler.setLevel(logging.DEBUG)
