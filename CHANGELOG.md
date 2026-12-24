@@ -197,6 +197,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- Performance reports display missing baseline metrics without trying to format them as numbers (#572).
 - The pipeline `explain` step computes SHAP feature importance on the test rows instead of
   always failing on a missing `AutoXGBTrainer` method (#554).
 - `ConversationalAssistant` reads "30 days" and "50 trials" from anywhere in a message, instead of matching numbers against the wrong word (#503).
