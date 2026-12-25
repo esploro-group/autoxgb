@@ -164,7 +164,7 @@ class DatasetDiagnostics:
                             col_stats["is_normal"] = None
                         else:
                             col_stats["normality_p_value"] = float(p_value)
-                            col_stats["is_normal"] = p_value > 0.05
+                            col_stats["is_normal"] = bool(p_value > 0.05)
                     except Exception:
                         col_stats["normality_p_value"] = None
                         col_stats["is_normal"] = None

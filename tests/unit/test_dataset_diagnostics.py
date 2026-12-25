@@ -314,3 +314,14 @@ def test_analyze_result_is_json_serializable_with_duplicates():
     assert type(result["basic_info"]["duplicate_percentage"]) is float
     assert result["basic_info"]["duplicate_percentage"] == pytest.approx(25.0)
     json.dumps(result)
+
+
+def test_analyze_result_is_json_serializable_with_normality_test():
+    # 9+ values run the Shapiro-Wilk test, which used to store a numpy bool.
+    df = pd.DataFrame({"x": [1.0, 2.5, 3.1, 4.7, 5.2, 6.8, 7.3, 8.9, 9.4, 10.0]})
+
+    result = DatasetDiagnostics(df).analyze()
+
+    feature = result["numerical_stats"]["features"][0]
+    assert type(feature["is_normal"]) is bool
+    json.dumps(result)
