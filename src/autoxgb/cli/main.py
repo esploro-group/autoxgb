@@ -234,9 +234,9 @@ def train(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
+        if data_path.suffix.lower() == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
+        elif data_path.suffix.lower() in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
@@ -625,9 +625,9 @@ def validate(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
+        if data_path.suffix.lower() == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
+        elif data_path.suffix.lower() in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
@@ -871,9 +871,9 @@ def explain(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
+        if data_path.suffix.lower() == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
+        elif data_path.suffix.lower() in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print("[red]✗[/red] Unsupported file format")
@@ -1116,9 +1116,9 @@ def forecast(
     # Load data
     console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
     try:
-        if data_path.suffix == ".csv":
+        if data_path.suffix.lower() == ".csv":
             df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
+        elif data_path.suffix.lower() in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
