@@ -217,6 +217,38 @@ def test_json_result_normalizes_nonfinite_metrics_and_keeps_warnings_off_stdout(
     assert capture.err == "progress\n"
 
 
+def test_train_accepts_uppercase_csv_suffix(tmp_path):
+    dataset = tmp_path / "DATA.CSV"
+    dataset.write_text("feature,target\n1,0\n2,1\n", encoding="utf-8")
+    result = runner.invoke(
+        app,
+        ["train", str(dataset), "missing_target", "--output", str(tmp_path / "output")],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Target column 'missing_target' not found" in result.output
+    assert "Unsupported file format" not in result.output
+
+
+def test_forecast_accepts_uppercase_csv_suffix(tmp_path, monkeypatch):
+    import datetime
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    dataset = tmp_path / "SALES.CSV"
+    rows = "".join(
+        f"{datetime.date(2025, 1, 1) + datetime.timedelta(days=i)},{i % 10}\n"
+        for i in range(60)
+    )
+    dataset.write_text("date,target\n" + rows, encoding="utf-8")
+    result = runner.invoke(
+        app,
+        ["forecast", str(dataset), "date", "target", "--horizon", "3", "--json"],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    payload = json.loads(result.output)
+    assert payload["steps"] == 3
+
+
 def test_forecast_accepts_pq_parquet_suffix(tmp_path, monkeypatch):
     import pandas as pd
 
