@@ -231,7 +231,6 @@ def test_train_accepts_uppercase_csv_suffix(tmp_path):
 
 def test_forecast_accepts_uppercase_csv_suffix(tmp_path, monkeypatch):
     import datetime
-    import json
 
     monkeypatch.chdir(tmp_path)
     dataset = tmp_path / "SALES.CSV"
@@ -244,7 +243,7 @@ def test_forecast_accepts_uppercase_csv_suffix(tmp_path, monkeypatch):
         ["forecast", str(dataset), "date", "target", "--horizon", "3", "--json"],
     )
     assert result.exit_code == 0, (result.output, result.exception)
-    payload = json.loads(result.output)
+    payload = _strict_json(result.stdout)
     assert payload["steps"] == 3
 
 
