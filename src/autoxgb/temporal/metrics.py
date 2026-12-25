@@ -55,7 +55,8 @@ def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarr
 class TemporalMetrics:
     """Calculate specialized metrics for time-series forecasting.
 
-    Includes scale-independent metrics like MASE and SMAPE.
+    Includes scale-independent metrics like MASE and SMAPE. MAPE values are fractions
+    (0.1 means 10%); SMAPE remains expressed as a percentage.
 
     Example:
         >>> metrics = TemporalMetrics()
@@ -153,7 +154,7 @@ class TemporalMetrics:
             y_pred: Predicted values
 
         Returns:
-            MAPE score (percentage, lower is better)
+            MAPE score (fraction, lower is better; multiply by 100 for display)
 
         Raises:
             ValueError: If inputs contain missing or infinite values or have
@@ -175,7 +176,7 @@ class TemporalMetrics:
             return float("inf")
 
         mape_values = np.abs((y_true[mask] - y_pred[mask]) / y_true[mask])
-        return float(100 * np.mean(mape_values))
+        return float(np.mean(mape_values))
 
     @staticmethod
     def rmsse(

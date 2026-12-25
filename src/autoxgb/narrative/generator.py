@@ -46,7 +46,8 @@ class LLMNarrativeGenerator:
         """Generate narrative summary of model performance.
 
         Args:
-            metrics: Performance metrics
+            metrics: Performance metrics; MAPE values use the canonical fraction
+                convention (0.1 means 10%).
             task_type: 'classification' or 'regression'
             model_name: Name of the model
             context: Additional context (baseline, previous metrics, etc.)
@@ -170,6 +171,7 @@ class LLMNarrativeGenerator:
         rmse = metrics.get("rmse", 0.0)
         r2 = metrics.get("r2_score", 0.0)
         mape = metrics.get("mape", 0.0)
+        mape_percent = mape * 100
 
         # Determine performance level based on R²
         if r2 >= 0.9:
@@ -197,8 +199,10 @@ class LLMNarrativeGenerator:
         narrative += "This metric penalizes larger errors more heavily.\n"
 
         if mape > 0:
-            narrative += f"- **Mean Absolute Percentage Error (MAPE)**: {mape:.1f}% - "
-            narrative += f"Predictions are typically off by {mape:.1f}% from actual values.\n"
+            narrative += f"- **Mean Absolute Percentage Error (MAPE)**: {mape_percent:.1f}% - "
+            narrative += (
+                f"Predictions are typically off by {mape_percent:.1f}% from actual values.\n"
+            )
 
         narrative += "\n"
 
@@ -219,7 +223,7 @@ class LLMNarrativeGenerator:
         narrative += "### 💡 Recommendations\n\n"
         if r2 < 0.7:
             narrative += "- Explore additional features or feature interactions\n"
-        if mape > 20:
+        if mape_percent > 20:
             narrative += "- High MAPE suggests predictions may be unreliable for some ranges\n"
         if rmse > mae * 2:
             narrative += "- Investigate outliers and consider robust regression techniques\n"
@@ -241,11 +245,19 @@ class LLMNarrativeGenerator:
                 change = value - baseline_value
                 change_pct = (change / baseline_value * 100) if baseline_value != 0 else 0
 
+                # Display MAPE as a percentage; all internal values remain fractions.
+                if metric == "mape":
+                    baseline_display = f"{baseline_value:.1%}"
+                    current_display = f"{value:.1%}"
+                else:
+                    baseline_display = f"{baseline_value:.3f}"
+                    current_display = f"{value:.3f}"
+
                 # Determine if improvement (depends on metric)
                 if change == 0:
                     narrative += (
                         f"➖ **{metric.upper()}** remained unchanged "
-                        f"(from {baseline_value:.3f} to {value:.3f})\n"
+                        f"(from {baseline_display} to {current_display})\n"
                     )
                     continue
 
@@ -255,7 +267,7 @@ class LLMNarrativeGenerator:
                 emoji = "✅" if is_improvement else "⚠️"
 
                 narrative += f"{emoji} **{metric.upper()}** {direction} by {abs(change_pct):.1f}% "
-                narrative += f"(from {baseline_value:.3f} to {value:.3f})\n"
+                narrative += f"(from {baseline_display} to {current_display})\n"
 
         return narrative + "\n"
 
@@ -397,7 +409,13 @@ class LLMNarrativeGenerator:
                 change = new_value - old_value
                 change_pct = (change / old_value * 100) if old_value != 0 else 0
 
-                item = f"**{metric}**: {old_value:.3f} → {new_value:.3f} ({abs(change_pct):.1f}%)"
+                if metric == "mape":
+                    old_display = f"{old_value:.1%}"
+                    new_display = f"{new_value:.1%}"
+                else:
+                    old_display = f"{old_value:.3f}"
+                    new_display = f"{new_value:.3f}"
+                item = f"**{metric}**: {old_display} → {new_display} ({abs(change_pct):.1f}%)"
 
                 if change == 0:
                     unchanged.append(item)
