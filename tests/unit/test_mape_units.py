@@ -29,6 +29,9 @@ def test_mape_uses_fraction_in_all_metric_components_and_percent_in_displays():
     assert "MAPE: 3.33%" in evaluator.generate_report()
     assert "mape: 3.33%" in monitor.generate_report()
 
+    monitor.baseline_metrics = {"mape": None}
+    assert "- **mape:** None" in monitor.generate_report()
+
     narrative = LLMNarrativeGenerator().generate_performance_summary(
         metrics={"mae": 3.333, "rmse": 5.774, "r2_score": 0.99, "mape": expected},
         task_type="regression",

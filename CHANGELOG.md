@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
+### Changed
+- `TemporalMetrics.mape` and `PerformanceMonitor` MAPE values are now fractions (0.1 = 10%), not percentages. Divide saved percentage-based thresholds such as `mape > 20` by 100 when upgrading.
+
 ### Migrations
 <!-- For each schema change list the version transition, affected data and upgrade notes. -->
 - Studio schema 0 → 1 converts managed dataset and model paths to paths relative
