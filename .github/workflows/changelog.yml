@@ -16,51 +16,5 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check source changes for an Unreleased entry
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          import subprocess
-          from collections import Counter
-          from pathlib import Path
-
-
-          def git(*args):
-              return subprocess.check_output(["git", *args], text=True)
-
-
-          def entries(markdown):
-              unreleased = re.search(
-                  r"^## \[Unreleased\][ \t]*\n(.*?)(?=^## |\Z)",
-                  markdown,
-                  re.MULTILINE | re.DOTALL,
-              )
-              if not unreleased:
-                  raise SystemExit("CHANGELOG.md is missing its [Unreleased] section.")
-              body = re.sub(r"<!--.*?-->", "", unreleased[1], flags=re.DOTALL)
-              items = re.findall(r"^[-*+] ([^\n]*(?:\n[ \t]+[^\n]*)*)", body, re.MULTILINE)
-              return Counter(" ".join(item.split()) for item in items)
-
-
-          pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
-          if any(label["name"] == "skip-changelog" for label in pr["labels"]):
-              print("Changelog check skipped by the skip-changelog label.")
-              raise SystemExit(0)
-
-          base, head = pr["base"]["sha"], pr["head"]["sha"]
-          if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
-              raise SystemExit("Missing or invalid pull request commit SHA.")
-          merge_base = git("merge-base", base, head).strip()
-          if not git("diff", "--name-only", "--no-renames", merge_base, head, "--", "src/"):
-              print("No src/ changes; no changelog entry required.")
-              raise SystemExit(0)
-
-          if not entries(git("show", f"{head}:CHANGELOG.md")) - entries(
-              git("show", f"{merge_base}:CHANGELOG.md")
-          ):
-              raise SystemExit("Add or update an entry under [Unreleased] in CHANGELOG.md.")
-          print("The pull request adds or updates an Unreleased changelog entry.")
-          PY
+      - name: Check source changes for a changelog fragment or Unreleased entry
+        run: python3 scripts/check_changelog.py

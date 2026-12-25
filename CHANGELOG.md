@@ -551,6 +551,8 @@ package and the command stay `autoxgb`.
 - Committed `node_modules`, runtime `data/` (SQLite database and uploaded CSVs), and
   internal planning documents.
 
+<!-- towncrier release notes start -->
+
 ## Pre-release history (0.1.0 to 0.5.0, 2025)
 
 These versions were developed in a private repository. They were not tagged or
