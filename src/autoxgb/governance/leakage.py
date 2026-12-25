@@ -155,6 +155,19 @@ class LeakageError(GovernanceError):
         self.report = report
 
 
+def _parse_utc(series: pd.Series) -> pd.Series:
+    """Preserve the inferred date order and retry only values that did not match."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        parsed = pd.to_datetime(series, errors="coerce", utc=True)
+        missed = parsed.isna() & series.notna()
+        if missed.any():
+            parsed.loc[missed] = pd.to_datetime(
+                series[missed], format="mixed", errors="coerce", utc=True
+            )
+    return parsed
+
+
 def _parse_dates(series: pd.Series) -> pd.Series | None:
     """Return UTC dates if most non-null values parse, else ``None``."""
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -166,9 +179,7 @@ def _parse_dates(series: pd.Series) -> pd.Series | None:
     sample = series.dropna()
     if sample.empty:
         return None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        parsed = pd.to_datetime(series, errors="coerce", utc=True)
+    parsed = _parse_utc(series)
     if parsed.notna().sum() < 0.9 * len(sample):
         return None
     return parsed
@@ -302,11 +313,7 @@ def check_leakage(
     def add(code: str, severity: Severity, column: Any, message: str, action: str, **ev: Any):
         findings.append(LeakageFinding(code, severity, str(column), message, action, ev))
 
-    times = None
-    if time_column is not None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            times = pd.to_datetime(frame[time_column], errors="coerce", utc=True)
+    times = _parse_utc(frame[time_column]) if time_column is not None else None
 
     target_tokens = _tokens(str(target))
     for col in features:

@@ -324,6 +324,26 @@ def test_check_leakage_compares_aware_and_naive_dates(as_of, closed_dates, as_st
     }
 
 
+@pytest.mark.parametrize(
+    "as_of, closed_dates",
+    [
+        (["2024-01-01 08:00"] * 2, ["2024-01-01 08:00", "2024-01-01 11:00+02:00"]),
+        (["2024-01-01 09:00+02:00", "2024-01-01 08:00"], ["2024-01-01 08:00"] * 2),
+        # The first closing date establishes day-first order, so 01/02 is 1 February.
+        (["2024-01-31 00:00", "2024-01-31 02:00+02:00"], ["31/01/2024", "01/02/2024"]),
+    ],
+)
+def test_check_leakage_handles_mixed_timezone_strings(as_of, closed_dates):
+    df = pd.DataFrame({"as_of": as_of, "closed_date": closed_dates, "y": [0, 1]})
+
+    report = check_leakage(df, "y", time_column="as_of")
+
+    by_column = {(f.column, f.code): f for f in report.errors}
+    assert by_column[("closed_date", "future_dated_column")].evidence == {
+        "share_after_time_column": 0.5
+    }
+
+
 def test_check_leakage_clean_data_passes():
     df = credit_frame().drop(columns=LEAKS)
     report = check_leakage(df, "default", time_column="application_date")
