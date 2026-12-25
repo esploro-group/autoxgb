@@ -236,8 +236,7 @@ def test_forecast_accepts_uppercase_csv_suffix(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     dataset = tmp_path / "SALES.CSV"
     rows = "".join(
-        f"{datetime.date(2025, 1, 1) + datetime.timedelta(days=i)},{i % 10}\n"
-        for i in range(60)
+        f"{datetime.date(2025, 1, 1) + datetime.timedelta(days=i)},{i % 10}\n" for i in range(60)
     )
     dataset.write_text("date,target\n" + rows, encoding="utf-8")
     result = runner.invoke(
