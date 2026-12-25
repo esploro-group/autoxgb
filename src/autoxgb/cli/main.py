@@ -693,7 +693,7 @@ def validate(
     evaluator = ModelEvaluator(
         task="classification" if trainer.task == "classification" else "regression"
     )
-    metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
+    metrics = evaluator.evaluate(y.values, predictions, probabilities)
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics
 
