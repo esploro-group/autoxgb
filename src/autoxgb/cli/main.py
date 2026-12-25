@@ -61,6 +61,22 @@ def _fail(json_output: bool, code: str, message: str) -> NoReturn:
     raise typer.Exit(code=1)
 
 
+def _load_dataframe(data_path: Path) -> Any:
+    """Load a CSV or Parquet file, or return None for an unsupported suffix.
+
+    The suffix check is case-insensitive so ``DATA.CSV`` and
+    ``DATA.PARQUET`` are accepted like their lower-case forms.
+    """
+    import pandas as pd
+
+    suffix = data_path.suffix.lower()
+    if suffix == ".csv":
+        return pd.read_csv(data_path)
+    if suffix in [".parquet", ".pq"]:
+        return pd.read_parquet(data_path)
+    return None
+
+
 def _json_command(
     command: Callable[_P, dict[str, Any] | None],
 ) -> Callable[_P, None]:
@@ -186,7 +202,6 @@ def train(
     Example:
         autoxgb train data.csv target_column --task classification --n-trials 50
     """
-    import pandas as pd
     from autoxgb import AutoXGBTrainer
     from autoxgb.training.trainer import split_evaluation_columns
     from autoxgb.validation.evaluator import ModelEvaluator
@@ -234,11 +249,8 @@ def train(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
             _fail(
@@ -625,11 +637,8 @@ def validate(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             _fail(
                 json_output,
@@ -684,7 +693,7 @@ def validate(
     evaluator = ModelEvaluator(
         task="classification" if trainer.task == "classification" else "regression"
     )
-    metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
+    metrics = evaluator.evaluate(y.values, predictions, probabilities)
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics
 
@@ -849,7 +858,6 @@ def explain(
     Example:
         autoxgb explain model.pkl test.csv --n-samples 500 --output ./shap_reports
     """
-    import pandas as pd
     from autoxgb import AutoXGBTrainer
     from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
     from autoxgb.workspace import scoring_guard_for_file
@@ -871,11 +879,8 @@ def explain(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print("[red]✗[/red] Unsupported file format")
             raise typer.Exit(code=1)
     except Exception as e:
@@ -1111,16 +1116,11 @@ def forecast(
         )
     )
 
-    import pandas as pd
-
     # Load data
     console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
             _fail(
