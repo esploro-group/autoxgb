@@ -250,7 +250,10 @@ def create_app(
         try:
             filepath = data_path / d["filepath"]
             if filepath.exists():
-                df = pd.read_csv(filepath, nrows=100)
+                if filepath.suffix.lower() == ".parquet":
+                    df = pd.read_parquet(filepath).head(100)
+                else:
+                    df = pd.read_csv(filepath, nrows=100)
                 d["preview"] = df.to_dict(orient="records")
                 d["stats"] = df.describe().to_dict()
         except Exception:
