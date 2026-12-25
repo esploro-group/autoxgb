@@ -538,10 +538,18 @@ class PipelineEngine:
         trainer = AutoXGBTrainer(
             task=task,
             n_trials=n_trials,
-            test_size=0.0,  # Already split
         )
 
-        trainer.fit(X_train, y_train)
+        # Reserve the pipeline test set for scoring, including during tuning.
+        X_test, y_test = context.get("X_test"), context.get("y_test")
+        if X_test is None or y_test is None:
+            raise ValueError("Test data not found. Run split_data first.")
+        trainer.fit(
+            X_train,
+            y_train,
+            validation_data=(X_test, y_test),
+            reserve_validation=True,
+        )
 
         context["trainer"] = trainer
         context["model"] = trainer.model

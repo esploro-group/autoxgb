@@ -373,6 +373,7 @@ class AutoXGBTrainer:
         min_group_size: int = 30,
         *,
         model_card_intervals: bool = False,
+        reserve_validation: bool = False,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
@@ -382,6 +383,8 @@ class AutoXGBTrainer:
                 validation, it must be present and is used only for ordering.
             y: Training target
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
+            reserve_validation: Reserve validation_data for final scoring.
+                Tune on training rows only and fail if no inner split is possible.
             test_size: Fraction strictly between 0 and 1 of rows or periods to hold out
                 (the most recent when ``time_column`` is set, a random sample otherwise).
             progress_callback: Called after every Optuna trial with a dict
@@ -399,6 +402,8 @@ class AutoXGBTrainer:
         Returns:
             self: Fitted trainer instance
         """
+        if reserve_validation and validation_data is None:
+            raise ValueError("reserve_validation requires validation_data")
         if not isinstance(test_size, (float, np.floating)) or not 0 < test_size < 1:
             raise ValueError("test_size must be a float strictly between 0 and 1")
         if self.task == "forecasting":
@@ -716,7 +721,9 @@ class AutoXGBTrainer:
         # Without walk-forward folds, tune on an inner split of the training rows
         # so the holdout that is reported is never used to choose hyperparameters.
         tune_data = (X_train_encoded, y_train, X_val_encoded, y_val)
-        if not fold_data and self.validation_info.get("strategy") == "random_holdout":
+        if not fold_data and (
+            reserve_validation or self.validation_info.get("strategy") == "random_holdout"
+        ):
             inner = self._inner_tuning_split(task, X_train, y_train)
             if inner is not None:
                 tune_data = inner
@@ -724,6 +731,11 @@ class AutoXGBTrainer:
                     "description"
                 ] += "; hyperparameters tuned on an inner 20% split of the training rows"
                 self.validation_info["tuning"] = "inner_split"
+            elif reserve_validation:
+                raise ValueError(
+                    "Cannot tune without using the test set. Provide at least 20 training "
+                    "rows and enough examples of each class for an inner split."
+                )
             else:
                 self.validation_info["description"] += (
                     "; too few rows for an inner tuning split, so hyperparameters were "
