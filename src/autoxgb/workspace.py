@@ -55,6 +55,12 @@ class WorkspaceError(ValueError):
     """Raised for user-facing errors (bad path, unknown model, bad column)."""
 
 
+def _require_positive_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+        raise WorkspaceError(f"{name} must be an integer >= 1")
+    return int(value)
+
+
 def _jsonable(value: Any) -> Any:
     """Convert numpy / pandas scalars and NaN into plain JSON values."""
     if isinstance(value, dict):
@@ -523,6 +529,7 @@ class Workspace:
         With ``id_columns``, ``records`` in the result pairs each returned prediction
         with those columns of its input row.
         """
+        max_rows = _require_positive_int("max_rows", max_rows)
         meta = self.get_model(model_id)
         if (data_path is None) == (records is None):
             raise WorkspaceError("Provide exactly one of data_path or records")
@@ -562,6 +569,7 @@ class Workspace:
         n_samples: int = 500,
     ) -> dict[str, Any]:
         """Global SHAP importance (mean |SHAP|), optionally a single-row breakdown."""
+        top_k = _require_positive_int("top_k", top_k)
         meta = self.get_model(model_id)
         if data_path is None:
             if row_index is not None:
