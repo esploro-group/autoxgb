@@ -204,7 +204,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
-- Pipeline training now fits all rows from `split_data` and keeps test rows out of tuning (#562).
+- Pipeline training now fits all rows from `split_data`, keeps test rows out of tuning, and raises a clear error when there are too few training rows for an inner tuning split instead of tuning on the test rows (#562).
 - Standardise MAPE values as fractions across evaluation, monitoring and temporal metrics; convert to percentages only in reports and narratives (#573).
 - Drift summaries and reports display non-string column labels, including missing features (#568).
 - Pipeline steps no longer report metrics from an earlier evaluation (#556).
