@@ -53,7 +53,7 @@ Editing or swapping the JSON causes loading to fail. The digest alone does
 not authenticate the pair. Keep using a trusted source and verify signatures
 when sharing models. Native loading still parses model data in XGBoost.
 
-## Supply chain checks
+## Supply chain checks and verifying a release
 
 The dependency audit workflow runs on pushes to `main`, on pull requests and
 weekly. It audits the locked Python dependencies with `pip-audit`, audits the
@@ -65,6 +65,19 @@ Accepted advisories live in `.github/pip-audit-ignore.txt`. Each entry carries
 a reason and an expiry date, and an entry stops applying on that date. Studio
 npm entries use the GHSA id from `npm audit` with an `npm:` prefix. Anything
 high or critical that is not accepted and in date fails the workflow.
+
+Release builds on a version tag create a GitHub build provenance attestation
+for the sdist and the wheel, alongside the PEP 740 attestations made during
+PyPI trusted publishing. This targets SLSA Build Level 2. Verify a downloaded
+release file before installing it:
+
+```bash
+gh attestation verify autoxgboost-*.whl -R esploro-group/autoxgb
+gh attestation verify autoxgboost-*.tar.gz -R esploro-group/autoxgb
+```
+
+A passing check binds the file digest to a build from this repository and its
+release workflow. It does not by itself say the code is safe to run.
 
 ## Things to know when deploying
 

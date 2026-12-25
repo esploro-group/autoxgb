@@ -70,8 +70,19 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    audit = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
-    if not isinstance(audit, dict) or not isinstance(audit.get("vulnerabilities"), dict):
+    try:
+        audit = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("npm audit output was not readable JSON.", file=sys.stderr)
+        return 2
+    metadata = audit.get("metadata") if isinstance(audit, dict) else None
+    if (
+        not isinstance(audit, dict)
+        or "error" in audit
+        or not isinstance(audit.get("vulnerabilities"), dict)
+        or not isinstance(metadata, dict)
+        or not isinstance(metadata.get("vulnerabilities"), dict)
+    ):
         print("npm audit output did not contain a vulnerabilities report.", file=sys.stderr)
         return 2
     accepted = accepted_advisories(Path(argv[2]), date.today())

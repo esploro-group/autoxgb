@@ -187,6 +187,7 @@ package and the command stay `autoxgb`.
   dependency audit also runs on pushes to `main`, and accepted Studio npm
   advisories are recorded with a reason and expiry date beside the Python
   ones (#74).
+- Tagged releases attest build provenance for the sdist and wheel (#74).
 - **The Studio API accepted cross-site requests from any web page** (#11). It sent
   `Access-Control-Allow-Origin: *` with credentials allowed, so any site open in the
   user's browser could list, download, upload and delete Studio data while `autoxgb serve`
