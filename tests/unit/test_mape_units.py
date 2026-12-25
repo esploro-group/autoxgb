@@ -27,7 +27,7 @@ def test_mape_uses_fraction_in_all_metric_components_and_percent_in_displays():
     assert temporal_metrics["mape"] == pytest.approx(expected)
 
     assert "MAPE: 3.33%" in evaluator.generate_report()
-    assert "mape: 3.33%" in monitor.generate_report()
+    assert "- **mape:** 3.33%" in monitor.generate_report()
 
     monitor.baseline_metrics = {"mape": None}
     assert "- **mape:** None" in monitor.generate_report()

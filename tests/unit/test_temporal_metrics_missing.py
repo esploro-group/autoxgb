@@ -143,6 +143,6 @@ def test_clean_data_scores_unchanged():
     assert scores["mae"] == pytest.approx(5.0 / 3.0)
     assert scores["mase"] == pytest.approx((5.0 / 3.0) / 2.0)
     assert scores["rmsse"] == pytest.approx(np.sqrt(13.0 / 3.0) / 2.0)
-    assert scores["mape"] == pytest.approx(10.0)
+    assert scores["mape"] == pytest.approx(0.1)
     assert scores["bias"] == pytest.approx(-1.0 / 3.0)
     assert scores["interval_coverage"] == pytest.approx(200.0 / 3.0)
