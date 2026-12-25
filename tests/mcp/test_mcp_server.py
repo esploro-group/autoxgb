@@ -757,3 +757,16 @@ def test_profile_rejects_a_header_only_file(tmp_path):
     csv.write_text("a,b\n")
     with pytest.raises(WorkspaceError, match="no rows or no columns"):
         Workspace(tmp_path / "ws").profile_dataset(csv)
+
+
+def test_profile_classifies_high_cardinality_text_target(tmp_path):
+    csv = tmp_path / "labels.csv"
+    pd.DataFrame({"x": range(25), "label": [f"class_{i}" for i in range(25)]}).to_csv(
+        csv, index=False
+    )
+
+    profile = Workspace(tmp_path / "ws").profile_dataset(csv, target="label")
+
+    assert profile["target"]["name"] == "label"
+    assert profile["target"]["suggested_task"] == "classification"
+    assert len(profile["target"]["class_balance"]) == 25
