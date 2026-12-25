@@ -1049,3 +1049,17 @@ def test_late_evaluation_only_column_does_not_block_a_fit(tmp_path: Path):
     report = exp.check_leakage(evaluation_only_columns=["region"])
     assert report.ok
     assert ("available_after_decision", "warning", "region") in _availability_findings(report)
+
+
+
+@pytest.mark.parametrize(
+    "reserved_key",
+    ["format", "seq", "event", "recorded_at", "prev_sha256", "entry_sha256"],
+)
+def test_ledger_append_rejects_reserved_fields(tmp_path: Path, reserved_key: str):
+    ledger = ExperimentLedger(tmp_path / "ledger.jsonl")
+    ledger.append("fit", model_id="m1")
+    with pytest.raises(ValueError, match=reserved_key):
+        ledger.append("trial", **{reserved_key: "override"})
+    assert ledger.verify() == []
+    assert len(ledger.entries()) == 1

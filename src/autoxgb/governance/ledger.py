@@ -66,12 +66,21 @@ class ExperimentLedger:
             first append.
     """
 
+    _RESERVED_FIELDS = frozenset(
+        {"format", "seq", "event", "recorded_at", "prev_sha256", "entry_sha256"}
+    )
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
 
     def append(self, event: str, **fields: Any) -> dict[str, Any]:
         """Write one entry and return it, with ``seq`` and the hash chain filled in."""
+        reserved = sorted(self._RESERVED_FIELDS.intersection(fields))
+        if reserved:
+            raise ValueError(
+                f"ExperimentLedger.append cannot accept reserved field(s): {', '.join(reserved)}"
+            )
         with self._lock:
             entries = self.entries()
             entry: dict[str, Any] = {
