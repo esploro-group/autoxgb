@@ -1116,8 +1116,6 @@ def forecast(
         )
     )
 
-    import pandas as pd
-
     # Load data
     console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
     try:
