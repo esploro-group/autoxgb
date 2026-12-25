@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from autoxgb.assistant import ConversationalAssistant
+from autoxgb.assistant.conversational import Intent
 
 
 @pytest.fixture
@@ -210,3 +211,26 @@ def test_context_window_of_one_keeps_the_last_turn():
 def test_invalid_context_window_is_rejected(context_window):
     with pytest.raises(ValueError, match="context_window"):
         ConversationalAssistant(context_window=context_window)
+
+
+@pytest.mark.parametrize(
+    "message,expected_intent,expected_params",
+    [
+        ("Show statistics for profit", Intent.ANALYZE_DATA, {}),
+        ("What is the benefit of SHAP?", Intent.EXPLAIN, {}),
+        ("Fit a model on this data", Intent.TRAIN_MODEL, {"task": "auto"}),
+        ("Train a classifier for churn", Intent.TRAIN_MODEL, {"task": "classification"}),
+        ("Build a regression model", Intent.TRAIN_MODEL, {"task": "regression"}),
+        ("Train a forecast model for 14 days", Intent.FORECAST, {"action": "train", "horizon": 14}),
+        ("Forecast the next 30 days", Intent.FORECAST, {"action": "predict", "horizon": 30}),
+        ("Tune hyperparameters with 20 trials", Intent.TUNE_PARAMETERS, {"n_trials": 20}),
+        ("Compare model A vs model B", Intent.COMPARE_MODELS, {}),
+        ("Review the csvs in this folder", Intent.UNKNOWN, {}),
+        ("How to get started?", Intent.HELP, {}),
+        ("Hello there", Intent.UNKNOWN, {}),
+    ],
+)
+def test_detect_intent_matches_word_starts(message, expected_intent, expected_params):
+    intent, params = ConversationalAssistant()._detect_intent(message)
+    assert intent == expected_intent
+    assert params == expected_params
