@@ -90,16 +90,16 @@ most findings. The pre-commit hooks run the same tools.
 
 See the [versioning and compatibility policy](docs/versioning.md) before
 changing public interfaces. Pull requests that change files under `src/`
-must add a one-line [changelog fragment](changelog.d/README.md), named
-`changelog.d/<issue-or-PR-number>.<type>.md`, unless they carry the
-`skip-changelog` label. Do not edit `CHANGELOG.md` directly. During the
-transition, the check still accepts a new or updated entry under
-`[Unreleased]`. Changing the label reruns just the changelog workflow.
+must add a [changelog fragment](changelog.d/README.md), named
+`changelog.d/<issue-or-PR-number>.<type>.md` or `changelog.d/+slug.<type>.md`
+when there is no issue number, unless they carry the `skip-changelog` label.
+Prefer fragments to direct edits to `CHANGELOG.md`. During the transition,
+the check also accepts edits to `CHANGELOG.md`. Changing the label reruns just the changelog workflow.
 
 Maintainers bump `__version__` in `src/autoxgb/__init__.py` and the version in
 `mcp/server.json`. From the repository root, preview the fragments with
-`uvx towncrier build --draft --version X.Y.Z`, then run
-`uvx towncrier build --version X.Y.Z --yes` in the release PR to insert a
+`uv run towncrier build --draft --version X.Y.Z`, then run
+`uv run towncrier build --version X.Y.Z --yes` in the release PR to insert a
 versioned section in `CHANGELOG.md` and remove the fragments. When any
 legacy `[Unreleased]` entries remain, move them into the matching headings
 of the generated release section, combining duplicate headings and retaining

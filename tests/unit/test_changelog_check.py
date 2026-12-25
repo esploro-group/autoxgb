@@ -72,12 +72,27 @@ class TestChangelogCheck(unittest.TestCase):
         self.write("src/model.py", "value = 2\n")
         result = self.check(self.commit("Fix"))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Add a one-line", result.stderr)
+        self.assertIn("Add a changelog.d/", result.stderr)
 
     def test_legacy_entry_passes(self):
         self.write("src/model.py", "value = 2\n")
         self.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- Old entry.\n- Fix.\n")
         self.assertEqual(self.check(self.commit("Legacy fix")).returncode, 0)
+
+    def test_orphan_multiline_fragment_passes(self):
+        self.write("src/model.py", "value = 2\n")
+        self.write("changelog.d/+model-fix.fixed.md", "First line.\nSecond line.\n")
+        self.assertEqual(self.check(self.commit("Orphan fix")).returncode, 0)
+
+    def test_numbered_multiline_fragment_passes(self):
+        self.write("src/model.py", "value = 2\n")
+        self.write("changelog.d/2.migrations.md", "First line.\nSecond line.\n")
+        self.assertEqual(self.check(self.commit("Migration")).returncode, 0)
+
+    def test_legacy_changelog_edit_outside_unreleased_passes(self):
+        self.write("src/model.py", "value = 2\n")
+        self.write("CHANGELOG.md", "# Project changelog\n\n## [Unreleased]\n\n- Old entry.\n")
+        self.assertEqual(self.check(self.commit("Legacy edit")).returncode, 0)
 
     def test_documents_only_pass(self):
         self.write("README.md", "Documentation.\n")
@@ -92,7 +107,6 @@ class TestChangelogCheck(unittest.TestCase):
             ("changelog.d/README.md", "Documentation.\n"),
             ("changelog.d/2.unknown.md", "Wrong type.\n"),
             ("changelog.d/2.fixed.md", "  \n"),
-            ("changelog.d/2.migrations.md", "Two lines.\nSecond line.\n"),
             ("changelog.d/1.fixed.md", "Edited existing fragment.\n"),
         ):
             with self.subTest(path=path):

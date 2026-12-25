@@ -158,6 +158,7 @@ dev = [
     "pre-commit>=3.6.0",
     "pandas-stubs>=2.1.0",
     "types-pyyaml>=6.0.0",
+    "towncrier==26.9.0",
 ]
 
 [tool.black]
@@ -251,26 +252,34 @@ issue_format = "#{issue}"
 ignore = ["README.md"]
 underlines = ["", "", ""]
 
-[tool.towncrier.fragment.added]
+orphan_prefix = "+"
+
+[[tool.towncrier.type]]
+directory = "added"
 name = "Added"
 showcontent = true
 
-[tool.towncrier.fragment.changed]
+[[tool.towncrier.type]]
+directory = "changed"
 name = "Changed"
 showcontent = true
 
-[tool.towncrier.fragment.migrations]
-name = "Migrations"
-showcontent = true
-
-[tool.towncrier.fragment.removed]
-name = "Removed"
-showcontent = true
-
-[tool.towncrier.fragment.fixed]
+[[tool.towncrier.type]]
+directory = "fixed"
 name = "Fixed"
 showcontent = true
 
-[tool.towncrier.fragment.security]
+[[tool.towncrier.type]]
+directory = "removed"
+name = "Removed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "security"
 name = "Security"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "migrations"
+name = "Migrations"
 showcontent = true

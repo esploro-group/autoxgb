@@ -4,7 +4,6 @@ import json
 import os
 import re
 import subprocess
-from collections import Counter
 from pathlib import Path
 
 
@@ -12,22 +11,10 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True)
 
 
-def entries(markdown):
-    unreleased = re.search(
-        r"^## \[Unreleased\][ \t]*\n(.*?)(?=^## |\Z)",
-        markdown,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not unreleased:
-        raise SystemExit("CHANGELOG.md is missing its [Unreleased] section.")
-    body = re.sub(r"<!--.*?-->", "", unreleased[1], flags=re.DOTALL)
-    items = re.findall(r"^[-*+] ([^\n]*(?:\n[ \t]+[^\n]*)*)", body, re.MULTILINE)
-    return Counter(" ".join(item.split()) for item in items)
-
-
 # Keep these fragment types in sync with [tool.towncrier] in pyproject.toml.
 FRAGMENT = re.compile(
-    r"changelog\.d/[1-9][0-9]*\.(added|changed|migrations|removed|fixed|security)\.md"
+    r"changelog\.d/(?:[1-9][0-9]*|\+[A-Za-z0-9_-]+)\."
+    r"(added|changed|fixed|removed|security|migrations)\.md"
 )
 
 
@@ -46,12 +33,11 @@ def has_new_fragment(merge_base, head):
     for path in paths.split("\0"):
         if not FRAGMENT.fullmatch(path):
             continue
-        # Only regular, non-empty, single-line Markdown files count.
+        # Only regular, non-empty Markdown files count.
         mode = git("ls-tree", head, "--", path).split(" ", 1)[0]
         if mode not in {"100644", "100755"}:
             continue
-        lines = git("show", f"{head}:{path}").strip().splitlines()
-        if len(lines) == 1 and lines[0].strip():
+        if git("show", f"{head}:{path}").strip():
             return True
     return False
 
@@ -74,14 +60,19 @@ def main():
         print("The pull request adds a changelog fragment.")
         raise SystemExit(0)
 
-    if not entries(git("show", f"{head}:CHANGELOG.md")) - entries(
-        git("show", f"{merge_base}:CHANGELOG.md")
+    if git(
+        "diff",
+        "--name-only",
+        "--diff-filter=M",
+        "--no-renames",
+        merge_base,
+        head,
+        "--",
+        "CHANGELOG.md",
     ):
-        raise SystemExit(
-            "Add a one-line changelog.d/<issue>.{added,changed,migrations,removed,fixed,security}.md "
-            "fragment or update an entry under [Unreleased] in CHANGELOG.md."
-        )
-    print("The pull request adds or updates an Unreleased changelog entry.")
+        print("The pull request edits CHANGELOG.md during the transition.")
+        raise SystemExit(0)
+    raise SystemExit("Add a changelog.d/<issue-or-+slug>.<type>.md fragment or edit CHANGELOG.md.")
 
 
 if __name__ == "__main__":
