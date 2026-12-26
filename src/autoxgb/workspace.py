@@ -160,7 +160,7 @@ class Workspace:
         }
         if target is not None:
             y = df[target]
-            if y.nunique() <= 20:
+            if not pd.api.types.is_numeric_dtype(y) or y.nunique() <= 20:
                 counts = y.value_counts(normalize=True).sort_index()
                 out["target"] = {
                     "name": target,
