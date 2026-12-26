@@ -54,7 +54,7 @@ Five properties hold in every governed experiment:
 | Governed experiment (ties the above to the workspace) | `autoxgb.governance.GovernedExperiment` | Done |
 | Model card and inventory record with governance section | `GovernedExperiment.model_card`, reusing `Workspace.inventory` from #122 / PR #123 | Done; [schemas](model-risk.md#governed-experiments) |
 | Governed MCP tools | `python -m autoxgb.governance.mcp` | Done as a separate server; merge into `autoxgb mcp` in [#124](https://github.com/esploro-group/autoxgb/issues/124) |
-| JSON output from the CLI | `autoxgb train/validate/forecast --json` | Done; governed CLI in [#125](https://github.com/esploro-group/autoxgb/issues/125) |
+| JSON output from the CLI | `autoxgb train/validate/forecast --json`, [`autoxgb experiment`](cli-reference.md#autoxgb-experiment) for governed experiments | Done |
 | `llms.txt` | [`llms.txt`](../llms.txt) | Done; link check in [#134](https://github.com/esploro-group/autoxgb/issues/134) |
 | Claude Code and Codex plugin (both servers, skills) | `.claude-plugin/`, `.mcp.json`, `skills/` | Done; see [coding agents](agent-harnesses.md) |
 
@@ -253,7 +253,7 @@ New issues, all on the [project board](https://github.com/orgs/esploro-group/pro
 under the `ai-native` label:
 
 - [#124](https://github.com/esploro-group/autoxgb/issues/124) Serve the governed tools from `autoxgb mcp` and run governed fits as jobs (after #38)
-- [#125](https://github.com/esploro-group/autoxgb/issues/125) `autoxgb experiment` CLI with `--json`
+- [#125](https://github.com/esploro-group/autoxgb/issues/125) `autoxgb experiment` CLI with `--json` (done)
 - [#126](https://github.com/esploro-group/autoxgb/issues/126) Declare when each column becomes available, and block fits that use it too early (done)
 - [#127](https://github.com/esploro-group/autoxgb/issues/127) Report entity overlap between development rows and the OOT holdout
 - [#128](https://github.com/esploro-group/autoxgb/issues/128) Record each trial's hyperparameters and score in the ledger

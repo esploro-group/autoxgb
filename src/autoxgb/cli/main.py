@@ -6,44 +6,23 @@ import sys
 from contextlib import redirect_stdout
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, List, NoReturn, Optional, ParamSpec
+from typing import Any, Callable, List, NoReturn, Optional, ParamSpec
 
 import typer
 from rich.console import Console
 from rich.panel import Panel
-from typer.core import TyperCommand
 
-# Typer now raises its vendored Click exceptions rather than standalone Click's.
-if TYPE_CHECKING or hasattr(typer, "_click"):
-    from typer._click.core import Context
-    from typer._click.exceptions import UsageError
-else:
-    from click import Context, UsageError
+from autoxgb.cli._usage import _JsonUsageCommand
+from autoxgb.cli.experiment import app as experiment_app
 
 app = typer.Typer(
     name="autoxgb",
     help="Automated XGBoost training with governance and explainability",
     add_completion=False,
 )
+app.add_typer(experiment_app, name="experiment")
 
 console = Console()
-
-
-class _JsonUsageCommand(TyperCommand):
-    """Return a machine-readable usage failure for a selected JSON command."""
-
-    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
-        option_end = args.index("--") if "--" in args else len(args)
-        json_requested = "--json" in args[:option_end]
-        try:
-            return super().parse_args(ctx, args)
-        except UsageError as error:
-            if not json_requested or ctx.resilient_parsing:
-                raise
-            message = error.format_message()
-            typer.echo(message, err=True)
-            typer.echo(json.dumps({"error": {"code": "usage_error", "message": message}}))
-            raise typer.Exit(code=2) from error
 
 
 _P = ParamSpec("_P")

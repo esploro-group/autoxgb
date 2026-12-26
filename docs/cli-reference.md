@@ -13,6 +13,7 @@ autoxgb [--version] COMMAND [ARGS]...
 | `validate` | Score a saved model on new labelled data |
 | `explain` | SHAP summary, importance and waterfall plots for a saved model |
 | `forecast` | Single-series forecasting with automatic lag, rolling and calendar features |
+| `experiment` | [Governed experiments](#autoxgb-experiment): leakage checks, counted fits and a sealed holdout |
 | `serve` | Run the Studio API (FastAPI + SQLite) |
 | `mcp` | Run the MCP server (stdio or streamable HTTP) |
 
@@ -40,6 +41,7 @@ such as `{"error":{"code":"input_not_found","message":"Data file not found: inpu
 Usage errors on a supported subcommand exit 2 with code `usage_error`
 and diagnostics on stderr when `--json` is supplied. Errors before
 a supported subcommand is identified still use Typer’s normal output.
+[`autoxgb experiment`](#autoxgb-experiment) has its own error object and exit codes.
 
 ## `autoxgb train DATA_PATH TARGET`
 
@@ -235,6 +237,47 @@ last-value forecast before trusting it. Options:
 - `--frequency`: `D`, `H`, `W` or `M`
 - `--steps`
 - `--output-dir` (default `forecasts`)
+
+## `autoxgb experiment`
+
+Runs a [governed experiment](ai-native.md) from a shell. The commands do what the
+[governed MCP tools](ai-native.md#mcp) do, in the same workspace (`$AUTOXGB_HOME`).
+
+| Command | What it does |
+| --- | --- |
+| `start DATA_PATH TARGET` | Declare the experiment. With `--time-column`, `--holdout-start` is required and seals the rows on or after that date. Also `--holdout-end`, `--id-column`, `--entity-column`, `--entity-disjoint`, `--availability COLUMN=DURATION` and `--name` |
+| `check-leakage EXPERIMENT_ID` | Findings on the development rows. `--drop`, `--evaluation-only` |
+| `fit EXPERIMENT_ID` | Leakage check, then a fit. `--n-trials` (default 5), `--drop`, `--acknowledge COLUMN=REASON`, `--n-splits`, `--gap`, `--metric`, `--evaluation-only`, `--min-group-size` |
+| `report EXPERIMENT_ID` | Every fit, the counts and the state of the holdout |
+| `unseal EXPERIMENT_ID MODEL_ID --reason TEXT` | Unseal the holdout, once, and score the chosen model on it |
+| `card EXPERIMENT_ID MODEL_ID` | Write the model card and inventory record. `--intended-use`, `--limitation` |
+| `list` | Experiments, newest first |
+
+Repeat `--id-column`, `--drop`, `--evaluation-only`, `--acknowledge`, `--availability`,
+`--intended-use` and `--limitation` for several values.
+
+```bash
+autoxgb experiment start loans.csv default --time-column application_date \
+  --holdout-start 2024-01-01 --id-column loan_id --json
+autoxgb experiment check-leakage EXPERIMENT_ID --json
+autoxgb experiment fit EXPERIMENT_ID --drop chargeoff_amount --n-trials 10 --json
+autoxgb experiment unseal EXPERIMENT_ID MODEL_ID --reason "best walk-forward AUC" --json
+autoxgb experiment card EXPERIMENT_ID MODEL_ID --json
+```
+
+With `--json`, each command writes one JSON object to stdout, the same one as the MCP
+tool, and everything else goes to stderr. A refusal looks like
+`{"ok":false,"error":{"code":"...","message":"...","details":{},"next_actions":[]}}`.
+The exit code is 0 only when `ok` is true:
+
+| Exit code | Meaning | `error.code` |
+| --- | --- | --- |
+| 0 | Success | |
+| 1 | Any other refusal or failure | such as `UNKNOWN_EXPERIMENT` or `COLUMN_NOT_FOUND` |
+| 2 | Usage error | `usage_error` |
+| 3 | Leakage would block a fit | `LEAKAGE_DETECTED`. `check-leakage` prints its report instead of an error |
+| 4 | The holdout is sealed, or already spent | `HOLDOUT_SEALED`, `HOLDOUT_ALREADY_UNSEALED` |
+| 5 | Training failed; the attempt is counted | `FIT_FAILED` |
 
 ## `autoxgb backup` and `autoxgb restore`
 
