@@ -253,7 +253,7 @@ class DomainTemplate(ABC):
 """
         if info["alert_budget"] is not None:
             report += (
-                f"\n## Alert Budget\n{info['alert_budget']:.0%} of training rows set the "
+                f"\n## Alert Budget\n{info['alert_budget'] * 100:g}% of training rows set the "
                 "binary operating threshold\n"
             )
         return report

@@ -174,6 +174,33 @@ def test_template_report_generation():
     assert "Alert Budget" in FraudDetectionTemplate().generate_report()
 
 
+class HalfPercentTemplate(FinanceTemplate):
+    """Test template with a half-percent alert budget."""
+
+    alert_budget = 0.005
+
+
+class TwoAndHalfPercentTemplate(FinanceTemplate):
+    """Test template with a two-and-a-half-percent alert budget."""
+
+    alert_budget = 0.025
+
+
+@pytest.mark.parametrize(
+    ("template", "expected_text"),
+    [
+        (HalfPercentTemplate(), "0.5% of training rows"),
+        (TwoAndHalfPercentTemplate(), "2.5% of training rows"),
+        (FraudDetectionTemplate(), "2% of training rows"),
+    ],
+)
+def test_template_report_preserves_alert_budget_precision(template, expected_text):
+    """Test that alert budgets retain fractional percentage precision."""
+    report = template.generate_report()
+
+    assert expected_text in report
+
+
 def test_save_report_creates_missing_parent_dirs(tmp_path):
     """Test saving template report creates missing parent directories."""
     template = FinanceTemplate()
