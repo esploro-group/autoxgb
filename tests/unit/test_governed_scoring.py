@@ -48,6 +48,8 @@ def trained(tmp_path_factory) -> dict:
     data[data.application_date >= HOLDOUT_START].to_csv(tail, index=False)
     later = folder / "after-holdout-end.csv"
     data[data.application_date > HOLDOUT_END].to_csv(later, index=False)
+    tail_sealed = folder / "sealed-only.csv"
+    data[data.application_date.between(HOLDOUT_START, HOLDOUT_END)].to_csv(tail_sealed, index=False)
     ws = Workspace(folder / "ws")
     exp = GovernedExperiment.start(
         full,
@@ -67,6 +69,7 @@ def trained(tmp_path_factory) -> dict:
         "full": full,
         "development": development,
         "tail": tail,
+        "tail_sealed": tail_sealed,
         "later": later,
     }
 
@@ -191,4 +194,63 @@ def test_cli_applies_the_seal_to_workspace_models(setup, tmp_path):
     assert allowed.exit_code == 0, allowed.output
     evaluated = exp.ledger.entries("holdout_evaluated")
     assert [e["source"] for e in evaluated] == ["validate"]
+    assert exp.ledger.verify() == []
+
+
+def test_benchmark_refuses_sealed_training_rows(setup):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    before = _events(exp)
+
+    # The evaluation rows follow the sealed window, and the benchmark rows
+    # precede them, so the ordinary comparison time checks alone would pass.
+    with pytest.raises(HoldoutSealedError) as refused:
+        ws.compare(
+            model, model, setup["later"], target="default", benchmark_train=setup["tail_sealed"]
+        )
+    assert refused.value.details["rows_in_window"] == SEALED_ROWS
+    assert _events(exp) == before
+    assert not list(ws._model_dir(model).glob("comparison-*.json"))
+
+
+@pytest.mark.parametrize("by_file", [False, True])
+def test_cli_benchmark_refuses_sealed_training_rows(setup, by_file):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    name = str(ws.models_dir / model / "model.pkl") if by_file else model
+    before = _events(exp)
+    result = CliRunner().invoke(
+        app,
+        [
+            "compare",
+            name,
+            name,
+            str(setup["later"]),
+            "--target",
+            "default",
+            "--benchmark-train",
+            str(setup["tail_sealed"]),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["error"]["code"] == "HOLDOUT_SEALED"
+    assert _events(exp) == before
+
+
+def test_benchmark_allows_development_rows_and_records_unsealed_access(setup):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    before = _events(exp)
+    result = ws.compare(
+        model, model, setup["later"], target="default", benchmark_train=setup["development"]
+    )
+    assert "Logistic" in result["models"]
+    assert _events(exp) == before
+
+    exp.unseal(model, "only candidate")
+    result = ws.compare(
+        model, model, setup["later"], target="default", benchmark_train=setup["tail_sealed"]
+    )
+    assert "Logistic" in result["models"]
+    [entry] = exp.ledger.entries("holdout_evaluated")
+    assert entry["source"] == "compare_models_benchmark_train"
+    assert entry["rows"] == entry["scored_rows"] == SEALED_ROWS
     assert exp.ledger.verify() == []

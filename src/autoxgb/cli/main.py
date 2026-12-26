@@ -508,19 +508,26 @@ def compare(
         files = [p.suffix.lower() == ".pkl" for p in paths]
         if all(files):
             frame = ws.load_data(data)
+            model_paths = dict.fromkeys(p.resolve() for p in paths)
             records = [
                 scoring_guard_for_file(p, frame, labelled=True, source="compare")
-                for p in dict.fromkeys(p.resolve() for p in paths)
+                for p in model_paths
             ]
+            benchmark = ws.load_data(benchmark_train) if benchmark_train is not None else None
+            if benchmark is not None:
+                records.extend(
+                    scoring_guard_for_file(
+                        p, benchmark, labelled=True, source="compare_benchmark_train"
+                    )
+                    for p in model_paths
+                )
             report = compare_models(
                 Classifier(AutoXGBTrainer.load(paths[0])),
                 Classifier(AutoXGBTrainer.load(paths[1])),
                 frame,
                 target=target,
                 time_column=time_column,
-                benchmark_train=(
-                    ws.load_data(benchmark_train) if benchmark_train is not None else None
-                ),
+                benchmark_train=benchmark,
             )
             for record in records:
                 record()

@@ -471,19 +471,28 @@ class Workspace:
             return Classifier(self.load_trainer(model_id), partial(self._features_for, meta))
 
         frame = self.load_data(path)
+        model_ids = dict.fromkeys([champion, challenger])
         records = [
             self._scoring_guard(model_id, frame, labelled=True, source="compare_models")
-            for model_id in dict.fromkeys([champion, challenger])
+            for model_id in model_ids
         ]
+        benchmark = self.load_data(benchmark_train) if benchmark_train is not None else None
+        if benchmark is not None:
+            # Fitting the logistic benchmark also consumes labels. Apply both
+            # models' seals before any predictions or fitting take place.
+            records.extend(
+                self._scoring_guard(
+                    model_id, benchmark, labelled=True, source="compare_models_benchmark_train"
+                )
+                for model_id in model_ids
+            )
         report = compare_models(
             classifier(champion),
             classifier(challenger),
             frame,
             target=target,
             time_column=time_column,
-            benchmark_train=(
-                self.load_data(benchmark_train) if benchmark_train is not None else None
-            ),
+            benchmark_train=benchmark,
         )
         self._save_evidence(
             champion,

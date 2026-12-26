@@ -161,6 +161,12 @@ experiment's own `time_column` and out-of-time window, exactly as `start` did:
 | With labels: `compare_models` (MCP), `autoxgb compare`, `autoxgb validate` | Refused with `HOLDOUT_SEALED`; nothing is scored or saved | Allowed; a `holdout_evaluated` entry is written |
 | Without labels: `predict`, `check_stability`, `explain_model` (MCP), `autoxgb monitor`, `autoxgb explain` | Allowed; a `holdout_scored` entry is written | Allowed; a `holdout_scored` entry is written |
 
+For comparisons with a logistic benchmark, the same labelled guard checks the
+benchmark's training rows against both models' seals before fitting. After the
+unseal, any such access is recorded separately with source
+`compare_models_benchmark_train` (workspace/MCP) or `compare_benchmark_train`
+(CLI model files).
+
 Rows outside the window are scored as before, with no ledger entry. Each entry
 names the model, the tool (`source`), the number of rows in the window, the total
 rows scored and the SHA-256 of the rows in the window. `holdout_scored` also
