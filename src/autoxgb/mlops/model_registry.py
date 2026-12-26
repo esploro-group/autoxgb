@@ -322,7 +322,7 @@ class ModelRegistry:
                 "version1": val1,
                 "version2": val2,
                 "diff": diff,
-                "pct_change": diff / val1 * 100 if diff is not None and val1 != 0 else None,
+                "pct_change": diff / abs(val1) * 100 if diff is not None and val1 != 0 else None,
             }
 
         return comparison
