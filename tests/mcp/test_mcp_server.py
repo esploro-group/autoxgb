@@ -651,6 +651,8 @@ def test_governed_model_keeps_its_seal_in_the_main_server(tmp_path, credit_csv):
     frame[frame.application_date >= "2019-11-01"].to_csv(tail, index=False)
     later = tmp_path / "later.csv"
     frame[frame.application_date > "2019-11-30"].to_csv(later, index=False)
+    benchmark = tmp_path / "benchmark.csv"
+    frame[frame.application_date.between("2019-11-01", "2019-11-30")].to_csv(benchmark, index=False)
     server = create_server(ws)
 
     async def run():
@@ -664,6 +666,14 @@ def test_governed_model_keeps_its_seal_in_the_main_server(tmp_path, credit_csv):
                 await client.call_tool("compare_models", args | {"path": str(later)})
             )
             assert outside["rows"] == 26
+            refused_benchmark = _payload(
+                await client.call_tool(
+                    "compare_models", args | {"path": str(later), "benchmark_train": str(benchmark)}
+                )
+            )
+            assert refused_benchmark["ok"] is False
+            assert refused_benchmark["error"]["code"] == "HOLDOUT_SEALED"
+            assert refused_benchmark["error"]["details"]["rows_in_window"] == 30
             assert not exp.ledger.entries("holdout_evaluated")
 
             predicted = _payload(
