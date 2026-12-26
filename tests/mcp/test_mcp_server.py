@@ -770,3 +770,16 @@ def test_profile_classifies_high_cardinality_text_target(tmp_path):
     assert profile["target"]["name"] == "label"
     assert profile["target"]["suggested_task"] == "classification"
     assert len(profile["target"]["class_balance"]) == 25
+
+
+def test_profile_treats_high_cardinality_numeric_target_as_regression(tmp_path):
+    csv = tmp_path / "numbers.csv"
+    values = list(range(25))
+    pd.DataFrame({"x": range(25), "target": values}).to_csv(csv, index=False)
+
+    profile = Workspace(tmp_path / "ws").profile_dataset(csv, target="target")
+
+    assert profile["target"]["name"] == "target"
+    assert profile["target"]["suggested_task"] == "regression"
+    assert profile["target"]["mean"] == pytest.approx(12.0)
+    assert profile["target"]["std"] == pytest.approx(pd.Series(values).std())
