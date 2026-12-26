@@ -333,8 +333,9 @@ exp.model_card(fit["model_id"])         # card + inventory record with fit and t
 The same loop is available as MCP tools (`start_experiment`, `check_leakage`,
 `fit`, `experiment_report`, `unseal_holdout`, `model_card`) from
 `python -m autoxgb.governance.mcp`, which shares the workspace with
-`autoxgb mcp`. The CLI's `train`, `validate`, `forecast`, `compare` and
-`inventory` commands take `--json`.
+`autoxgb mcp`, and in the shell as
+[`autoxgb experiment`](docs/cli-reference.md#autoxgb-experiment). It takes `--json`,
+as do `train`, `validate`, `forecast`, `compare` and `inventory`.
 [`llms.txt`](llms.txt) gives agents a map of the docs, and
 [docs/ai-native.md](docs/ai-native.md) has the design and the roadmap.
 

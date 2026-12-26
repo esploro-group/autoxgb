@@ -15,7 +15,7 @@ Important notes for agents:
 - [AI-native modelling](https://github.com/esploro-group/autoxgb/blob/main/docs/ai-native.md): the governed loop, Python and MCP usage, error codes, leakage checks and their limits, roadmap
 - [Coding agents](https://github.com/esploro-group/autoxgb/blob/main/docs/agent-harnesses.md): the Claude Code and Codex plugin, its skills, and setup for Cursor and Gemini CLI
 - [MCP server](https://github.com/esploro-group/autoxgb/blob/main/docs/mcp.md): `autoxgb mcp` tools, client configuration, workspace and safety settings
-- [CLI JSON output](https://github.com/esploro-group/autoxgb/blob/main/docs/cli-reference.md#machine-readable-results): `--json` on `train`, `validate`, `forecast`, `compare` and `inventory`
+- [CLI JSON output](https://github.com/esploro-group/autoxgb/blob/main/docs/cli-reference.md#machine-readable-results): `--json` on `train`, `validate`, `forecast`, `compare`, `inventory` and `experiment`
 - [AGENTS.md](https://github.com/esploro-group/autoxgb/blob/main/AGENTS.md): commands, layout and conventions for coding agents working on this repository
 
 ## Docs
