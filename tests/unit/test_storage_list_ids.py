@@ -8,6 +8,9 @@ from autoxgb.storage.local import LocalStorage
 
 def test_list_filters_windows_paths_with_forward_slash_prefix(tmp_path, monkeypatch):
     class WindowsListingPath(PureWindowsPath):
+        def resolve(self):
+            return self
+
         def exists(self):
             return self == PureWindowsPath("store/pipelines")
 
