@@ -7,6 +7,16 @@ from typing import Any, Dict, Optional, Union
 from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS
 
 
+def _format_change(metric: str, change: float, baseline: float) -> str:
+    """Show the magnitude in metric units when relative change is undefined."""
+    if baseline != 0:
+        return f"{abs(change / baseline * 100):.1f}%"
+    if metric == "mape":
+        points = f"{abs(change) * 100:.1f}"
+        return f"{points} percentage point" if points == "1.0" else f"{points} percentage points"
+    return f"{abs(change):.3f}"
+
+
 class LLMNarrativeGenerator:
     """Generate natural language narratives for ML model insights.
 
@@ -243,7 +253,6 @@ class LLMNarrativeGenerator:
             if metric in baseline:
                 baseline_value = baseline[metric]
                 change = value - baseline_value
-                change_pct = (change / baseline_value * 100) if baseline_value != 0 else 0
 
                 # Display MAPE as a percentage; all internal values remain fractions.
                 if metric == "mape":
@@ -266,7 +275,8 @@ class LLMNarrativeGenerator:
                 direction = "improved" if is_improvement else "declined"
                 emoji = "✅" if is_improvement else "⚠️"
 
-                narrative += f"{emoji} **{metric.upper()}** {direction} by {abs(change_pct):.1f}% "
+                amount = _format_change(metric, change, baseline_value)
+                narrative += f"{emoji} **{metric.upper()}** {direction} by {amount} "
                 narrative += f"(from {baseline_display} to {current_display})\n"
 
         return narrative + "\n"
@@ -407,7 +417,6 @@ class LLMNarrativeGenerator:
             if metric in old_metrics:
                 old_value = old_metrics[metric]
                 change = new_value - old_value
-                change_pct = (change / old_value * 100) if old_value != 0 else 0
 
                 if metric == "mape":
                     old_display = f"{old_value:.1%}"
@@ -415,7 +424,8 @@ class LLMNarrativeGenerator:
                 else:
                     old_display = f"{old_value:.3f}"
                     new_display = f"{new_value:.3f}"
-                item = f"**{metric}**: {old_display} → {new_display} ({abs(change_pct):.1f}%)"
+                amount = _format_change(metric, change, old_value)
+                item = f"**{metric}**: {old_display} → {new_display} ({amount})"
 
                 if change == 0:
                     unchanged.append(item)

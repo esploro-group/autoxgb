@@ -34,7 +34,27 @@ def test_comparison_treats_unchanged_as_unchanged_and_lower_log_loss_as_improved
         context={"baseline_metrics": {"accuracy": 0.90, "log_loss": 0.50}},
     )
     assert "**ACCURACY** remained unchanged" in summary
-    assert "**LOG_LOSS** improved" in summary
+    assert "**LOG_LOSS** improved by 20.0%" in summary
+
+
+def test_comparison_reports_absolute_changes_from_zero(generator):
+    summary = generator.generate_performance_summary(
+        metrics={"r2_score": 0.25, "mae": 0.4, "mape": 0.12, "rmse": 0.0},
+        task_type="regression",
+        context={"baseline_metrics": {"r2_score": 0.0, "mae": 0.0, "mape": 0.0, "rmse": 0.0}},
+    )
+    assert "**R2_SCORE** improved by 0.250 (from 0.000 to 0.250)" in summary
+    assert "**MAE** declined by 0.400 (from 0.000 to 0.400)" in summary
+    assert "**MAPE** declined by 12.0 percentage points (from 0.0% to 12.0%)" in summary
+    assert "**RMSE** remained unchanged" in summary
+
+
+def test_retraining_reports_change_magnitude_from_zero(generator):
+    summary = generator.generate_retraining_summary(
+        "drift", {"r2_score": 0.0}, {"r2_score": -0.25}, 12.0
+    )
+    assert "#### ⚠️ Declines" in summary
+    assert "**r2_score**: 0.000 → -0.250 (0.250)" in summary
 
 
 def test_generator_initialization(generator):
