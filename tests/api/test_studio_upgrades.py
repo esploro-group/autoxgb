@@ -123,6 +123,17 @@ def test_backup_requires_a_database(tmp_path):
     assert not (tmp_path / "autoxgb.db").exists()
 
 
+def test_backup_refuses_an_existing_archive(tmp_path):
+    source = tmp_path / "source"
+    create_app(str(source))
+    archive = tmp_path / "existing.tar.gz"
+    archive.write_bytes(b"old")
+    result = runner.invoke(app, ["backup", "--data-dir", str(source), "--out", str(archive)])
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert archive.read_bytes() == b"old"
+
+
 def test_invalid_restore_leaves_no_partial_directory(tmp_path):
     archive = tmp_path / "incomplete.tar.gz"
     archive.write_bytes(b"incomplete")
