@@ -372,6 +372,9 @@ class PerformanceMonitor:
         # Simple linear regression
         x = np.arange(len(values))
         slope, _ = np.polyfit(x, values, 1)
+        scale = max(1.0, max(abs(float(v)) for v in values))
+        if np.isclose(slope, 0.0, atol=1e-12 * scale):
+            return 0.0
 
         return float(-slope if metric_name in LOWER_IS_BETTER_METRICS else slope)
 
@@ -452,7 +455,12 @@ class PerformanceMonitor:
             for metric in self.baseline_metrics.keys():
                 trend = self.calculate_trend(metric, window=5)
                 if trend is not None:
-                    direction = "📈 Improving" if trend > 0 else "📉 Degrading"
+                    if trend > 0:
+                        direction = "📈 Improving"
+                    elif trend < 0:
+                        direction = "📉 Degrading"
+                    else:
+                        direction = "➡️ Stable"
                     sections.append(f"- **{metric}:** {direction} (slope: {trend:.6f})")
         else:
             sections.append("Not enough data for trend analysis (need at least 5 periods)\n")

@@ -327,3 +327,25 @@ def test_r2_score_baseline_is_checked_for_regression():
     assert monitor.is_degraded() is True
     degraded = monitor.performance_history[-1]["degraded_metrics"]
     assert [entry["metric"] for entry in degraded] == ["r2_score"]
+
+
+def test_calculate_trend_is_zero_for_constant_metric():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    y_pred = y_true + 0.5
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    assert monitor.calculate_trend("mae") == 0.0
+
+
+def test_report_marks_flat_trend_as_stable():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    y_pred = y_true + 0.5
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    report = monitor.generate_report()
+
+    assert "- **mae:** ➡️ Stable (slope: 0.000000)" in report
