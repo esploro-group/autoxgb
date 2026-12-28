@@ -254,7 +254,9 @@ def check_leakage(
         frame: The rows you plan to fit on, including the target.
         target: The label column.
         time_column: The row's as-of time. Date comparisons assume naive timestamps
-            in both the time column and feature columns are in UTC.
+            in both the time column and feature columns are in UTC. Numeric
+            (non-boolean) time columns skip ``future_dated_column`` date
+            comparisons, while ``time_proxy`` still runs on their numeric order.
         id_columns: Columns you have already declared as identifiers (for example
             an entity column). They are skipped, not reported.
         proxy_error: Single-column AUC (binary target) or absolute Spearman
@@ -313,7 +315,16 @@ def check_leakage(
     def add(code: str, severity: Severity, column: Any, message: str, action: str, **ev: Any):
         findings.append(LeakageFinding(code, severity, str(column), message, action, ev))
 
-    times = _parse_utc(frame[time_column]) if time_column is not None else None
+    times: pd.Series | None = None
+    numeric_times: pd.Series | None = None
+    if time_column is not None:
+        time_series = frame[time_column]
+        if pd.api.types.is_numeric_dtype(time_series) and not pd.api.types.is_bool_dtype(
+            time_series
+        ):
+            numeric_times = time_series.astype(float)
+        else:
+            times = _parse_utc(time_series)
 
     target_tokens = _tokens(str(target))
     for col in features:
@@ -431,7 +442,7 @@ def check_leakage(
                         "decision time",
                         share_after_time_column=round(later, 4),
                     )
-        elif times is None and dates is not None:
+        elif time_column is None and dates is not None:
             add(
                 "missing_time_column",
                 "warning",
@@ -441,22 +452,21 @@ def check_leakage(
                 f"Pass time_column={name!r} if rows are time-ordered",
             )
         if (
-            times is not None
+            (times is not None or numeric_times is not None)
             and dates is None
             and pd.api.types.is_numeric_dtype(x)
             and not pd.api.types.is_bool_dtype(x)
             and x.nunique() > 20
         ):
-            keep = x.notna() & times.notna()
+            if numeric_times is not None:
+                keep = x.notna() & numeric_times.notna()
+                ref_vals = numeric_times[keep]
+            else:
+                assert times is not None
+                keep = x.notna() & times.notna()
+                ref_vals = pd.Series(times[keep].astype("int64"), index=x[keep].index).astype(float)
             if keep.sum() >= 20:
-                rho = (
-                    x[keep]
-                    .astype(float)
-                    .corr(
-                        pd.Series(times[keep].astype("int64"), index=x[keep].index).astype(float),
-                        method="spearman",
-                    )
-                )
+                rho = x[keep].astype(float).corr(ref_vals, method="spearman")
                 if not np.isnan(rho) and abs(rho) >= 0.99:
                     add(
                         "time_proxy",

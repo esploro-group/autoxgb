@@ -366,6 +366,42 @@ def test_outcome_name_needs_all_of_the_targets_words():
     assert {"is_default_flag", "chargeoff_amount"} <= warned
 
 
+def test_numeric_time_column_does_not_flag_dates_as_future():
+    rng = np.random.default_rng(14)
+    n = 100
+    df = pd.DataFrame(
+        {
+            "year": rng.integers(2015, 2021, n),
+            "approval_date": ["2014-01-01"] * n,
+            "default": rng.integers(0, 2, n),
+        }
+    )
+
+    report = check_leakage(df, "default", time_column="year")
+    codes = {(f.column, f.code) for f in report.findings}
+
+    assert ("approval_date", "future_dated_column") not in codes
+    assert ("approval_date", "missing_time_column") not in codes
+
+
+def test_numeric_time_column_still_flags_time_proxy():
+    rng = np.random.default_rng(15)
+    n = 100
+    years = np.arange(2000, 2000 + n)
+    df = pd.DataFrame(
+        {
+            "year": years,
+            "cumulative_volume": years * 10.0,
+            "default": rng.integers(0, 2, n),
+        }
+    )
+
+    report = check_leakage(df, "default", time_column="year")
+    codes = {(f.column, f.code) for f in report.findings}
+
+    assert ("cumulative_volume", "time_proxy") in codes
+
+
 def test_check_leakage_clean_data_passes():
     df = credit_frame().drop(columns=LEAKS)
     report = check_leakage(df, "default", time_column="application_date")
