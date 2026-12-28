@@ -353,10 +353,10 @@ class PerformanceMonitor:
             or any metric value in the window is missing, non-numeric or non-finite.
 
         Raises:
-            ValueError: If window is less than 2.
+            ValueError: If ``window`` is not an integer >= 2.
         """
-        if window < 2:
-            raise ValueError("window must be at least 2")
+        if isinstance(window, bool) or not isinstance(window, Integral) or window < 2:
+            raise ValueError(f"window must be an integer >= 2, got {window!r}")
 
         if len(self.performance_history) < window:
             return None
