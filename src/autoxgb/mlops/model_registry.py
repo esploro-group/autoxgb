@@ -248,14 +248,18 @@ class ModelRegistry:
         """List all model versions.
 
         Args:
-            stage: Filter by stage (optional)
+            stage: Filter by stage ("development", "staging", "production") (optional)
 
         Returns:
             DataFrame with version information
+
+        Raises:
+            ValueError: If ``stage`` is provided and is not one of the allowed stages.
         """
         versions = self.metadata["versions"]
 
-        if stage:
+        if stage is not None:
+            _validate_stage(stage)
             versions = [v for v in versions if v["stage"] == stage]
 
         if not versions:
