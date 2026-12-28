@@ -34,7 +34,7 @@ class RetrainingWorkflow:
         retraining_strategy: Strategy for retraining ("drift", "performance", "schedule", "combined")
         drift_threshold: Drift score threshold to trigger retraining (default: 0.3)
         performance_threshold: Minimum relative degradation to trigger retraining (0.1 = 10%).
-            A monitor alert without a percentage (e.g. a zero baseline) still triggers.
+            A zero-baseline degradation or metric-computation error still triggers.
         schedule_days: Days between scheduled runs, a positive integer (default: 30)
         min_retraining_interval_hours: Minimum hours between runs, a non-negative
             integer (default: 24)
@@ -157,15 +157,25 @@ class RetrainingWorkflow:
         # Check performance-based trigger
         if self.retraining_strategy in ["performance", "combined"]:
             if performance_monitor and performance_monitor.is_degraded():
-                alerts = performance_monitor.get_degradation_alerts()
-                if not alerts.empty:
-                    changes = pd.to_numeric(alerts["change_pct"], errors="coerce").dropna().abs()
-                    if (changes > self.performance_threshold * 100).any():
-                        avg_change = changes.mean()
-                        reasons.append(f"Performance degradation detected (avg: {avg_change:.2f}%)")
-                    elif alerts["change_pct"].isna().any():
+                alerts = performance_monitor.performance_history[-1].get("degraded_metrics", [])
+                changes = [
+                    abs(alert["change_pct"])
+                    for alert in alerts
+                    if alert.get("change_pct") is not None
+                ]
+                if any(change > self.performance_threshold * 100 for change in changes):
+                    avg_change = sum(changes) / len(changes)
+                    reasons.append(f"Performance degradation detected (avg: {avg_change:.2f}%)")
+                elif any(
+                    alert.get("baseline") == 0 and alert.get("change_pct") is None
+                    for alert in alerts
+                ):
+                    reasons.append("Performance degradation detected (change_pct: zero baseline)")
+
+                for alert in alerts:
+                    if alert["metric"] == "error":
                         reasons.append(
-                            "Performance degradation detected (change_pct: zero baseline)"
+                            f"Performance metrics could not be computed: {alert['message']}"
                         )
 
         # Check schedule-based trigger
