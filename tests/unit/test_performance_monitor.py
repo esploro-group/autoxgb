@@ -111,7 +111,7 @@ def test_rising_accuracy_uses_only_the_requested_window():
     assert monitor.calculate_trend("accuracy", window=2) == pytest.approx(0.1)
 
 
-@pytest.mark.parametrize("window", [-1, 0, 1])
+@pytest.mark.parametrize("window", [-1, 0, 1, 2.5, "5", True])
 def test_trend_rejects_short_window_even_without_history(window):
     monitor = PerformanceMonitor(task_type="regression")
 
