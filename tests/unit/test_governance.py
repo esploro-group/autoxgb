@@ -366,6 +366,42 @@ def test_outcome_name_needs_all_of_the_targets_words():
     assert {"is_default_flag", "chargeoff_amount"} <= warned
 
 
+def test_outcome_name_matches_split_charge_off():
+    rng = np.random.default_rng(12)
+    n = 200
+    df = pd.DataFrame(
+        {
+            "charge_off_amount": rng.uniform(0, 1000, n),
+            "ChargeOffAmount": rng.uniform(0, 1000, n),
+            "write_off_flag": rng.integers(0, 2, n),
+            "chargeoff_amt": rng.uniform(0, 1000, n),
+            "default": rng.integers(0, 2, n),
+        }
+    )
+
+    report = check_leakage(df, "default")
+    warned = {f.column for f in report.findings if f.code == "outcome_name"}
+
+    assert {"charge_off_amount", "ChargeOffAmount", "write_off_flag", "chargeoff_amt"} <= warned
+
+
+def test_outcome_name_ignores_unrelated_off():
+    rng = np.random.default_rng(13)
+    n = 200
+    df = pd.DataFrame(
+        {
+            "payoff_ratio": rng.uniform(0, 1, n),
+            "off_hours": rng.integers(0, 24, n),
+            "default": rng.integers(0, 2, n),
+        }
+    )
+
+    report = check_leakage(df, "default")
+    warned = {f.column for f in report.findings if f.code == "outcome_name"}
+
+    assert warned == set()
+
+
 def test_check_leakage_clean_data_passes():
     df = credit_frame().drop(columns=LEAKS)
     report = check_leakage(df, "default", time_column="application_date")

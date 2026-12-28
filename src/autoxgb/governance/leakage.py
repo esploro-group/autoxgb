@@ -216,9 +216,13 @@ def _single_column_auc(x: pd.Series, y: pd.Series) -> float | None:
     return max(auc, 1.0 - auc)
 
 
-def _tokens(name: str) -> set[str]:
+def _token_list(name: str) -> list[str]:
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    return {t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t}
+    return [t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t]
+
+
+def _tokens(name: str) -> set[str]:
+    return set(_token_list(name))
 
 
 def validate_availability(availability: dict[str, str]) -> None:
@@ -504,11 +508,13 @@ def check_leakage(
                 )
 
         # --- names that describe outcomes
-        tokens = _tokens(name)
+        ordered_tokens = _token_list(name)
+        tokens = set(ordered_tokens)
+        paired = {a + b for a, b in zip(ordered_tokens, ordered_tokens[1:], strict=False)}
         # The target's own name counts only when all of its words appear:
         # sharing one word (is_employed vs target is_default) is not a hit.
         target_hit = target_tokens if target_tokens and target_tokens <= tokens else set()
-        hits = sorted((tokens & _OUTCOME_WORDS) | target_hit)
+        hits = sorted(((tokens | paired) & _OUTCOME_WORDS) | target_hit)
         if hits:
             add(
                 "outcome_name",
