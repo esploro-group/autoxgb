@@ -87,7 +87,7 @@ def list_experiments(
                 entries = ledger.entries()
                 counts = ledger.counts(entries)
                 ledger_intact = bool(entries) and not ledger.verify(entries)
-            except (json.JSONDecodeError, KeyError, OSError):
+            except (ValueError, TypeError, KeyError, OSError):
                 entries = []
                 counts = {}
                 ledger_intact = False
