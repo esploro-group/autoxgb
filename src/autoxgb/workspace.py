@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from autoxgb import __version__
+from autoxgb.templates.markets import MARKET_TEMPLATE, RESEARCH_NOTICE
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 
 if TYPE_CHECKING:
@@ -209,6 +210,21 @@ class Workspace:
         min_group_size: int = 30,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
+        market = template == MARKET_TEMPLATE
+        if market:
+            if entity_column is not None:
+                raise WorkspaceError("entity_column would exclude recurring symbols from training")
+            if time_column not in (None, "timestamp"):
+                raise WorkspaceError("Market returns require time_column='timestamp'")
+            time_column, split_by, cv = "timestamp", "period", "purged_kfold"
+            if isinstance(label_horizon, bool) or label_horizon < 0:
+                raise WorkspaceError("Expected a positive market label horizon")
+            label_horizon = label_horizon or 1
+            if isinstance(embargo, bool) or embargo < 0:
+                raise WorkspaceError("Expected a non-negative embargo")
+            embargo = max(embargo, label_horizon)
+            if task == "auto":
+                task = "classification"
         df = self.load_data(data_path)
         if target not in df.columns:
             raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
@@ -223,8 +239,11 @@ class Workspace:
             time_column=time_column,
             entity_column=entity_column,
         )
+        if market:
+            df = _get_template(MARKET_TEMPLATE).prepare(df, target, task)
         X = df.drop(columns=[target])
-        y = df[target]
+        returns = df[target] if market else None
+        y = (df[target] > 0).astype(int) if market and task == "classification" else df[target]
 
         if entity_column is not None and entity_column not in X.columns:
             raise WorkspaceError(f"Entity column {entity_column!r} not found")
@@ -274,6 +293,7 @@ class Workspace:
             min_group_size=min_group_size,
             alert_budget=alert_budget,
             model_card_intervals=True,
+            market_returns=returns,
         )
         duration = time.time() - started
 
@@ -750,6 +770,8 @@ class Workspace:
             )
         card.add_preprocessing_steps(steps)
         card.add_hyperparameters(meta.get("best_params") or {})
+        if meta.get("template") == MARKET_TEMPLATE:
+            intended_use = [RESEARCH_NOTICE, *(intended_use or [])]
         card.add_intended_use(
             intended_use
             or [
