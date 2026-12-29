@@ -283,14 +283,16 @@ class SuggestionsEngine:
 
         if len(numeric_cols) > 1:
             corr_matrix = df[numeric_cols].corr().abs()
+            correlations = corr_matrix.to_numpy(dtype=float)
 
             # Find pairs with correlation > 0.9
             high_corr = []
             for i in range(len(corr_matrix.columns)):
                 for j in range(i + 1, len(corr_matrix.columns)):
-                    if corr_matrix.iloc[i, j] > 0.9:  # type: ignore[operator]  # pandas-stubs: iloc scalar is a broad union
+                    correlation = float(correlations[i, j])
+                    if correlation > 0.9:
                         high_corr.append(
-                            (corr_matrix.columns[i], corr_matrix.columns[j], corr_matrix.iloc[i, j])
+                            (corr_matrix.columns[i], corr_matrix.columns[j], correlation)
                         )
 
             if high_corr:

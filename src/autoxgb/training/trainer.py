@@ -5,7 +5,7 @@ import pickle
 import warnings
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union, cast
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import numpy as np
 import optuna
@@ -225,7 +225,7 @@ class AutoXGBTrainer:
     @staticmethod
     def _detect_task(y: Union[pd.Series, np.ndarray], metric: str | None = None) -> str:
         """Auto-detect task type from target variable."""
-        y_vals = cast(np.ndarray, y.values) if isinstance(y, pd.Series) else np.asarray(y)
+        y_vals = np.asarray(y)
         # Small samples of integer prices can look like class labels.
         if y_vals.dtype.kind in "iuf" and metric in (*_VALID_METRICS["regression"], "r2"):
             return "regression"
@@ -775,7 +775,7 @@ class AutoXGBTrainer:
                     # Refit from scratch on the full outer training window.
                     model = self._make_model(task, fold_params, n_classes)
                     model.fit(Xtr, ytr, verbose=False)
-                    score = self._score(task, self._evaluate(task, model, Xte, yte.values))
+                    score = self._score(task, self._evaluate(task, model, Xte, np.asarray(yte)))
                     if not np.isfinite(score):
                         continue
                     scores.append(score)
@@ -794,7 +794,7 @@ class AutoXGBTrainer:
             Xtr, ytr, Xte, yte = tune_data
             model = self._make_model(task, params, n_classes)
             model.fit(Xtr, ytr, verbose=False)
-            return self._score(task, self._evaluate(task, model, Xte, yte.values))
+            return self._score(task, self._evaluate(task, model, Xte, np.asarray(yte)))
 
         callbacks = []
         if progress_callback is not None:
@@ -877,7 +877,7 @@ class AutoXGBTrainer:
                     fold_params = {**fold_params, "n_estimators": trees}
                 model = self._make_model(task, fold_params, n_classes)
                 model.fit(Xtr, ytr, verbose=False)
-                m = self._evaluate(task, model, Xte, yte.values)
+                m = self._evaluate(task, model, Xte, np.asarray(yte))
                 # Score a slice the fold model has never fitted.
                 last_for_budget = alert_budget is not None and i == len(fold_data) - 1
                 if self.calibration is not None or last_for_budget:
@@ -944,13 +944,15 @@ class AutoXGBTrainer:
                 task,
                 self.model,
                 X_val_encoded,
-                y_val.values,
+                np.asarray(y_val),
                 model_card_intervals=model_card_intervals,
                 periods=periods,
                 unavailable_reason=reason,
             )
         else:
-            self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
+            self.training_metrics = self._evaluate(
+                task, self.model, X_val_encoded, np.asarray(y_val)
+            )
         self.holdout_features_ = X_val
 
         if evaluation_only is not None:

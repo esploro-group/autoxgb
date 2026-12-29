@@ -14,6 +14,7 @@ from autoxgb.validation.comparison import (
     _common_counts,
     _metrics,
     _paired_intervals,
+    _times,
     compare_models,
 )
 from autoxgb.workspace import Workspace
@@ -94,6 +95,16 @@ def comparison(tmp_path_factory):
     holdout = folder / "holdout.csv"
     data.iloc[240:].sample(frac=1, random_state=19).to_csv(holdout, index=False)
     return ws, *models, holdout
+
+
+def test_times_accepts_consistent_non_iso_dates():
+    times = _times(
+        pd.DataFrame({"when": ["01/02/2021", "01/03/2021"]}),
+        "when",
+        numeric=False,
+    )
+    expected = np.array(["2021-01-02", "2021-01-03"], dtype="datetime64[ns]")
+    np.testing.assert_array_equal(times, expected)
 
 
 def test_compare_workspace_and_cli(comparison, monkeypatch):

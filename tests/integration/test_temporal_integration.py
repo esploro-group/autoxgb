@@ -139,7 +139,7 @@ class TestTemporalIntegration:
     def test_hourly_frequency(self):
         """Test forecasting with hourly frequency."""
         # Generate hourly data (one week)
-        dates = pd.date_range(start="2023-01-01", periods=168, freq="H")
+        dates = pd.date_range(start="2023-01-01", periods=168, freq="h")
 
         # Daily pattern
         hour_of_day = dates.hour

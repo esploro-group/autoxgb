@@ -948,8 +948,21 @@ def _looks_like_time(series: pd.Series, name: str) -> bool:
     sample = series.dropna().astype(str).head(20)
     if sample.empty:
         return False
-    parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
+    parsed = _parse_mixed_datetimes(sample)
     return bool(parsed.notna().mean() > 0.8)
+
+
+def _parse_mixed_datetimes(values: pd.Series) -> pd.Series:
+    """Parse mixed date formats, normalising only values with mixed timezones."""
+    try:
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed")
+    except ValueError as error:
+        if "Mixed timezones detected" not in str(error):
+            raise
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
+    if not pd.api.types.is_datetime64_any_dtype(parsed):
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
+    return parsed
 
 
 def _time_column_stats(series: pd.Series) -> dict[str, Any]:
@@ -976,17 +989,21 @@ def _time_column_stats(series: pd.Series) -> dict[str, Any]:
             r"[+-][0-9]{2}(?::?[0-9]{2})?(?![0-9]))?"
         )
         date_part = text.str.replace(clock, "", regex=True)
-        compact = date_part.str.contains(r"(?<![0-9])[0-9]{8}(?![0-9])", na=False)
-        has_year = compact | date_part.str.contains(r"(?<![0-9])[0-9]{4}(?![0-9])", na=False)
+        compact = date_part.str.contains(r"(?<![0-9])[0-9]{8}(?![0-9])", na=False).to_numpy(
+            dtype=bool
+        )
+        has_year = compact | date_part.str.contains(
+            r"(?<![0-9])[0-9]{4}(?![0-9])", na=False
+        ).to_numpy(dtype=bool)
+        numbers = (
+            date_part.str.count(r"(?<![0-9])[0-9]{1,2}(?![0-9])").fillna(0).to_numpy(dtype=np.int64)
+        )
+        named_month = date_part.str.contains(rf"(?i)\b{month}\b", na=False).to_numpy(dtype=bool)
         # A clock plus a year or year-month can still make pandas use today's day.
-        numbers = date_part.str.count(r"(?<![0-9])[0-9]{1,2}(?![0-9])")
-        named_month = date_part.str.contains(rf"(?i)\b{month}\b", na=False)
-        complete = compact | numbers.ge(2) | (named_month & numbers.ge(1))
-        text = text.where(has_year & (date_part.eq(text) | complete))
-        parsed = pd.to_datetime(text, format="mixed", errors="coerce")
-        if not pd.api.types.is_datetime64_any_dtype(parsed):
-            # Mixed offsets cannot be ordered together with naive timestamps.
-            parsed = pd.to_datetime(text, format="mixed", errors="coerce", utc=True)
+        complete = compact | (numbers >= 2) | (named_month & (numbers >= 1))
+        same_text = date_part.eq(text).fillna(False).to_numpy(dtype=bool)
+        text = text.where(has_year & (same_text | complete))
+        parsed = _parse_mixed_datetimes(text)
 
     valid = parsed.dropna().sort_values()
     stats: dict[str, Any] = dict.fromkeys(("min", "max", "p75", "p80"))

@@ -48,7 +48,14 @@ def _times(frame: pd.DataFrame, column: str, numeric: bool) -> np.ndarray:
     else:
         if pd.api.types.is_numeric_dtype(values):
             raise ValueError("Expected dates, not numeric timestamps")
-        times = pd.to_datetime(values, utc=True, errors="raise").to_numpy(dtype="datetime64[ns]")
+        try:
+            parsed = pd.to_datetime(values, utc=True, errors="raise")
+        except ValueError as original_error:
+            try:
+                parsed = pd.to_datetime(values, format="ISO8601", utc=True, errors="raise")
+            except ValueError:
+                raise original_error from None
+        times = parsed.to_numpy(dtype="datetime64[ns]")
     if not np.isfinite(times).all():
         raise ValueError("Expected finite comparison times")
     return times

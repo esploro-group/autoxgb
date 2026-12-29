@@ -310,11 +310,11 @@ class TestTemporalForecaster:
 
     def test_different_frequencies(self):
         """Test with different data frequencies."""
-        for freq, periods in [("D", 100), ("H", 168), ("W", 52)]:
+        for freq, pandas_freq, periods in [("D", "D", 100), ("H", "h", 168), ("W", "W", 52)]:
             n = periods
             df = pd.DataFrame(
                 {
-                    "date": pd.date_range("2024-01-01", periods=n, freq=freq),
+                    "date": pd.date_range("2024-01-01", periods=n, freq=pandas_freq),
                     "value": 100 + np.random.randn(n) * 10,
                 }
             )

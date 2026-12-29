@@ -294,7 +294,7 @@ class SeasonalityDetector:
             raise ValueError(f"Unknown frequency {frequency!r}") from error
 
         # "W-SUN" -> "W", "QE-DEC" -> "QE"; then "ME"/"MS" -> "M", "QE"/"QS" -> "Q".
-        kind = offset.name.split("-")[0]
+        kind = offset.rule_code.split("-")[0]
         if kind in ("ME", "MS", "QE", "QS"):
             kind = kind[0]
         if kind not in periods_map:

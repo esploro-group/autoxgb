@@ -38,7 +38,7 @@ def hourly_timeseries():
     """Create hourly time-series data."""
     np.random.seed(42)
     n = 168  # One week of hourly data
-    dates = pd.date_range("2024-01-01", periods=n, freq="H")
+    dates = pd.date_range("2024-01-01", periods=n, freq="h")
     df = pd.DataFrame({"datetime": dates, "metric": 50 + np.random.randn(n) * 10})
     return df
 
