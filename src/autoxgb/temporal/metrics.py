@@ -35,15 +35,20 @@ def _as_pair(y_true: MetricInput, y_pred: MetricInput) -> Tuple[np.ndarray, np.n
     return true_array, pred_array
 
 
-def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Return actual and lagged finite values for the seasonal naive forecast."""
+def _validate_seasonal_period(seasonal_period: int) -> int:
+    """Validate and convert ``seasonal_period`` to an integer >= 1."""
     if (
         isinstance(seasonal_period, bool)
         or not isinstance(seasonal_period, (int, np.integer))
         or seasonal_period < 1
     ):
         raise ValueError("seasonal_period must be an integer >= 1")
-    period = int(seasonal_period)
+    return int(seasonal_period)
+
+
+def _seasonal_pair(y_train: MetricInput, seasonal_period: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Return actual and lagged finite values for the seasonal naive forecast."""
+    period = _validate_seasonal_period(seasonal_period)
     train = _as_array(y_train, "y_train")
     if len(train) <= period:
         raise ValueError(
