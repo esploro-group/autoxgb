@@ -349,3 +349,38 @@ def test_report_marks_flat_trend_as_stable():
     report = monitor.generate_report()
 
     assert "- **mae:** ➡️ Stable (slope: 0.000000)" in report
+
+
+def test_report_no_baseline_with_enough_periods_says_so():
+    monitor = PerformanceMonitor("regression")
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    for _ in range(5):
+        monitor.log_performance(y_true, y_true + 0.5)
+
+    report = monitor.generate_report()
+
+    assert "need at least 5 periods" not in report
+    assert "No baseline metrics set, so no trends are shown" in report
+
+
+def test_report_baseline_without_computable_trend_is_not_empty():
+    monitor = PerformanceMonitor("classification", baseline_metrics={"roc_auc": 0.9})
+    y_true = np.array([0, 1, 0, 1])
+    y_pred = np.array([0, 1, 1, 1])
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    report = monitor.generate_report()
+
+    trends = report.split("## Performance Trends")[1].strip()
+    assert trends
+    assert "No trend could be computed for the baseline metrics" in report
+
+
+def test_report_few_periods_with_baseline_still_asks_for_more():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    for _ in range(3):
+        monitor.log_performance(y_true, y_true + 0.5)
+
+    assert "need at least 5 periods" in monitor.generate_report()
