@@ -451,7 +451,12 @@ class PerformanceMonitor:
 
         # Trends
         sections.append("## Performance Trends\n")
-        if len(self.performance_history) >= 5 and self.baseline_metrics:
+        if len(self.performance_history) < 5:
+            sections.append("Not enough data for trend analysis (need at least 5 periods)\n")
+        elif not self.baseline_metrics:
+            sections.append("No baseline metrics set, so no trends are shown\n")
+        else:
+            trend_lines = []
             for metric in self.baseline_metrics.keys():
                 trend = self.calculate_trend(metric, window=5)
                 if trend is not None:
@@ -461,9 +466,11 @@ class PerformanceMonitor:
                         direction = "📉 Degrading"
                     else:
                         direction = "➡️ Stable"
-                    sections.append(f"- **{metric}:** {direction} (slope: {trend:.6f})")
-        else:
-            sections.append("Not enough data for trend analysis (need at least 5 periods)\n")
+                    trend_lines.append(f"- **{metric}:** {direction} (slope: {trend:.6f})")
+            if trend_lines:
+                sections.extend(trend_lines)
+            else:
+                sections.append("No trend could be computed for the baseline metrics\n")
 
         return "\n".join(sections)
 
