@@ -86,7 +86,7 @@ class LLMNarrativeGenerator:
         precision = metrics.get("precision", 0.0)
         recall = metrics.get("recall", 0.0)
         f1 = metrics.get("f1_score", 0.0)
-        auc = metrics.get("roc_auc", metrics.get("auc_roc", 0.0))
+        auc = metrics.get("roc_auc", metrics.get("auc_roc"))
 
         # Determine performance level
         if accuracy >= 0.9:
@@ -133,19 +133,20 @@ class LLMNarrativeGenerator:
 
         narrative += f"The F1-score of {f1:.1%} reflects this balance.\n\n"
 
-        # AUC interpretation
-        if auc >= 0.9:
-            auc_level = "exceptional discrimination ability"
-        elif auc >= 0.8:
-            auc_level = "strong discrimination ability"
-        elif auc >= 0.7:
-            auc_level = "acceptable discrimination ability"
-        else:
-            auc_level = "limited discrimination ability"
+        # AUC interpretation, only when an AUC was actually measured
+        if auc is not None:
+            if auc >= 0.9:
+                auc_level = "exceptional discrimination ability"
+            elif auc >= 0.8:
+                auc_level = "strong discrimination ability"
+            elif auc >= 0.7:
+                auc_level = "acceptable discrimination ability"
+            else:
+                auc_level = "limited discrimination ability"
 
-        narrative += (
-            f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
-        )
+            narrative += (
+                f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
+            )
 
         # Comparison with baseline if available
         if context and "baseline_metrics" in context:
@@ -179,7 +180,7 @@ class LLMNarrativeGenerator:
         # Extract key metrics
         mae = metrics.get("mae", 0.0)
         rmse = metrics.get("rmse", 0.0)
-        r2 = metrics.get("r2_score", 0.0)
+        r2 = metrics.get("r2_score", metrics.get("r2", 0.0))
         mape = metrics.get("mape", 0.0)
         mape_percent = mape * 100
 
