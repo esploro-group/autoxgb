@@ -270,6 +270,36 @@ class TestSeasonalityDetector:
 
         assert result["has_seasonality"] is True
 
+    def test_frequency_does_not_change_detection(self, weekly_seasonal_series):
+        dates = pd.date_range("2024-01-01", periods=len(weekly_seasonal_series), freq="D")
+        detector = SeasonalityDetector()
+        with_dates = detector.detect(weekly_seasonal_series, timestamp=dates)
+        without_dates = detector.detect(weekly_seasonal_series)
+
+        assert "frequency" in with_dates
+        assert with_dates.pop("frequency") == "D"
+        assert "frequency" in without_dates
+        assert without_dates.pop("frequency") is None
+        assert with_dates == without_dates
+
+    def test_frequency_on_constant_series(self):
+        dates = pd.date_range("2024-01-01", periods=10, freq="D")
+        result = SeasonalityDetector().detect(np.ones(10), timestamp=dates)
+        assert result["has_seasonality"] is False
+        assert result.get("frequency") == "D"
+
+    @pytest.mark.parametrize("days", [[1, 2], [1, 2, 4, 7]])
+    def test_frequency_unknown(self, days):
+        dates = pd.to_datetime([f"2024-01-{day:02d}" for day in days])
+        result = SeasonalityDetector().detect(np.ones(len(days)), timestamp=dates)
+        assert "frequency" in result
+        assert result["frequency"] is None
+
+    def test_timestamp_length_checked_before_dropping_missing_values(self):
+        dates = pd.date_range("2024-01-01", periods=3, freq="D")
+        with pytest.raises(ValueError, match="3.*4"):
+            SeasonalityDetector().detect([np.nan, 1, 2, 3], timestamp=dates)
+
     def test_min_max_period_constraints(self):
         """Test min and max period constraints."""
         np.random.seed(42)

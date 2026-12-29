@@ -77,6 +77,7 @@ class TimeSeriesDecomposer:
         # Store last decomposition for reseasonalize
         self._last_seasonal: Optional[pd.Series] = None
         self._last_data_length: Optional[int] = None
+        self._last_period: Optional[int] = None
 
     def decompose(
         self,
@@ -114,6 +115,7 @@ class TimeSeriesDecomposer:
         # Store seasonal component for reseasonalize
         self._last_seasonal = result.seasonal
         self._last_data_length = len(data)
+        self._last_period = period
 
         return {
             "trend": result.trend,
@@ -345,6 +347,7 @@ class TimeSeriesDecomposer:
         """Add back the seasonal component to deseasonalized data.
 
         This uses the seasonal component from the last decompose() call.
+        Rows past the decomposed length continue the last seasonal cycle.
 
         Args:
             data: Deseasonalized time-series data
@@ -369,8 +372,12 @@ class TimeSeriesDecomposer:
         if len(data) < len(seasonal_values):
             seasonal = seasonal_values[: len(data)]
         elif len(data) > len(seasonal_values):
-            n_repeats = int(np.ceil(len(data) / len(seasonal_values)))
-            seasonal = np.tile(seasonal_values, n_repeats)[: len(data)]
+            n = len(seasonal_values)
+            period = self._last_period or n
+            extra = np.arange(len(data) - n)
+            seasonal = np.concatenate(
+                [seasonal_values, seasonal_values[n - period + extra % period]]
+            )
         else:
             seasonal = seasonal_values
 

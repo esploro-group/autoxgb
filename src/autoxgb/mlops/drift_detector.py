@@ -31,7 +31,9 @@ class DriftDetector:
         significance_level: P-value threshold for drift detection (default: 0.05)
         categorical_method: Method for categorical drift ('chi2' or 'psi').
             PSI flags drift above 0.10, the start of the moderate band.
-        numerical_method: Method for numerical drift ('ks' or 'wasserstein')
+        numerical_method: Method for numerical drift ('ks' or 'wasserstein').
+            Wasserstein flags drift above 0.1 baseline standard deviations (raw distance
+            when the baseline has no variation) and reports no p-value.
 
     Note:
         PSI bands follow Siddiqi, *Credit Risk Scorecards* (Wiley, 2006):
@@ -198,7 +200,7 @@ class DriftDetector:
         self,
         baseline: pd.Series,
         new: pd.Series,
-    ) -> Tuple[bool, float, float]:
+    ) -> Tuple[bool, Optional[float], Optional[float]]:
         """Detect drift in numerical features.
 
         Uses Kolmogorov-Smirnov test or Wasserstein distance.
@@ -224,9 +226,7 @@ class DriftDetector:
 
             # Use threshold of 0.1 (10% of std)
             drift_detected = bool(normalized_distance > 0.1)
-            # Create pseudo p-value
-            p_value = 1.0 - min(normalized_distance, 1.0)
-            return drift_detected, float(p_value), float(distance)
+            return drift_detected, None, float(distance)
 
         else:
             raise ValueError(f"Unknown numerical method: {self.numerical_method}")

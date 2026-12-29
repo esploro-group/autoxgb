@@ -61,6 +61,7 @@ def test_numerical_drift_detection(sample_data):
 
     assert "numerical_1" in result["drifted_features"]
     assert result["feature_drift"]["numerical_1"]["drift_detected"]
+    assert isinstance(result["feature_drift"]["numerical_1"]["p_value"], float)
 
 
 def test_categorical_drift_detection(sample_data):
@@ -167,7 +168,20 @@ def test_wasserstein_method(sample_data):
     result = detector.detect_drift(new_data=drifted_data)
 
     assert "numerical_1" in result["feature_drift"]
-    assert result["feature_drift"]["numerical_1"]["method"] == "wasserstein"
+    feature = result["feature_drift"]["numerical_1"]
+    assert feature["method"] == "wasserstein"
+    assert feature["drift_detected"] is True
+    assert feature["p_value"] is None
+    assert isinstance(feature["statistic"], float)
+    assert feature["statistic"] == pytest.approx(
+        stats.wasserstein_distance(sample_data["numerical_1"], drifted_data["numerical_1"])
+    )
+    report = detector.generate_report()
+    assert "P-value" not in report
+    assert "Statistic:" in report
+    unchanged = detector.detect_drift(new_data=sample_data)["feature_drift"]["numerical_1"]
+    assert unchanged["drift_detected"] is False
+    assert unchanged["p_value"] is None
 
 
 def test_psi_method(sample_data):
@@ -333,7 +347,13 @@ def test_prediction_drift_reports_wasserstein_for_continuous_predictions(sample_
     ]
 
     assert prediction["method"] == "wasserstein"
+    assert prediction["drift_detected"] is True
+    assert prediction["p_value"] is None
+    assert isinstance(prediction["statistic"], float)
     assert prediction["statistic"] >= 0
+    section = detector.generate_report().split("### Prediction Drift", 1)[1]
+    assert "P-value" not in section
+    assert "Statistic:" in section
 
 
 def test_drift_history(sample_data):

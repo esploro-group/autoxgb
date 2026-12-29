@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.linear_model import LinearRegression
 
+from autoxgb.temporal.metrics import TemporalMetrics
 from autoxgb.temporal.validation import WalkForwardValidator
 
 
@@ -507,6 +508,56 @@ class TestWalkForwardValidator:
         # Should produce valid results
         assert results["n_folds"] > 0
         assert "mae" in results["overall_metrics"]
+
+    def test_seasonal_period(self):
+        """Only the scaled metrics change when using a weekly naive forecast."""
+        t = np.arange(56, dtype=float)
+        data = pd.DataFrame({"x": t, "y": (t % 7) ** 2 + 0.1 * t})
+        validator = WalkForwardValidator(initial_train_size=28, horizon=7, step_size=7)
+        default = validator.validate(data, "y", LinearRegression())["fold_metrics"]
+        for period in (None, 1):
+            result = validator.validate(data, "y", LinearRegression(), seasonal_period=period)
+            pd.testing.assert_frame_equal(default, result["fold_metrics"], check_exact=True)
+
+        weekly = validator.validate(data, "y", LinearRegression(), seasonal_period=np.int64(7))
+        folds = weekly["fold_metrics"]
+        scaled = ["mase", "rmsse"]
+        pd.testing.assert_frame_equal(default.drop(columns=scaled), folds.drop(columns=scaled))
+        for metric in scaled:
+            assert not np.allclose(default[metric], folds[metric])
+            scores = validator.cross_val_score(
+                data, "y", LinearRegression(), scoring=metric, seasonal_period=7
+            )
+            np.testing.assert_allclose(scores, folds[metric])
+
+        for i, (train, test) in enumerate(validator.split(data)):
+            assert train[-1] < test[0]
+            y_train, y_test = data.y.iloc[train], data.y.iloc[test]
+            pred = (
+                LinearRegression()
+                .fit(data.iloc[train][["x"]], y_train)
+                .predict(data.iloc[test][["x"]])
+            )
+            for metric in scaled:
+                score = getattr(TemporalMetrics, metric)
+                assert folds.loc[i, metric] == pytest.approx(score(y_test, pred, y_train, 7))
+                assert default.loc[i, metric] == pytest.approx(score(y_test, pred, y_train))
+
+    @pytest.mark.parametrize("period", [0, -1, 2.5, True, False, np.bool_(True), "7", 20, 21])
+    def test_invalid_seasonal_period_never_fits(self, period):
+        class CountingModel(LinearRegression):
+            fits = 0
+
+            def fit(self, X, y):
+                CountingModel.fits += 1
+                return super().fit(X, y)
+
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        for method in (validator.validate, validator.cross_val_score):
+            with pytest.raises(ValueError, match="seasonal_period"):
+                method(data, "y", CountingModel(), seasonal_period=period)
+        assert CountingModel.fits == 0
 
 
 def most_common_value(lst):

@@ -355,11 +355,26 @@ class TestTimeSeriesDecomposer:
         assert len(result) == future_len
         pd.testing.assert_index_equal(result.index, future.index)
         assert not result.isna().any()
-        repeated = np.tile(seasonal, 2)[:future_len]
+        repeated = np.concatenate(
+            [seasonal, np.tile(seasonal[-7:], 2)[: future_len - len(seasonal)]]
+        )
         expected = (
             future.to_numpy() + repeated if model == "additive" else future.to_numpy() * repeated
         )
         np.testing.assert_allclose(result.to_numpy(), expected)
+
+    @pytest.mark.parametrize("model", ["additive", "multiplicative"])
+    def test_reseasonalize_longer_input_continues_last_cycle_in_phase(self, model):
+        t = np.arange(30)
+        pattern = np.array([10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0])
+        values = 100 + t + pattern[t % 7]
+        decomposer = TimeSeriesDecomposer(method="classical", period=7, model=model)
+        components = decomposer.decompose(pd.Series(values))
+        seasonal = components["seasonal"].to_numpy()
+        base = np.zeros(37) if model == "additive" else np.ones(37)
+        result = decomposer.reseasonalize(base)
+        np.testing.assert_allclose(result[:30], seasonal)
+        np.testing.assert_allclose(result[30:], seasonal[23:30])
 
     def test_numpy_array_input(self):
         """Test with numpy array input."""
