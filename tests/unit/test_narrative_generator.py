@@ -101,6 +101,32 @@ def test_classification_performance_summary_accepts_legacy_auc_roc(generator):
     assert "0.000" not in summary
 
 
+def test_regression_summary_reads_r2_key(generator):
+    summary = generator.generate_performance_summary(
+        {"mae": 1.0, "rmse": 1.2, "r2": 0.95}, "regression"
+    )
+    assert "0.950" in summary
+    assert "excellent" in summary
+    assert "0.000" not in summary
+
+
+def test_regression_summary_r2_score_wins_over_r2(generator):
+    summary = generator.generate_performance_summary(
+        {"mae": 1.0, "rmse": 1.2, "r2_score": 0.85, "r2": 0.95}, "regression"
+    )
+    assert "0.850" in summary
+    assert "0.950" not in summary
+
+
+def test_classification_summary_omits_auc_when_not_measured(generator):
+    summary = generator.generate_performance_summary(
+        {"accuracy": 0.93, "precision": 0.92, "recall": 0.91, "f1_score": 0.91},
+        "classification",
+    )
+    assert "AUC-ROC" not in summary
+    assert "0.000" not in summary
+
+
 def test_regression_performance_summary(generator):
     """Test regression performance summary generation."""
     metrics = {"mae": 2.5, "rmse": 3.2, "r2_score": 0.85, "mape": 0.123}
