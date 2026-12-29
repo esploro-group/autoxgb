@@ -28,7 +28,7 @@ class TemporalForecaster:
     Example:
         >>> forecaster = TemporalForecaster(horizon=30, frequency='D')
         >>> forecaster.fit(data, timestamp_col='date', target_col='sales')
-        >>> forecast = forecaster.predict(steps=30, return_intervals=True)
+        >>> forecast = forecaster.predict(return_intervals=True)
     """
 
     def __init__(
@@ -40,6 +40,14 @@ class TemporalForecaster:
         n_estimators: int = 100,
         **xgb_params,
     ):
+        if isinstance(horizon, bool) or not isinstance(horizon, (int, np.integer)) or horizon < 1:
+            raise ValueError(f"horizon must be an integer >= 1, got {horizon!r}")
+        if (
+            isinstance(n_estimators, bool)
+            or not isinstance(n_estimators, (int, np.integer))
+            or n_estimators < 1
+        ):
+            raise ValueError(f"n_estimators must be an integer >= 1, got {n_estimators!r}")
         self.horizon = horizon
         self.frequency = frequency
         self.use_exog = use_exog
@@ -172,7 +180,7 @@ class TemporalForecaster:
 
     def predict(
         self,
-        steps: int,
+        steps: Optional[int] = None,
         last_data: Optional[pd.DataFrame] = None,
         exog_future: Optional[pd.DataFrame] = None,
         return_intervals: bool = False,
@@ -180,7 +188,8 @@ class TemporalForecaster:
         """Generate multi-step forecast using recursive prediction.
 
         Args:
-            steps: Number of steps to forecast
+            steps: Number of steps to forecast (defaults to the forecaster's
+                ``horizon`` when not given)
             last_data: Recent data for generating lags (uses training data if None)
             exog_future: Future values of exogenous variables
             return_intervals: Whether to return prediction intervals
@@ -201,6 +210,8 @@ class TemporalForecaster:
             or self._last_train_data is None
         ):
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if steps is None:
+            steps = self.horizon
         if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
             raise ValueError(f"steps must be an integer >= 1, got {steps!r}")
         if self.use_exog and self.exog_cols_:
@@ -313,7 +324,7 @@ class TemporalForecaster:
 
     def predict_proba(
         self,
-        steps: int,
+        steps: Optional[int] = None,
         last_data: Optional[pd.DataFrame] = None,
         exog_future: Optional[pd.DataFrame] = None,
         n_samples: int = 100,
@@ -321,7 +332,8 @@ class TemporalForecaster:
         """Generate probabilistic forecast via sampling.
 
         Args:
-            steps: Number of steps to forecast
+            steps: Number of steps to forecast (defaults to the forecaster's
+                ``horizon`` when not given)
             last_data: Recent data for generating lags
             exog_future: Future values of exogenous variables
             n_samples: Number of samples to generate
@@ -331,6 +343,8 @@ class TemporalForecaster:
         """
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if steps is None:
+            steps = self.horizon
 
         # Get prediction intervals
         result = self.predict(

@@ -570,7 +570,7 @@ class TestPredictStepsValidation:
 
     @pytest.mark.parametrize(
         "steps",
-        [0, -1, 2.5, True, False, 3.0, np.float64(3.0), "3", None, np.bool_(True)],
+        [0, -1, 2.5, True, False, 3.0, np.float64(3.0), "3", np.bool_(True)],
     )
     def test_predict_rejects_invalid_steps(self, fitted, steps):
         with pytest.raises(ValueError, match="steps must be an integer >= 1"):
@@ -598,3 +598,33 @@ class TestPredictStepsValidation:
         forecaster = TemporalForecaster()
         with pytest.raises(ValueError, match="not fitted"):
             forecaster.predict(-1)
+
+
+class TestHorizonDefaultSteps:
+    """``horizon`` is the default forecast length and is validated (#657)."""
+
+    @pytest.fixture
+    def fitted(self, simple_timeseries):
+        forecaster = TemporalForecaster(horizon=7, n_estimators=20)
+        forecaster.fit(simple_timeseries, timestamp_col="date", target_col="sales")
+        return forecaster
+
+    def test_predict_defaults_to_horizon(self, fitted):
+        assert len(fitted.predict()) == 7
+
+    def test_predict_explicit_steps_still_wins(self, fitted):
+        assert len(fitted.predict(steps=3)) == 3
+
+    def test_predict_proba_defaults_to_horizon(self, fitted):
+        samples = fitted.predict_proba(n_samples=5)
+        assert samples.shape == (5, 7)
+
+    @pytest.mark.parametrize("horizon", [0, -1, 2.5, True])
+    def test_constructor_rejects_invalid_horizon(self, horizon):
+        with pytest.raises(ValueError, match="horizon must be an integer >= 1"):
+            TemporalForecaster(horizon=horizon)
+
+    @pytest.mark.parametrize("n_estimators", [0, -1, 2.5, True])
+    def test_constructor_rejects_invalid_n_estimators(self, n_estimators):
+        with pytest.raises(ValueError, match="n_estimators must be an integer >= 1"):
+            TemporalForecaster(n_estimators=n_estimators)
