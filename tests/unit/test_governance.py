@@ -92,6 +92,7 @@ def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
     ledger.append("fit", fit=0)
     ledger.append("fit", fit=1)
     with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n")
         fh.write('{"format": 1, "seq": 3, "ev')
 
     problems = ledger.verify()
@@ -99,7 +100,7 @@ def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
     with pytest.raises(ValueError) as err:
         ledger.entries()
     assert str(path) in str(err.value)
-    assert "line 3" in str(err.value)
+    assert "entry 3" in str(err.value)
     assert "not valid JSON" in str(err.value)
 
 
@@ -113,7 +114,7 @@ def test_ledger_entries_rejects_non_object_lines(tmp_path: Path):
     with pytest.raises(ValueError) as err:
         ledger.entries()
     assert str(path) in str(err.value)
-    assert "line 2" in str(err.value)
+    assert "entry 2" in str(err.value)
     assert "not a JSON object" in str(err.value)
 
 

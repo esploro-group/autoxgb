@@ -130,9 +130,9 @@ class ExperimentLedger:
                 try:
                     parsed = json.loads(line)
                 except json.JSONDecodeError as exc:
-                    raise ValueError(f"{self.path}: line {entry_no}: not valid JSON") from exc
+                    raise ValueError(f"{self.path}: entry {entry_no}: not valid JSON") from exc
                 if not isinstance(parsed, dict):
-                    raise ValueError(f"{self.path}: line {entry_no}: not a JSON object")
+                    raise ValueError(f"{self.path}: entry {entry_no}: not a JSON object")
                 out.append(parsed)
         if event is not None:
             out = [e for e in out if e.get("event") == event]
