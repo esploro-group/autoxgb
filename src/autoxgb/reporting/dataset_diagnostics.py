@@ -107,7 +107,9 @@ class DatasetDiagnostics:
         categorical_cols = self.data.select_dtypes(
             include=["object", "category", "string"]
         ).columns.tolist()
-        datetime_cols = self.data.select_dtypes(include=["datetime64"]).columns.tolist()
+        datetime_cols = self.data.select_dtypes(
+            include=["datetime64", "datetimetz"]
+        ).columns.tolist()
 
         return {
             "type_distribution": {str(k): int(v) for k, v in type_counts.items()},

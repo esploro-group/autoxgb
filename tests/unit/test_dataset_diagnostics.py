@@ -86,6 +86,14 @@ def test_analyze_data_types(sample_data):
     assert "categorical_columns" in types
 
 
+@pytest.mark.parametrize("tz", [None, "UTC"])
+def test_datetime_detection(tz):
+    df = pd.DataFrame({"Login": pd.date_range("2024-01-01", periods=3, tz=tz)})
+    diagnostics = DatasetDiagnostics(df)
+    report = diagnostics.analyze()
+    assert report["data_types"]["n_datetime"] == 1
+
+
 def test_analyze_numerical_features(sample_data):
     """Test numerical features analysis."""
     diagnostics = DatasetDiagnostics(sample_data)
