@@ -34,3 +34,39 @@ class TestRetailTemplate:
         assert result["value_segment"].notna().all()
         assert result.loc[1, "recency_segment"] == "very_recent"
         assert result.loc[1, "value_segment"] == "low"
+
+    def test_get_template_info_returns_independent_lists(self) -> None:
+        """Editing template information does not change the template."""
+        template = RetailTemplate()
+
+        required = template.required_features.copy()
+        optional = template.optional_features.copy()
+        metrics = template.evaluation_metrics.copy()
+        sensitive = template.sensitive_columns.copy()
+
+        info = template.get_template_info()
+
+        info["required_features"].append("account_note")
+        info["optional_features"].clear()
+        info["evaluation_metrics"].clear()
+        info["sensitive_columns"].clear()
+
+        assert template.required_features == required
+        assert template.optional_features == optional
+        assert template.evaluation_metrics == metrics
+        assert template.sensitive_columns == sensitive
+
+        df = pd.DataFrame(
+            {
+                "customer_age": [30],
+                "days_since_last_purchase": [3],
+                "total_purchases": [2],
+                "email": ["redacted"],
+            }
+        )
+
+        result = template.validate_data(df)
+
+        assert result["valid"] is True
+        assert result["errors"] == []
+        assert result["sensitive_columns"] == ["email"]

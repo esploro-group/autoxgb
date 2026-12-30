@@ -45,10 +45,11 @@ in an experiment ledger, and the out-of-time holdout stays sealed until you unse
 Flow: start_experiment (declare target, time_column and holdout_start) -> check_leakage ->
 fit (repeat; compare on development metrics only) -> unseal_holdout once for the final
 candidate -> model_card. When a result has ok=false, read error.code and
-error.next_actions: LEAKAGE_DETECTED lists columns to drop; HOLDOUT_SEALED means compare on
-development metrics; HOLDOUT_ALREADY_UNSEALED means the one clean test is spent. Report the
-fit and trial counts with any metric. Outputs are estimates; do not present them as credit
-decisions or advice.
+error.next_actions: LEAKAGE_DETECTED describes blocking findings; strict entity overlap
+requires an entity-disjoint holdout, not dropping or acknowledging the ID column.
+HOLDOUT_SEALED means compare on development metrics; HOLDOUT_ALREADY_UNSEALED means the
+one clean test is spent. Report the fit and trial counts with any metric. Outputs are
+estimates; do not present them as credit decisions or advice.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -106,17 +107,32 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         holdout_end: str | None = None,
         id_columns: list[str] | None = None,
         name: str | None = None,
+        entity_column: str | None = None,
+        entity_disjoint: bool = False,
+        availability: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Declare an experiment on a CSV/Parquet file. With time_column, holdout_start (ISO
         date) is required: rows on or after it are sealed out-of-time rows that no fit or
-        metric can touch until unseal_holdout. id_columns are excluded from every fit."""
+        metric can touch until unseal_holdout (through optional inclusive holdout_end). id_columns
+        are excluded from every fit. With entity_column, compare distinct nonmissing IDs
+        across development and the sealed window without evaluating holdout labels. The
+        overlap share uses distinct nonmissing holdout IDs as its denominator (undefined
+        if none). Overlap warns unless entity_disjoint is true, which blocks fit. Entity
+        IDs are excluded from features and used to purge overlapping entities in internal
+        development folds; development IDs must not be missing for training. availability
+        maps columns to how long after time_column their value is known, as ISO 8601
+        durations (P0D, P1M). Any lag above zero blocks the fit, whatever its gap;
+        features without an entry are warnings."""
         exp = GovernedExperiment.start(
             path,
             target,
             time_column=time_column,
             holdout_start=holdout_start,
             holdout_end=holdout_end,
+            entity_column=entity_column,
+            entity_disjoint=entity_disjoint,
             id_columns=id_columns,
+            availability=availability,
             name=name,
             workspace=ws,
         )
@@ -137,7 +153,9 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         evaluation_only_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         """Check the development rows for target leakage, post-dated columns, identifiers and
-        row counters. Errors block fit; each finding has a code, column and suggested_action.
+        row counters. With a declared entity_column, also check distinct nonmissing ID
+        overlap between development and the sealed window without evaluating holdout labels.
+        Errors block fit; each finding has a code, column and suggested_action.
         Findings on evaluation_only_columns are warnings. Pass the same columns to fit."""
         return (
             experiment(experiment_id).check_leakage(drop_columns, evaluation_only_columns).to_dict()
@@ -151,7 +169,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         drop_columns: list[str] | None = None,
         acknowledged: dict[str, str] | None = None,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         metric: str | None = None,
         template: str | None = None,
         calibration: str | None = None,
@@ -160,10 +178,11 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         min_group_size: StrictInt = 30,
     ) -> dict[str, Any]:
         """Fit a model on development rows only (never the sealed holdout). Runs the leakage
-        check first; blocking findings return error LEAKAGE_DETECTED unless the column is in
-        drop_columns, or in acknowledged as {column: reason} after you have checked it. Every
-        fit and trial is recorded. Returns development metrics and ledger counts, or
-        FIT_FAILED with the reason and fit number if training fails. For binary classification,
+        check first; blocking findings return error LEAKAGE_DETECTED. Resolve feature errors
+        using drop_columns, or acknowledged as {column: reason} after you have checked them.
+        gap is a row count or a duration such as "31D". Strict entity overlap cannot be acknowledged or resolved by dropping the ID column;
+        use an entity-disjoint holdout in a new experiment. Every fit and trial is recorded.
+        Returns development metrics and ledger counts, or FIT_FAILED with the reason and fit number if training fails. For binary classification,
         evaluation_only_columns stay out of training. The selected model's card shows metrics
         for groups with at least min_group_size rows only after the out-of-time unseal."""
         kwargs: dict[str, Any] = {"n_splits": n_splits, "gap": gap}
@@ -190,7 +209,8 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
     def experiment_report(experiment_id: str) -> dict[str, Any]:
         """Counts of fits, attempts, trials and leakage checks; each fit's features and
         development metrics and finite completed objective score summaries (loss
-        objectives are negated); holdout state and, once unsealed, the OOT metrics."""
+        objectives are negated); holdout state, any declared entity overlap summary and,
+        once unsealed, the OOT metrics."""
         return experiment(experiment_id).report()
 
     @mcp.tool(annotations=WRITES)
@@ -211,7 +231,8 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
     ) -> dict[str, Any]:
         """Write a Markdown model card and a model inventory record for a model in this
         experiment, each with a governance section: fit and trial counts, leakage findings,
-        dropped and acknowledged columns, holdout state and OOT metrics."""
+        dropped and acknowledged columns, holdout state, any declared entity overlap
+        summary and OOT metrics."""
         return experiment(experiment_id).model_card(model_id, intended_use, limitations)
 
     return mcp

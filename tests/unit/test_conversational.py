@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from autoxgb.assistant import ConversationalAssistant
+from autoxgb.assistant.conversational import Intent
 
 
 @pytest.fixture
@@ -165,3 +166,71 @@ def test_empty_completion_does_not_look_like_a_local_answer(clients):
     with pytest.raises(ValueError, match="no text"):
         assistant.chat("help")
     assert assistant.context.conversation_history == []
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("forecast 30 days", {"horizon": 30}),
+        ("Forecast the next 30 days.", {"horizon": 30}),
+        ("Tune it with 50 trials", {"n_trials": 50}),
+        (
+            "Forecast 7 days, then tune with 50 trials",
+            {"horizon": 7, "n_trials": 50},
+        ),
+        ("I have 3 files", {}),
+    ],
+)
+def test_extract_parameters_reads_the_word_after_each_number(message, expected):
+    assert ConversationalAssistant()._extract_parameters(message) == expected
+
+
+def test_chat_uses_the_horizon_named_in_the_message():
+    response = ConversationalAssistant().chat("Train a forecast model for the next 14 days")
+    assert "14-step horizon" in response["message"]
+
+
+def test_zero_context_window_keeps_no_history():
+    assistant = ConversationalAssistant(context_window=0)
+    for _ in range(3):
+        assistant.chat("help")
+    assert assistant.context.conversation_history == []
+
+
+def test_context_window_of_one_keeps_the_last_turn():
+    assistant = ConversationalAssistant(context_window=1)
+    for _ in range(3):
+        assistant.chat("help")
+    assert [m.role for m in assistant.context.conversation_history] == [
+        "user",
+        "assistant",
+    ]
+
+
+@pytest.mark.parametrize("context_window", [-1, 1.5, "2", True, None])
+def test_invalid_context_window_is_rejected(context_window):
+    with pytest.raises(ValueError, match="context_window"):
+        ConversationalAssistant(context_window=context_window)
+
+
+@pytest.mark.parametrize(
+    "message,expected_intent,expected_params",
+    [
+        ("Show statistics for profit", Intent.ANALYZE_DATA, {}),
+        ("What is the benefit of SHAP?", Intent.EXPLAIN, {}),
+        ("Fit a model on this data", Intent.TRAIN_MODEL, {"task": "auto"}),
+        ("Train a classifier for churn", Intent.TRAIN_MODEL, {"task": "classification"}),
+        ("Build a regression model", Intent.TRAIN_MODEL, {"task": "regression"}),
+        ("Train a forecast model for 14 days", Intent.FORECAST, {"action": "train", "horizon": 14}),
+        ("Forecast the next 30 days", Intent.FORECAST, {"action": "predict", "horizon": 30}),
+        ("Tune hyperparameters with 20 trials", Intent.TUNE_PARAMETERS, {"n_trials": 20}),
+        ("Compare model A vs model B", Intent.COMPARE_MODELS, {}),
+        ("Review the csvs in this folder", Intent.UNKNOWN, {}),
+        ("How to get started?", Intent.HELP, {}),
+        ("Hello there", Intent.UNKNOWN, {}),
+    ],
+)
+def test_detect_intent_matches_word_starts(message, expected_intent, expected_params):
+    intent, params = ConversationalAssistant()._detect_intent(message)
+    assert intent == expected_intent
+    assert params == expected_params

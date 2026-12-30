@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.linear_model import LinearRegression
 
+from autoxgb.temporal.metrics import TemporalMetrics
 from autoxgb.temporal.validation import WalkForwardValidator
 
 
@@ -288,6 +289,27 @@ class TestWalkForwardValidator:
         # Predictions and actuals should have same length
         assert len(results["predictions"]) == len(results["actuals"])
 
+    def test_validate_summarises_every_fold_metric(self, simple_timeseries_data):
+        """Cross-fold mean and std cover every metric in the fold table (#454)."""
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
+
+        results = validator.validate(
+            data=simple_timeseries_data, target_col="value", model=LinearRegression()
+        )
+        fold_metrics = results["fold_metrics"]
+        overall = results["overall_metrics"]
+
+        metric_cols = [
+            col for col in fold_metrics.columns if col not in {"fold", "train_size", "test_size"}
+        ]
+        assert {"rmsse", "bias", "r2"} <= set(metric_cols)
+        for metric in metric_cols:
+            assert overall[f"{metric}_mean"] == pytest.approx(fold_metrics[metric].mean())
+            assert overall[f"{metric}_std"] == pytest.approx(fold_metrics[metric].std())
+        for bookkeeping in ("fold", "train_size", "test_size"):
+            assert f"{bookkeeping}_mean" not in overall
+            assert f"{bookkeeping}_std" not in overall
+
     def test_validate_too_few_rows_names_row_counts(self):
         """A series too short for one fold raises a clear error, not an sklearn one."""
         df = pd.DataFrame({"x": np.arange(10.0), "y": np.arange(10.0)})
@@ -326,6 +348,27 @@ class TestWalkForwardValidator:
             )
             assert isinstance(scores, np.ndarray)
             assert len(scores) > 0
+
+    @pytest.mark.parametrize("scoring", ["fold", "train_size", "test_size", "mapee"])
+    def test_invalid_scoring_never_fits(self, scoring):
+        class CountingModel(LinearRegression):
+            fits = 0
+
+            def fit(self, X, y):
+                CountingModel.fits += 1
+                return super().fit(X, y)
+
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        with pytest.raises(ValueError, match=scoring):
+            validator.cross_val_score(data, "y", CountingModel(), scoring=scoring)
+        assert CountingModel.fits == 0
+
+    def test_rmse_per_fold(self):
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        scores = validator.cross_val_score(data, "y", LinearRegression(), scoring="rmse")
+        np.testing.assert_allclose(scores, np.zeros(4), atol=1e-10)
 
     def test_cross_val_score_invalid_metric_raises_error(self, simple_timeseries_data):
         """Test invalid metric raises error."""
@@ -465,6 +508,56 @@ class TestWalkForwardValidator:
         # Should produce valid results
         assert results["n_folds"] > 0
         assert "mae" in results["overall_metrics"]
+
+    def test_seasonal_period(self):
+        """Only the scaled metrics change when using a weekly naive forecast."""
+        t = np.arange(56, dtype=float)
+        data = pd.DataFrame({"x": t, "y": (t % 7) ** 2 + 0.1 * t})
+        validator = WalkForwardValidator(initial_train_size=28, horizon=7, step_size=7)
+        default = validator.validate(data, "y", LinearRegression())["fold_metrics"]
+        for period in (None, 1):
+            result = validator.validate(data, "y", LinearRegression(), seasonal_period=period)
+            pd.testing.assert_frame_equal(default, result["fold_metrics"], check_exact=True)
+
+        weekly = validator.validate(data, "y", LinearRegression(), seasonal_period=np.int64(7))
+        folds = weekly["fold_metrics"]
+        scaled = ["mase", "rmsse"]
+        pd.testing.assert_frame_equal(default.drop(columns=scaled), folds.drop(columns=scaled))
+        for metric in scaled:
+            assert not np.allclose(default[metric], folds[metric])
+            scores = validator.cross_val_score(
+                data, "y", LinearRegression(), scoring=metric, seasonal_period=7
+            )
+            np.testing.assert_allclose(scores, folds[metric])
+
+        for i, (train, test) in enumerate(validator.split(data)):
+            assert train[-1] < test[0]
+            y_train, y_test = data.y.iloc[train], data.y.iloc[test]
+            pred = (
+                LinearRegression()
+                .fit(data.iloc[train][["x"]], y_train)
+                .predict(data.iloc[test][["x"]])
+            )
+            for metric in scaled:
+                score = getattr(TemporalMetrics, metric)
+                assert folds.loc[i, metric] == pytest.approx(score(y_test, pred, y_train, 7))
+                assert default.loc[i, metric] == pytest.approx(score(y_test, pred, y_train))
+
+    @pytest.mark.parametrize("period", [0, -1, 2.5, True, False, np.bool_(True), "7", 20, 21])
+    def test_invalid_seasonal_period_never_fits(self, period):
+        class CountingModel(LinearRegression):
+            fits = 0
+
+            def fit(self, X, y):
+                CountingModel.fits += 1
+                return super().fit(X, y)
+
+        data = pd.DataFrame({"x": np.arange(40.0), "y": np.arange(40.0) * 2 + 1})
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5)
+        for method in (validator.validate, validator.cross_val_score):
+            with pytest.raises(ValueError, match="seasonal_period"):
+                method(data, "y", CountingModel(), seasonal_period=period)
+        assert CountingModel.fits == 0
 
 
 def most_common_value(lst):

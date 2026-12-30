@@ -5,7 +5,24 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from autoxgb.temporal.metrics import TemporalMetrics
+from autoxgb.temporal.metrics import TemporalMetrics, _validate_seasonal_period
+
+# Per-fold columns that describe the split rather than measure the forecast.
+_FOLD_BOOKKEEPING_COLUMNS = frozenset({"fold", "train_size", "test_size"})
+
+
+_SCORING_METRICS = (
+    "mae",
+    "mse",
+    "rmse",
+    "r2",
+    "mape",
+    "smape",
+    "mase",
+    "rmsse",
+    "bias",
+    "interval_coverage",
+)
 
 
 class WalkForwardValidator:
@@ -118,6 +135,7 @@ class WalkForwardValidator:
         model: Any,
         feature_cols: Optional[List[str]] = None,
         fit_params: Optional[Dict] = None,
+        seasonal_period: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Perform walk-forward validation.
 
@@ -127,14 +145,26 @@ class WalkForwardValidator:
             model: Model with fit() and predict() methods
             feature_cols: List of feature columns (all except target if None)
             fit_params: Additional parameters for model.fit()
+            seasonal_period: Seasonal period for the naive forecast used to
+                scale ``mase`` and ``rmsse``. None uses a one-step forecast.
+                Must be a positive integer smaller than initial_train_size if provided.
 
         Returns:
             Dictionary with validation results:
                 - fold_metrics: Metrics for each fold
-                - overall_metrics: Aggregated metrics
+                - overall_metrics: Metrics on the pooled predictions, plus
+                  ``<metric>_mean`` and ``<metric>_std`` across folds for every
+                  metric in ``fold_metrics``
                 - predictions: All predictions
                 - actuals: All actual values
         """
+        period = 1 if seasonal_period is None else _validate_seasonal_period(seasonal_period)
+        if period >= self.initial_train_size:
+            raise ValueError(
+                f"seasonal_period ({period}) must be less than initial_train_size"
+                f" ({self.initial_train_size})"
+            )
+
         if feature_cols is None:
             # Exclude target and datetime columns
             feature_cols = [
@@ -181,6 +211,7 @@ class WalkForwardValidator:
                 y_true=y_test,
                 y_pred=y_pred,
                 y_train=y_train,
+                seasonal_period=period,
             )
             fold_result["fold"] = fold_idx
             fold_result["train_size"] = len(train_idx)
@@ -198,12 +229,15 @@ class WalkForwardValidator:
             y_pred=np.array(all_predictions),
         )
 
-        # Add summary statistics for each metric
+        # Add cross-fold mean and std for every metric in the fold table
         metrics_df = pd.DataFrame(fold_metrics)
-        for metric in ["mae", "mse", "rmse", "mape", "smape", "mase"]:
-            if metric in metrics_df.columns:
-                overall_metrics[f"{metric}_mean"] = float(metrics_df[metric].mean())
-                overall_metrics[f"{metric}_std"] = float(metrics_df[metric].std())
+        for metric in metrics_df.columns:
+            if metric in _FOLD_BOOKKEEPING_COLUMNS:
+                continue
+            if not pd.api.types.is_numeric_dtype(metrics_df[metric]):
+                continue
+            overall_metrics[f"{metric}_mean"] = float(metrics_df[metric].mean())
+            overall_metrics[f"{metric}_std"] = float(metrics_df[metric].std())
 
         return {
             "fold_metrics": pd.DataFrame(fold_metrics),
@@ -221,6 +255,7 @@ class WalkForwardValidator:
         feature_cols: Optional[List[str]] = None,
         scoring: str = "mase",
         fit_params: Optional[Dict] = None,
+        seasonal_period: Optional[int] = None,
     ) -> np.ndarray:
         """Get cross-validation scores (similar to sklearn).
 
@@ -231,11 +266,28 @@ class WalkForwardValidator:
             feature_cols: List of feature columns
             scoring: Metric to use for scoring
             fit_params: Additional parameters for model.fit()
+            seasonal_period: Seasonal period for the naive forecast used to
+                scale ``mase`` and ``rmsse``. None uses a one-step forecast.
+                Must be a positive integer smaller than initial_train_size if provided.
 
         Returns:
             Array of scores for each fold
         """
-        results = self.validate(data, target_col, model, feature_cols, fit_params)
+        if scoring in _FOLD_BOOKKEEPING_COLUMNS:
+            raise ValueError(f"'{scoring}' is a bookkeeping column, not a metric")
+        if scoring not in _SCORING_METRICS:
+            raise ValueError(
+                f"Metric '{scoring}' not available. Available: {', '.join(_SCORING_METRICS)}"
+            )
+
+        results = self.validate(
+            data,
+            target_col,
+            model,
+            feature_cols,
+            fit_params,
+            seasonal_period=seasonal_period,
+        )
 
         fold_metrics = results["fold_metrics"]
 

@@ -36,6 +36,29 @@ def test_accepts_valid_strategies(categorical, numerical):
     assert encoder.numerical_strategy == numerical
 
 
+_INVALID_MAX_CATEGORIES = [0, -1, 2.5, "50", True, None, np.bool_(True)]
+
+
+@pytest.mark.parametrize("value", _INVALID_MAX_CATEGORIES)
+def test_rejects_invalid_max_categories(value):
+    with pytest.raises(ValueError, match="max_categories"):
+        AutoEncoder(max_categories=value)
+
+
+@pytest.mark.parametrize("value", _INVALID_MAX_CATEGORIES)
+def test_fit_rejects_invalid_max_categories_after_set_params(value):
+    encoder = AutoEncoder().set_params(max_categories=value)
+    with pytest.raises(ValueError, match="max_categories"):
+        encoder.fit(pd.DataFrame({"city": ["A", "B"]}))
+
+
+@pytest.mark.parametrize("value, expected", [(1, "target"), (np.int64(5), "onehot")])
+def test_accepts_positive_integer_max_categories(value, expected):
+    encoder = AutoEncoder(max_categories=value)
+    encoder.fit(pd.DataFrame({"city": ["A", "B"]}), pd.Series([0, 1]))
+    assert encoder.encoders_["city"]["type"] == expected
+
+
 def test_target_without_y_preserves_label_encoding():
     encoder = AutoEncoder(categorical_strategy="target")
     encoded = encoder.fit_transform(pd.DataFrame({"city": ["B", "A", "B"]}))

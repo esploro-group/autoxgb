@@ -1,0 +1,1 @@
+The dependency audit now accepts the pillow 13.0.0 advisory (CVE-2026-137940) until 2027-03-31, because no fixed pillow release exists yet and autoxgb only reaches pillow through matplotlib's image writing.

@@ -168,10 +168,15 @@ class StorageBackend(ABC):
         key = f"pipelines/{pipeline_id}.json"
         return self.delete(key)
 
+    @staticmethod
+    def _key_to_id(key: str, prefix: str, suffix: str) -> str:
+        """Strip only the leading folder prefix and trailing file extension from a storage key."""
+        return key.removeprefix(prefix).removesuffix(suffix)
+
     def list_pipelines(self) -> List[str]:
         """List all pipeline IDs."""
         keys = self.list(prefix="pipelines/", suffix=".json")
-        return [k.replace("pipelines/", "").replace(".json", "") for k in keys]
+        return [self._key_to_id(k, "pipelines/", ".json") for k in keys]
 
     def save_model(self, model_id: str, data: bytes) -> str:
         """Save a model file."""
@@ -204,7 +209,7 @@ class StorageBackend(ABC):
     def list_models(self) -> List[str]:
         """List all model IDs."""
         keys = self.list(prefix="models/", suffix=".pkl")
-        return [k.replace("models/", "").replace(".pkl", "") for k in keys]
+        return [self._key_to_id(k, "models/", ".pkl") for k in keys]
 
     def save_dataset(self, dataset_id: str, data: bytes, extension: str = ".csv") -> str:
         """Save a dataset file."""
@@ -235,7 +240,7 @@ class StorageBackend(ABC):
     def list_runs(self, pipeline_id: Optional[str] = None) -> List[str]:
         """List all run IDs, optionally filtered by pipeline."""
         keys = self.list(prefix="runs/", suffix=".json")
-        run_ids = [k.replace("runs/", "").replace(".json", "") for k in keys]
+        run_ids = [self._key_to_id(k, "runs/", ".json") for k in keys]
 
         if pipeline_id:
             # Filter by pipeline ID if we stored that info

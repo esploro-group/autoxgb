@@ -23,11 +23,18 @@ def bootstrap_holdout_intervals(
     within periods, but independence between them. Otherwise rows are
     resampled within each class, conditioning on observed class counts.
     """
+    if isinstance(n_resamples, bool) or not isinstance(n_resamples, (int, np.integer)):
+        raise ValueError("n_resamples must be an integer >= 100")
+    if n_resamples < 100:
+        raise ValueError("At least 100 resamples are required")
+    n_resamples = int(n_resamples)
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+        raise ValueError("seed must be an integer")
+    seed = int(seed)
+
     labels, scores = _binary_inputs(labels, scores)
     if np.any((scores < 0) | (scores > 1)):
         raise ValueError("Expected holdout probabilities in [0, 1]")
-    if n_resamples < 100:
-        raise ValueError("At least 100 resamples are required")
     groups = None
     if periods is not None:
         periods = np.asarray(periods)

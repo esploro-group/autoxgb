@@ -1,6 +1,7 @@
 """Temporal forecasting with prediction intervals."""
 
-from typing import Dict, List, Optional, Union
+from numbers import Real
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -20,14 +21,14 @@ class TemporalForecaster:
         horizon: Forecast horizon (number of steps ahead)
         frequency: Data frequency ('D', 'H', etc.)
         use_exog: Whether to use exogenous variables
-        quantiles: Quantiles for prediction intervals
+        quantiles: Two increasing prediction interval bounds strictly between 0 and 1
         n_estimators: Number of boosting rounds
         **xgb_params: Additional XGBoost parameters
 
     Example:
         >>> forecaster = TemporalForecaster(horizon=30, frequency='D')
         >>> forecaster.fit(data, timestamp_col='date', target_col='sales')
-        >>> forecast = forecaster.predict(steps=30, return_intervals=True)
+        >>> forecast = forecaster.predict(return_intervals=True)
     """
 
     def __init__(
@@ -35,14 +36,33 @@ class TemporalForecaster:
         horizon: int = 1,
         frequency: str = "D",
         use_exog: bool = False,
-        quantiles: Optional[List[float]] = None,
+        quantiles: Optional[Union[List[float], Tuple[float, float]]] = None,
         n_estimators: int = 100,
         **xgb_params,
     ):
+        if isinstance(horizon, bool) or not isinstance(horizon, (int, np.integer)) or horizon < 1:
+            raise ValueError(f"horizon must be an integer >= 1, got {horizon!r}")
+        if (
+            isinstance(n_estimators, bool)
+            or not isinstance(n_estimators, (int, np.integer))
+            or n_estimators < 1
+        ):
+            raise ValueError(f"n_estimators must be an integer >= 1, got {n_estimators!r}")
         self.horizon = horizon
         self.frequency = frequency
         self.use_exog = use_exog
-        self.quantiles = quantiles or [0.025, 0.975]  # 95% interval
+        if quantiles is None:
+            quantiles = [0.025, 0.975]  # 95% interval
+        if (
+            not isinstance(quantiles, (list, tuple))
+            or len(quantiles) != 2
+            or any(isinstance(q, bool) or not isinstance(q, Real) for q in quantiles)
+            or not 0 < quantiles[0] < quantiles[1] < 1
+        ):
+            raise ValueError(
+                f"quantiles must be two numbers with 0 < lower < upper < 1, got {quantiles!r}"
+            )
+        self.quantiles = list(quantiles)
         self.n_estimators = n_estimators
         self.xgb_params = xgb_params
 
@@ -160,7 +180,7 @@ class TemporalForecaster:
 
     def predict(
         self,
-        steps: int,
+        steps: Optional[int] = None,
         last_data: Optional[pd.DataFrame] = None,
         exog_future: Optional[pd.DataFrame] = None,
         return_intervals: bool = False,
@@ -168,7 +188,8 @@ class TemporalForecaster:
         """Generate multi-step forecast using recursive prediction.
 
         Args:
-            steps: Number of steps to forecast
+            steps: Number of steps to forecast (defaults to the forecaster's
+                ``horizon`` when not given)
             last_data: Recent data for generating lags (uses training data if None)
             exog_future: Future values of exogenous variables
             return_intervals: Whether to return prediction intervals
@@ -189,6 +210,8 @@ class TemporalForecaster:
             or self._last_train_data is None
         ):
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if steps is None:
+            steps = self.horizon
         if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
             raise ValueError(f"steps must be an integer >= 1, got {steps!r}")
         if self.use_exog and self.exog_cols_:
@@ -301,7 +324,7 @@ class TemporalForecaster:
 
     def predict_proba(
         self,
-        steps: int,
+        steps: Optional[int] = None,
         last_data: Optional[pd.DataFrame] = None,
         exog_future: Optional[pd.DataFrame] = None,
         n_samples: int = 100,
@@ -309,7 +332,8 @@ class TemporalForecaster:
         """Generate probabilistic forecast via sampling.
 
         Args:
-            steps: Number of steps to forecast
+            steps: Number of steps to forecast (defaults to the forecaster's
+                ``horizon`` when not given)
             last_data: Recent data for generating lags
             exog_future: Future values of exogenous variables
             n_samples: Number of samples to generate
@@ -319,6 +343,8 @@ class TemporalForecaster:
         """
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        if steps is None:
+            steps = self.horizon
 
         # Get prediction intervals
         result = self.predict(

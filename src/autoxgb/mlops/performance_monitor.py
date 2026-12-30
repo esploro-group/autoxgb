@@ -9,7 +9,7 @@ This module tracks model performance over time and detects degradation:
 
 from datetime import datetime
 from math import isfinite
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -27,8 +27,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-# Metrics where a lower value means better performance.
-LOWER_IS_BETTER_METRICS = frozenset({"mae", "mse", "rmse", "mape", "log_loss"})
+from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS  # noqa: F401  (re-exported)
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -98,7 +97,8 @@ class PerformanceMonitor:
             metadata: Additional metadata (e.g., data source, model version)
 
         Returns:
-            Dictionary of calculated metrics
+            Dictionary of calculated metrics. MAPE is a fraction (0.1 means 10%),
+            consistent with scikit-learn; convert to percent only when displaying it.
         """
         if timestamp is None:
             timestamp = datetime.now()
@@ -196,14 +196,18 @@ class PerformanceMonitor:
         metrics: Dict[str, Any] = {}
 
         try:
+            y_true = np.asarray(y_true, dtype=float)
+            y_pred = np.asarray(y_pred, dtype=float)
             metrics["mae"] = float(mean_absolute_error(y_true, y_pred))
             metrics["mse"] = float(mean_squared_error(y_true, y_pred))
             metrics["rmse"] = float(np.sqrt(metrics["mse"]))
-            metrics["r2"] = float(r2_score(y_true, y_pred))
+            # Both names, as ModelEvaluator writes: baselines keyed
+            # "r2_score" (the trainer/CLI name) must not be skipped.
+            metrics["r2"] = metrics["r2_score"] = float(r2_score(y_true, y_pred))
 
-            # MAPE (if no zeros in y_true)
+            # MAPE is stored as a fraction (0.1 means 10%), matching sklearn.
             if not np.any(y_true == 0):
-                metrics["mape"] = float(np.mean(np.abs((y_true - y_pred) / y_true)) * 100)
+                metrics["mape"] = float(np.mean(np.abs((y_true - y_pred) / y_true)))
         except Exception as e:
             metrics["error"] = str(e)
 
@@ -265,7 +269,16 @@ class PerformanceMonitor:
 
         Returns:
             True if degradation detected in recent periods
+
+        Raises:
+            ValueError: If ``lookback_periods`` is not an integer >= 1.
         """
+        if (
+            isinstance(lookback_periods, bool)
+            or not isinstance(lookback_periods, Integral)
+            or lookback_periods < 1
+        ):
+            raise ValueError(f"lookback_periods must be an integer >= 1, got {lookback_periods!r}")
         if not self.performance_history:
             return False
 
@@ -342,10 +355,10 @@ class PerformanceMonitor:
             or any metric value in the window is missing, non-numeric or non-finite.
 
         Raises:
-            ValueError: If window is less than 2.
+            ValueError: If ``window`` is not an integer >= 2.
         """
-        if window < 2:
-            raise ValueError("window must be at least 2")
+        if isinstance(window, bool) or not isinstance(window, Integral) or window < 2:
+            raise ValueError(f"window must be an integer >= 2, got {window!r}")
 
         if len(self.performance_history) < window:
             return None
@@ -359,6 +372,9 @@ class PerformanceMonitor:
         # Simple linear regression
         x = np.arange(len(values))
         slope, _ = np.polyfit(x, values, 1)
+        scale = max(1.0, max(abs(float(v)) for v in values))
+        if np.isclose(slope, 0.0, atol=1e-12 * scale):
+            return 0.0
 
         return float(-slope if metric_name in LOWER_IS_BETTER_METRICS else slope)
 
@@ -387,7 +403,11 @@ class PerformanceMonitor:
         if self.baseline_metrics:
             sections.append("## Baseline Metrics\n")
             for metric, value in self.baseline_metrics.items():
-                sections.append(f"- **{metric}:** {value:.4f}")
+                if _is_finite_number(value):
+                    display_value = f"{value * 100:.2f}%" if metric == "mape" else f"{value:.4f}"
+                    sections.append(f"- **{metric}:** {display_value}")
+                else:
+                    sections.append(f"- **{metric}:** {value}")
             sections.append("")
 
         # Recent performance
@@ -400,7 +420,8 @@ class PerformanceMonitor:
             sections.append("### Metrics\n")
             for metric, value in recent["metrics"].items():
                 if _is_finite_number(value):
-                    sections.append(f"- **{metric}:** {value:.4f}")
+                    display_value = f"{value * 100:.2f}%" if metric == "mape" else f"{value:.4f}"
+                    sections.append(f"- **{metric}:** {display_value}")
                 else:
                     sections.append(f"- **{metric}:** {value}")
             sections.append("")
@@ -415,8 +436,12 @@ class PerformanceMonitor:
                     if "message" in degraded:
                         sections.append(f"  - {degraded['message']}")
                         continue
-                    sections.append(f"  - Baseline: {degraded['baseline']:.4f}")
-                    sections.append(f"  - Current: {degraded['current']:.4f}")
+                    if degraded["metric"] == "mape":
+                        sections.append(f"  - Baseline: {degraded['baseline']:.2%}")
+                        sections.append(f"  - Current: {degraded['current']:.2%}")
+                    else:
+                        sections.append(f"  - Baseline: {degraded['baseline']:.4f}")
+                        sections.append(f"  - Current: {degraded['current']:.4f}")
                     change_pct = degraded["change_pct"]
                     if change_pct is None:
                         sections.append("  - Change: n/a (zero baseline)")
@@ -426,14 +451,26 @@ class PerformanceMonitor:
 
         # Trends
         sections.append("## Performance Trends\n")
-        if len(self.performance_history) >= 5 and self.baseline_metrics:
+        if len(self.performance_history) < 5:
+            sections.append("Not enough data for trend analysis (need at least 5 periods)\n")
+        elif not self.baseline_metrics:
+            sections.append("No baseline metrics set, so no trends are shown\n")
+        else:
+            trend_lines = []
             for metric in self.baseline_metrics.keys():
                 trend = self.calculate_trend(metric, window=5)
                 if trend is not None:
-                    direction = "📈 Improving" if trend > 0 else "📉 Degrading"
-                    sections.append(f"- **{metric}:** {direction} (slope: {trend:.6f})")
-        else:
-            sections.append("Not enough data for trend analysis (need at least 5 periods)\n")
+                    if trend > 0:
+                        direction = "📈 Improving"
+                    elif trend < 0:
+                        direction = "📉 Degrading"
+                    else:
+                        direction = "➡️ Stable"
+                    trend_lines.append(f"- **{metric}:** {direction} (slope: {trend:.6f})")
+            if trend_lines:
+                sections.extend(trend_lines)
+            else:
+                sections.append("No trend could be computed for the baseline metrics\n")
 
         return "\n".join(sections)
 
@@ -450,7 +487,7 @@ class PerformanceMonitor:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         report = self.generate_report()
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(report)
 
         return output_path

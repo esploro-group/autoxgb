@@ -7,18 +7,22 @@ import pandas as pd
 import pytest
 
 from autoxgb import AutoXGBTrainer
-from autoxgb.mlops import RetrainingWorkflow
+from autoxgb.mlops import PerformanceMonitor, RetrainingWorkflow
 
 
 class _DegradedMonitor:
     def __init__(self, change_pcts):
-        self.alerts = pd.DataFrame({"change_pct": change_pcts})
+        self.performance_history = [
+            {
+                "degraded_metrics": [
+                    {"metric": "mae", "baseline": 0 if change is None else 1, "change_pct": change}
+                    for change in change_pcts
+                ]
+            }
+        ]
 
     def is_degraded(self) -> bool:
         return True
-
-    def get_degradation_alerts(self):
-        return self.alerts
 
 
 def test_default_retraining_workflow():
@@ -95,6 +99,88 @@ def test_performance_trigger_averages_only_numeric_change_pcts():
 
     assert should_retrain is True
     assert "avg: 15.00%" in reason
+
+
+@pytest.mark.parametrize(("threshold", "expected"), [(0.5, False), (0.05, True)])
+def test_performance_trigger_respects_workflow_threshold(threshold, expected):
+    monitor = PerformanceMonitor("classification", baseline_metrics={"accuracy": 1.0})
+    y_true = np.array([0] * 50 + [1] * 50)
+    y_pred = y_true.copy()
+    y_pred[:6] = 1
+    monitor.log_performance(y_true, y_pred)
+    assert monitor.is_degraded()
+    workflow = RetrainingWorkflow(
+        "credit", retraining_strategy="performance", performance_threshold=threshold
+    )
+
+    should_retrain, reason = workflow.should_retrain(performance_monitor=monitor)
+
+    assert should_retrain is expected
+    if expected:
+        assert "avg: 6.00%" in reason
+    else:
+        assert reason == "No retraining triggers met"
+
+
+def test_performance_trigger_ignores_earlier_alerts():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    workflow = RetrainingWorkflow("m", retraining_strategy="performance", performance_threshold=0.1)
+    y_true = np.array([1.0, 2.0])
+
+    monitor.log_performance(y_true, y_true + 1.5)
+    assert workflow.should_retrain(performance_monitor=monitor) == (
+        True,
+        "Performance degradation detected (avg: 50.00%)",
+    )
+
+    monitor.log_performance(y_true, y_true + 1.06)
+    assert monitor.is_degraded()
+    assert workflow.should_retrain(performance_monitor=monitor) == (
+        False,
+        "No retraining triggers met",
+    )
+
+    monitor.log_performance(y_true, y_true + 1.2)
+    assert workflow.should_retrain(performance_monitor=monitor) == (
+        True,
+        "Performance degradation detected (avg: 20.00%)",
+    )
+
+
+def test_performance_trigger_reports_metric_error():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    workflow = RetrainingWorkflow("m", retraining_strategy="performance")
+
+    metrics = monitor.log_performance(np.array([1.0, 2.0]), np.array([1.0]))
+    assert "error" in metrics
+    assert workflow.should_retrain(performance_monitor=monitor) == (
+        True,
+        f"Performance metrics could not be computed: {metrics['error']}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"), [([10.0], False), ([2.0, 11.0], True), ([None, 2.0], True)]
+)
+def test_performance_trigger_checks_each_change_and_zero_baselines(changes, expected):
+    workflow = RetrainingWorkflow(
+        "credit", retraining_strategy="performance", performance_threshold=0.1
+    )
+
+    should_retrain, reason = workflow.should_retrain(performance_monitor=_DegradedMonitor(changes))
+
+    assert should_retrain is expected
+    if changes[0] is None:
+        assert "zero baseline" in reason
+
+
+def test_low_performance_change_does_not_hide_schedule_trigger():
+    workflow = RetrainingWorkflow("credit", retraining_strategy="combined")
+
+    should_retrain, reason = workflow.should_retrain(performance_monitor=_DegradedMonitor([6.0]))
+
+    assert should_retrain is True
+    assert reason == "Initial training required"
 
 
 def _fake_fit(self, X, y, test_size=0.2):

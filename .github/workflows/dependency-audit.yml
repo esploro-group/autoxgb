@@ -1,6 +1,8 @@
 name: Dependency audit
 
 on:
+  push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: "17 6 * * 1"
@@ -21,6 +23,17 @@ jobs:
           enable-cache: true
       - name: Export locked dependencies
         run: uv export --all-extras --format requirements-txt --no-hashes --no-emit-project -o /tmp/autoxgb-requirements.txt
+      - name: Generate Python SBOM
+        run: |
+          uv export --extra all --no-dev --format requirements-txt --no-hashes --no-emit-project -o /tmp/autoxgb-runtime-requirements.txt
+          mkdir -p sbom
+          uvx --python 3.12 --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/autoxgb-runtime-requirements.txt --sv 1.6 --of JSON -o sbom/autoxgboost-python.cdx.json
+      - name: Upload Python SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-sbom
+          path: sbom/autoxgboost-python.cdx.json
+          if-no-files-found: error
       - name: Audit Python dependencies
         shell: bash
         run: |
@@ -30,7 +43,7 @@ jobs:
             advisory="${advisory%"${advisory##*[![:space:]]}"}"
             review_date="${review_date#"${review_date%%[![:space:]]*}"}"
             review_date="${review_date%"${review_date##*[![:space:]]}"}"
-            if [[ -n "$advisory" && "$advisory" != "#"* && -n "$review_date" ]]; then
+            if [[ -n "$advisory" && "$advisory" != "#"* && "$advisory" != npm:* && -n "$review_date" ]]; then
               expiry_epoch="$(date -u -d "$review_date" +%s 2>/dev/null || true)"
               if [[ -z "$expiry_epoch" || "$expiry_epoch" -le "$(date -u +%s)" ]]; then
                 continue
@@ -54,5 +67,18 @@ jobs:
           cache: npm
           cache-dependency-path: studio-ui/dashboard/package-lock.json
       - run: npm ci
+      - name: Generate Studio SBOM
+        run: |
+          mkdir -p ../../sbom
+          npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --spec-version 1.6 --output-format JSON --output-file ../../sbom/autoxgboost-studio.cdx.json
+      - name: Upload Studio SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-sbom
+          path: sbom/autoxgboost-studio.cdx.json
+          if-no-files-found: error
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        shell: bash
+        run: |
+          npm audit --omit=dev --json > /tmp/npm-audit.json || true
+          python3 ../../scripts/check_npm_audit.py /tmp/npm-audit.json ../../.github/pip-audit-ignore.txt

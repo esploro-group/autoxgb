@@ -1,5 +1,6 @@
 """Seasonality detection for time-series data."""
 
+from math import isfinite
 from typing import Any, Dict, List, Optional, Union, cast
 
 import numpy as np
@@ -16,7 +17,9 @@ class SeasonalityDetector:
     Args:
         max_period: Maximum seasonal period to detect
         min_period: Minimum seasonal period to detect
-        significance_level: Significance level for statistical tests
+        significance_level: Accepted and stored for compatibility with the other
+            temporal detectors. It is not currently used by the FFT/ACF
+            thresholds, so changing it does not change detection results.
 
     Example:
         >>> detector = SeasonalityDetector()
@@ -43,6 +46,16 @@ class SeasonalityDetector:
             or max_period < min_period
         ):
             raise ValueError("max_period must be an integer >= min_period")
+        if (
+            isinstance(significance_level, bool)
+            or not isinstance(significance_level, (int, float, np.integer, np.floating))
+            or not isfinite(significance_level)
+            or not 0 < significance_level < 1
+        ):
+            raise ValueError(
+                "significance_level must be a finite number between 0 and 1, "
+                f"got {significance_level!r}"
+            )
 
         self.min_period = int(min_period)
         self.max_period = int(max_period) if max_period is not None else None
@@ -50,15 +63,15 @@ class SeasonalityDetector:
 
     def detect(
         self,
-        data: Union[pd.Series, np.ndarray],
+        data: Union[pd.Series, np.ndarray, List[float]],
         timestamp: Optional[pd.Series] = None,
         method: str = "auto",
     ) -> Dict[str, Any]:
         """Detect seasonality in data.
 
         Args:
-            data: Time-series data
-            timestamp: Optional timestamps for frequency inference
+            data: Time-series data, as a pandas Series, NumPy array or list of floats
+            timestamp: Optional timestamps, one per observation, used only to infer frequency
             method: Detection method ('auto', 'fft', 'acf')
 
         Returns:
@@ -68,14 +81,27 @@ class SeasonalityDetector:
                 - seasonality_type: 'additive' or 'multiplicative'
                 - detected_periods: List of all detected periods
                 - has_seasonality: Boolean indicator
+                - frequency: Inferred pandas frequency, or None if unavailable
         """
         # Validate method
         valid_methods = ["auto", "fft", "acf"]
         if method not in valid_methods:
             raise ValueError(f"method must be one of {valid_methods}, got '{method}'")
 
-        if isinstance(data, pd.Series):
-            data = cast(np.ndarray, data.values)
+        data = np.asarray(data.values if isinstance(data, pd.Series) else data, dtype=float)
+
+        frequency = None
+        if timestamp is not None:
+            if len(timestamp) != len(data):
+                raise ValueError(
+                    f"timestamp length ({len(timestamp)}) must match data length ({len(data)})"
+                )
+            if len(timestamp) >= 3:
+                try:
+                    frequency = pd.infer_freq(pd.DatetimeIndex(timestamp))
+                except ValueError:
+                    # Unparseable timestamps do not affect detection in observation units.
+                    frequency = None
 
         # Dropping interior gaps would shorten the periods measured by FFT and ACF.
         if np.isnan(data).any():
@@ -83,7 +109,7 @@ class SeasonalityDetector:
             data = cast(np.ndarray, filled.to_numpy())
 
         if len(data) < self.min_period * 2 or np.std(data) < 1e-10:
-            return self._no_seasonality_result()
+            return self._no_seasonality_result(frequency)
 
         # Set max_period based on data length if not specified
         max_period = self.max_period if self.max_period is not None else min(len(data) // 2, 365)
@@ -101,7 +127,7 @@ class SeasonalityDetector:
                 dominant_period = fft_results["dominant_period"] or acf_results["dominant_period"]
                 strength = max(fft_results["strength"], acf_results["strength"])
             else:
-                return self._no_seasonality_result()
+                return self._no_seasonality_result(frequency)
 
         elif method == "fft":
             fft_results = self._detect_fft(data, max_period)
@@ -129,6 +155,7 @@ class SeasonalityDetector:
             "detected_periods": periods if has_seasonality else [],
             "periods": periods if has_seasonality else [],  # Backward compatibility
             "has_seasonality": has_seasonality,
+            "frequency": frequency,
         }
 
     def _detect_fft(self, data: np.ndarray, max_period: int = 365) -> Dict[str, Any]:
@@ -231,7 +258,7 @@ class SeasonalityDetector:
         correlation = np.corrcoef(levels, spreads)[0, 1]
         return "multiplicative" if correlation > 0.3 else "additive"
 
-    def _no_seasonality_result(self) -> Dict[str, Any]:
+    def _no_seasonality_result(self, frequency: Optional[str]) -> Dict[str, Any]:
         """Return result indicating no seasonality detected."""
         return {
             "dominant_period": None,
@@ -240,6 +267,7 @@ class SeasonalityDetector:
             "detected_periods": [],
             "periods": [],  # Backward compatibility
             "has_seasonality": False,
+            "frequency": frequency,
         }
 
     def get_seasonal_periods(self, frequency: str) -> List[int]:
@@ -248,7 +276,8 @@ class SeasonalityDetector:
         Args:
             frequency: Data frequency, as a pandas alias or the result of
                 ``pd.infer_freq``: minutes (``'min'``, ``'T'``), hours (``'h'``,
-                ``'H'``), days (``'D'``), weeks (``'W'``, ``'W-SUN'``), months
+                ``'H'``), days (``'D'``), business days (``'B'``),
+                weeks (``'W'``, ``'W-SUN'``), months
                 (``'ME'``, ``'MS'``, ``'M'``) or quarters (``'QE-DEC'``,
                 ``'QS'``, ``'Q'``). Anchors and multiples are ignored.
 
@@ -263,6 +292,7 @@ class SeasonalityDetector:
             "min": [60, 60 * 24, 60 * 24 * 7],  # Minute: hour, day, week
             "h": [24, 24 * 7, 24 * 30],  # Hour: day, week, month
             "D": [7, 30, 365],  # Day: week, month, year
+            "B": [5, 21, 252],  # Business day: week, month, year
             "W": [4, 13, 52],  # Week: month, quarter, year
             "M": [3, 6, 12],  # Month: quarter, semi-annual, year
             "Q": [4],  # Quarter: year
@@ -280,12 +310,12 @@ class SeasonalityDetector:
             raise ValueError(f"Unknown frequency {frequency!r}") from error
 
         # "W-SUN" -> "W", "QE-DEC" -> "QE"; then "ME"/"MS" -> "M", "QE"/"QS" -> "Q".
-        kind = offset.name.split("-")[0]
+        kind = offset.rule_code.split("-")[0]
         if kind in ("ME", "MS", "QE", "QS"):
             kind = kind[0]
         if kind not in periods_map:
             raise ValueError(
                 f"No seasonal periods for frequency {frequency!r}; expected minutes, "
-                "hours, days, weeks, months or quarters"
+                "hours, days, business days, weeks, months or quarters"
             )
         return periods_map[kind]

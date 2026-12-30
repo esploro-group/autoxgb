@@ -282,8 +282,17 @@ class TestTemporalMetrics:
         assert "smape" in result
         assert "bias" in result
 
-        # MASE should not be present (no training data)
+        # Optional metrics are absent without training data or interval bounds.
         assert "mase" not in result
+        assert "interval_coverage" not in result
+
+    @pytest.mark.parametrize("bound_name", ["lower_bound", "upper_bound"])
+    def test_calculate_all_rejects_single_interval_bound(self, simple_predictions, bound_name):
+        y_true, y_pred = simple_predictions
+
+        missing = "upper_bound" if bound_name == "lower_bound" else "lower_bound"
+        with pytest.raises(ValueError, match=f"^{missing} is missing: lower_bound and upper_bound"):
+            TemporalMetrics().calculate_all(y_true, y_pred, **{bound_name: y_pred})
 
     def test_calculate_all_with_training_data(self, simple_predictions, training_data):
         """Test calculate_all with training data."""
@@ -309,9 +318,8 @@ class TestTemporalMetrics:
             y_true, y_pred, lower_bound=lower_bound, upper_bound=upper_bound
         )
 
-        # Check interval coverage is calculated
-        assert "interval_coverage" in result
-        assert 0 <= result["interval_coverage"] <= 100
+        # Every actual value falls within two units of its prediction.
+        assert result["interval_coverage"] == 100.0
 
     def test_calculate_all_metric_values(self, simple_predictions):
         """Test calculate_all metric values are reasonable."""
@@ -401,6 +409,11 @@ class TestTemporalMetrics:
         # Should return 0 or handle gracefully
         assert smape == 0.0
 
+    def test_smape_counts_zero_zero_rows_as_zero_error(self):
+        """Test SMAPE keeps zero/zero rows in the mean with zero error."""
+        assert TemporalMetrics.smape([0, 0, 0, 10], [0, 0, 0, 0]) == 50.0
+        assert TemporalMetrics.smape([0, 0, 0, 0], [0, 0, 0, 0]) == 0.0
+
     def test_mase_with_constant_training_data(self):
         """Test MASE with constant training data."""
         y_true = np.array([11.0, 12.0, 13.0])
@@ -448,7 +461,7 @@ class TestTemporalMetricsListInputs:
     y_train = [80.0, 90.0, 100.0, 110.0]
 
     def test_mape_list_input(self):
-        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(100 * (0.1 / 3))
+        assert TemporalMetrics.mape(self.y_true, self.y_pred) == pytest.approx(0.1 / 3)
 
     @pytest.mark.parametrize(
         "metric",
@@ -483,7 +496,7 @@ class TestTemporalMetricsListInputs:
             lower_bound=[90.0, 190.0, 390.0],
             upper_bound=[120.0, 210.0, 410.0],
         )
-        assert result["mape"] == pytest.approx(100 * (0.1 / 3))
+        assert result["mape"] == pytest.approx(0.1 / 3)
         assert result["interval_coverage"] == 100.0
 
     @pytest.mark.parametrize(

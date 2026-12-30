@@ -71,7 +71,17 @@ Interactive docs are at `http://127.0.0.1:8000/docs` while the server runs.
 
 ## Limits
 
-- Single user, no authentication, SQLite. It is meant for a workstation, not a shared server.
+- Single user and no authentication by default, SQLite. It is meant for a workstation.
+  To share it, turn on bearer tokens with scopes (`read`, `train`, `admin`):
+  `autoxgb hash-token --name alice --scope train >> tokens.toml`, then
+  `autoxgb serve --host 0.0.0.0 --tokens-file tokens.toml`. Every route except
+  `/health` then needs `Authorization: Bearer <token>`; deleting, activating and
+  downloading models need `admin`. In the browser, store the token with
+  `localStorage.setItem('autoxgb.apiToken', '<token>')`. All users share one data
+  directory. See [SECURITY.md](../SECURITY.md#optional-token-authentication), which also
+  covers single sign-on through a reverse proxy.
+- Binding to a non-loopback host without tokens logs a warning; `--insecure-no-auth`
+  silences it.
 - Browser requests are accepted only from the Studio's origins (`http://localhost:3000`,
   `http://127.0.0.1:3000`) and from the API's own origin; other sites get `403`. If you
   serve the UI from somewhere else, allow it explicitly with

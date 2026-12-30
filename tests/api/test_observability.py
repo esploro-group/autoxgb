@@ -137,12 +137,20 @@ def test_job_signals_and_prediction_metrics(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("AUTOXGB_PROGRESS_BAR", "0")
     with TestClient(create_app(str(tmp_path))) as client:
         csv = "x,target\n" + "".join(f"{i},{int(i >= 60)}\n" for i in range(120))
+        bad_csv = "x,private-column\n1,0\n"
         upload = client.post("/api/datasets", files={"file": ("private-data.csv", csv, "text/csv")})
-        for target, request_id in (("target", "fit-1"), ("private-column", "fit-2")):
+        bad_upload = client.post(
+            "/api/datasets", files={"file": ("private-bad.csv", bad_csv, "text/csv")}
+        )
+        runs = (
+            (upload.json()["id"], "target", "fit-1"),
+            (bad_upload.json()["id"], "private-column", "fit-2"),
+        )
+        for dataset_id, target, request_id in runs:
             r = client.post(
                 "/api/experiments",
                 headers={"X-Request-ID": request_id},
-                json={"dataset_id": upload.json()["id"], "target_column": target, "n_trials": 1},
+                json={"dataset_id": dataset_id, "target_column": target, "n_trials": 1},
             )
             assert r.is_success
             expected = "completed" if target == "target" else "failed"

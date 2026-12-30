@@ -1,48 +1,28 @@
 """Main CLI application for AutoXGBoost."""
 
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, List, NoReturn, Optional, ParamSpec
+from typing import Any, Callable, List, NoReturn, Optional, ParamSpec
 
 import typer
 from rich.console import Console
 from rich.panel import Panel
-from typer.core import TyperCommand
 
-# Typer now raises its vendored Click exceptions rather than standalone Click's.
-if TYPE_CHECKING or hasattr(typer, "_click"):
-    from typer._click.core import Context
-    from typer._click.exceptions import UsageError
-else:
-    from click import Context, UsageError
+from autoxgb.cli._usage import _JsonUsageCommand
+from autoxgb.cli.experiment import app as experiment_app
 
 app = typer.Typer(
     name="autoxgb",
     help="Automated XGBoost training with governance and explainability",
     add_completion=False,
 )
+app.add_typer(experiment_app, name="experiment")
 
 console = Console()
-
-
-class _JsonUsageCommand(TyperCommand):
-    """Return a machine-readable usage failure for a selected JSON command."""
-
-    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
-        option_end = args.index("--") if "--" in args else len(args)
-        json_requested = "--json" in args[:option_end]
-        try:
-            return super().parse_args(ctx, args)
-        except UsageError as error:
-            if not json_requested or ctx.resilient_parsing:
-                raise
-            message = error.format_message()
-            typer.echo(message, err=True)
-            typer.echo(json.dumps({"error": {"code": "usage_error", "message": message}}))
-            raise typer.Exit(code=2) from error
 
 
 _P = ParamSpec("_P")
@@ -58,6 +38,22 @@ def _fail(json_output: bool, code: str, message: str) -> NoReturn:
     if json_output:
         raise _CommandError(code, message)
     raise typer.Exit(code=1)
+
+
+def _load_dataframe(data_path: Path) -> Any:
+    """Load a CSV or Parquet file, or return None for an unsupported suffix.
+
+    The suffix check is case-insensitive so ``DATA.CSV`` and
+    ``DATA.PARQUET`` are accepted like their lower-case forms.
+    """
+    import pandas as pd
+
+    suffix = data_path.suffix.lower()
+    if suffix == ".csv":
+        return pd.read_csv(data_path)
+    if suffix in [".parquet", ".pq"]:
+        return pd.read_parquet(data_path)
+    return None
 
 
 def _json_command(
@@ -173,6 +169,10 @@ def train(
         None, "--monotone", help="Numeric FEATURE:+1 or FEATURE:-1. Repeat for each feature."
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
+    mlflow_experiment: Optional[str] = typer.Option(
+        None, help="Log run to MLflow under the specified experiment name."
+    ),
+    mlflow_tracking_uri: Optional[str] = typer.Option(None, help="MLflow tracking URI."),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """
@@ -181,7 +181,6 @@ def train(
     Example:
         autoxgb train data.csv target_column --task classification --n-trials 50
     """
-    import pandas as pd
     from autoxgb import AutoXGBTrainer
     from autoxgb.training.trainer import split_evaluation_columns
     from autoxgb.validation.evaluator import ModelEvaluator
@@ -199,6 +198,28 @@ def train(
     console.print(f"[green]✓[/green] Output directory: {output_dir}")
     console.print(f"[green]✓[/green] Optimization trials: {n_trials}")
 
+    if mlflow_tracking_uri and not mlflow_experiment:
+        console.print("\n[red]✗[/red] Error: --mlflow-tracking-uri requires --mlflow-experiment")
+        _fail(
+            json_output,
+            "mlflow_experiment_required",
+            "--mlflow-tracking-uri requires --mlflow-experiment",
+        )
+
+    if mlflow_experiment:
+        try:
+            import mlflow
+            from autoxgb.integrations.mlflow import log_to_mlflow
+        except ImportError:
+            console.print(
+                "\n[red]✗[/red] MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'."
+            )
+            _fail(
+                json_output,
+                "mlflow_not_installed",
+                "MLflow is not installed. Install with 'uv sync --extra mlflow' or 'pip install mlflow-skinny'.",
+            )
+
     # Check file exists
     if not data_path.exists():
         console.print(f"\n[red]✗[/red] Error: Data file not found: {data_path}")
@@ -207,11 +228,8 @@ def train(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
             _fail(
@@ -371,10 +389,23 @@ def train(
     trainer.save(model_path)
     console.print(f"\n[green]✓[/green] Model saved to: {model_path}")
 
+    if mlflow_experiment:
+        if mlflow_tracking_uri:
+            mlflow.set_tracking_uri(mlflow_tracking_uri)
+        mlflow.set_experiment(mlflow_experiment)
+        with mlflow.start_run(run_name=output_dir.name):
+            card_path = output_dir / "model_card.md"
+            card_text = card_path.read_text(encoding="utf-8") if card_path.exists() else None
+            log_to_mlflow(trainer, input_example=X.head(5), model_card=card_text)
+        console.print(f"[green]✓[/green] Logged run to MLflow experiment: {mlflow_experiment}")
+
     # Generate evaluation report
     report_path: Path | None = None
     if trainer.training_metrics:
-        evaluator = ModelEvaluator(task=trainer.task)
+        # A forecasting model is scored with regression metrics.
+        evaluator = ModelEvaluator(
+            task="classification" if trainer.task == "classification" else "regression"
+        )
         evaluator.metrics = trainer.training_metrics
         report = evaluator.generate_report()
 
@@ -399,6 +430,26 @@ def train(
             "report_path": str(report_path) if report_path is not None else None,
         }
     return None
+
+
+@app.command("verify-artefact")
+def verify_artefact_command(
+    directory: Path = typer.Argument(..., help="Saved model directory or model file"),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> None:
+    """Verify saved evidence without loading a pickle or modifying files."""
+    from autoxgb.artefact import verify_artefact
+
+    problems = verify_artefact(directory)
+    if json_output:
+        typer.echo(json.dumps({"ok": not problems, "mismatches": problems}))
+    elif problems:
+        for problem in problems:
+            typer.echo(problem, err=True)
+    else:
+        typer.echo("Artefact verified")
+    if problems:
+        raise typer.Exit(code=1)
 
 
 @app.command(cls=_JsonUsageCommand)
@@ -448,19 +499,26 @@ def compare(
         files = [p.suffix.lower() == ".pkl" for p in paths]
         if all(files):
             frame = ws.load_data(data)
+            model_paths = dict.fromkeys(p.resolve() for p in paths)
             records = [
                 scoring_guard_for_file(p, frame, labelled=True, source="compare")
-                for p in dict.fromkeys(p.resolve() for p in paths)
+                for p in model_paths
             ]
+            benchmark = ws.load_data(benchmark_train) if benchmark_train is not None else None
+            if benchmark is not None:
+                records.extend(
+                    scoring_guard_for_file(
+                        p, benchmark, labelled=True, source="compare_benchmark_train"
+                    )
+                    for p in model_paths
+                )
             report = compare_models(
                 Classifier(AutoXGBTrainer.load(paths[0])),
                 Classifier(AutoXGBTrainer.load(paths[1])),
                 frame,
                 target=target,
                 time_column=time_column,
-                benchmark_train=(
-                    ws.load_data(benchmark_train) if benchmark_train is not None else None
-                ),
+                benchmark_train=benchmark,
             )
             for record in records:
                 record()
@@ -491,32 +549,39 @@ def compare(
     return None
 
 
-@app.command()
+@app.command(cls=_JsonUsageCommand)
+@_json_command
 def monitor(
     model: Path = typer.Argument(..., exists=True, dir_okay=False, help="Trained model (.pkl)"),
     data: Path = typer.Argument(
         ..., exists=True, dir_okay=False, help="Current data (CSV/Parquet)"
     ),
-) -> None:
-    """Print a Markdown stability report for a batch of unlabelled data."""
-    import pandas as pd
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
+    """Print a stability report for a batch of unlabelled data."""
     from autoxgb import AutoXGBTrainer
+    from autoxgb.governance.errors import GovernanceError
     from autoxgb.workspace import scoring_guard_for_file
 
+    def fail(code: str, message: str) -> NoReturn:
+        typer.echo(f"Cannot monitor model: {message}", err=True)
+        _fail(json_output, code, message)
+
     try:
-        if data.suffix.lower() == ".csv":
-            frame = pd.read_csv(data)
-        elif data.suffix.lower() in {".parquet", ".pq"}:
-            frame = pd.read_parquet(data)
-        else:
-            raise ValueError("Use a CSV or Parquet file for the current data")
+        frame = _load_dataframe(data)
+        if frame is None:
+            fail("unsupported_input_format", "Use a CSV or Parquet file for the current data")
         record = scoring_guard_for_file(model, frame, labelled=False, source="monitor")
         report = AutoXGBTrainer.load(model).monitor(frame)
         record()
+    except GovernanceError as exc:
+        fail(exc.code, exc.message)
     except (OSError, ValueError, KeyError) as exc:
-        typer.echo(f"Cannot monitor model: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
+        fail("monitoring_failed", str(exc))
+    if json_output:
+        return report
     typer.echo(report["markdown"], nl=False)
+    return None
 
 
 @app.command(cls=_JsonUsageCommand)
@@ -565,11 +630,8 @@ def validate(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             _fail(
                 json_output,
@@ -620,8 +682,11 @@ def validate(
 
     # Evaluate
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
-    evaluator = ModelEvaluator(task=trainer.task)
-    metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
+    # A forecasting model is scored with regression metrics.
+    evaluator = ModelEvaluator(
+        task="classification" if trainer.task == "classification" else "regression"
+    )
+    metrics = evaluator.evaluate(y.values, predictions, probabilities)
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics
 
@@ -672,6 +737,102 @@ def validate(
     return None
 
 
+@app.command(cls=_JsonUsageCommand)
+@_json_command
+def predict(
+    model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
+    data_path: Path = typer.Argument(..., help="Path to the rows to score (CSV/Parquet)"),
+    id_cols: Optional[str] = typer.Option(
+        None, "--id-cols", help="Comma-separated columns to copy next to each prediction"
+    ),
+    output: Path = typer.Option(
+        Path("predictions.csv"), "--output", "-o", help="Predictions file (.csv or .parquet)"
+    ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
+) -> dict[str, Any] | None:
+    """
+    Score new data with a trained model. No target column is needed.
+
+    Example:
+        autoxgb predict model.pkl today.parquet --id-cols timestamp,symbol -o preds.parquet
+    """
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+    from autoxgb._model_files import model_checks
+    from autoxgb.governance.errors import GovernanceError
+    from autoxgb.workspace import (
+        SUPPORTED_SUFFIXES,
+        keyed_predictions,
+        predict_with_probabilities,
+        read_id_columns,
+        scoring_guard_for_file,
+    )
+
+    def fail(code: str, message: str) -> NoReturn:
+        console.print(f"[red]✗[/red] {message}")
+        _fail(json_output, code, message)
+
+    if not data_path.exists():
+        fail("input_not_found", f"Data file not found: {data_path}")
+    if not model_path.exists():
+        fail("model_not_found", f"Model file not found: {model_path}")
+    if data_path.suffix.lower() not in SUPPORTED_SUFFIXES:
+        fail("unsupported_input_format", f"Unsupported file format: {data_path.suffix}")
+    if output.suffix.lower() not in SUPPORTED_SUFFIXES:
+        fail("unsupported_output_format", f"Unsupported output format: {output.suffix}")
+    if output.resolve() in (data_path.resolve(), model_path.resolve()):
+        fail("output_is_input", f"Output would overwrite an input file: {output}")
+
+    try:
+        if data_path.suffix.lower() == ".csv":
+            df = pd.read_csv(data_path)
+        else:
+            df = pd.read_parquet(data_path)
+    except Exception as e:
+        fail("input_read_failed", f"Error loading data: {e}")
+
+    try:
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
+        model_sha256 = model_checks(model_path.read_bytes())[".sha256"].decode("ascii")
+    except Exception as e:
+        fail("model_load_failed", f"Error loading model: {e}")
+
+    try:
+        columns = [c.strip() for c in id_cols.split(",")] if id_cols else []
+        ids = read_id_columns(df, columns, data_path)
+        record = scoring_guard_for_file(model_path, df, labelled=False, source="predict")
+        predictions, probabilities = predict_with_probabilities(trainer, df)
+        scored = keyed_predictions(trainer, ids, predictions, probabilities)
+    except GovernanceError as e:
+        fail(e.code, e.message)
+    except ValueError as e:
+        fail("prediction_failed", f"Error generating predictions: {e}")
+    scored["model_sha256"] = model_sha256
+    record()
+
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if output.suffix.lower() == ".csv":
+            scored.to_csv(output, index=False)
+        else:
+            scored.to_parquet(output, index=False)
+    except Exception as e:
+        fail("output_write_failed", f"Error writing predictions: {e}")
+    console.print(f"[green]✓[/green] Scored {len(scored)} rows with model {model_sha256}")
+    console.print(f"[green]✓[/green] Predictions saved to: {output}")
+
+    if json_output:
+        return {
+            "rows": len(scored),
+            "model_sha256": model_sha256,
+            "predictions_path": str(output),
+        }
+    return None
+
+
 @app.command()
 def explain(
     model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
@@ -679,7 +840,7 @@ def explain(
     output_dir: Path = typer.Option(
         Path("./explanations"), "--output", "-o", help="Output directory for SHAP reports"
     ),
-    n_samples: int = typer.Option(100, help="Number of samples for SHAP analysis"),
+    n_samples: int = typer.Option(100, min=1, help="Number of samples for SHAP analysis"),
     allow_unsigned: bool = typer.Option(
         False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
     ),
@@ -690,9 +851,9 @@ def explain(
     Example:
         autoxgb explain model.pkl test.csv --n-samples 500 --output ./shap_reports
     """
-    import pandas as pd
     from autoxgb import AutoXGBTrainer
     from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+    from autoxgb.governance.errors import GovernanceError
     from autoxgb.workspace import scoring_guard_for_file
 
     console.print(Panel.fit("[bold cyan]Model Explainability (SHAP Analysis)[/bold cyan]"))
@@ -712,15 +873,12 @@ def explain(
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix in [".parquet", ".pq"]:
-            df = pd.read_parquet(data_path)
-        else:
-            console.print("[red]✗[/red] Unsupported file format")
-            raise typer.Exit(code=1)
+        df = _load_dataframe(data_path)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+    if df is None:
+        console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
         raise typer.Exit(code=1)
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows")
@@ -734,12 +892,20 @@ def explain(
         raise typer.Exit(code=1)
 
     console.print("[green]✓[/green] Model loaded")
-    record = scoring_guard_for_file(model_path, df, labelled=False, source="explain")
+    try:
+        record = scoring_guard_for_file(model_path, df, labelled=False, source="explain")
+    except GovernanceError as e:
+        console.print(f"[red]✗[/red] {e.message}")
+        raise typer.Exit(code=1)
 
     # Preprocess data
     console.print("\n[yellow]⚙[/yellow]  Preprocessing data...")
     assert trainer.preprocessor is not None  # restored by AutoXGBTrainer.load()
-    X_encoded = trainer.preprocessor.transform(df)
+    try:
+        X_encoded = trainer.preprocessor.transform(df)
+    except ValueError as e:
+        console.print(f"[red]✗[/red] Error preparing data: {e}")
+        raise typer.Exit(code=1)
 
     # Sample if needed
     if len(X_encoded) > n_samples:
@@ -773,7 +939,7 @@ def explain(
 
     console.print("\n[bold]🎯 Top 10 Most Important Features:[/bold]")
     for idx, row in importance_df.head(10).iterrows():
-        console.print(f"  {idx+1}. {row['feature']}: {row['importance']:.6f}")  # type: ignore[operator]  # pandas-stubs: index label is Hashable (RangeIndex here)
+        console.print(f"  {idx + 1}. {row['feature']}: {row['importance']:.6f}")  # type: ignore[operator]  # pandas-stubs: index label is Hashable (RangeIndex here)
 
     # Generate comprehensive report
     console.print("\n[yellow]⚙[/yellow]  Generating SHAP visualizations and reports...")
@@ -791,6 +957,115 @@ def explain(
         console.print("[dim]Some plots require matplotlib to be properly configured[/dim]")
 
     console.print("\n[bold green]✨ SHAP analysis completed successfully![/bold green]")
+
+
+@app.command()
+def reasons(
+    model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
+    data_path: Path = typer.Argument(..., help="Data to explain (CSV/Parquet)"),
+    output: Path = typer.Option(
+        Path("reasons.json"), "--output", "-o", help="Output path (.json or .csv)"
+    ),
+    max_reasons: int = typer.Option(
+        4, "--max-reasons", min=1, help="Maximum adverse reasons per row"
+    ),
+    codes: Optional[Path] = typer.Option(
+        None, "--codes", help="Optional YAML or CSV reason-code mapping table"
+    ),
+    n_samples: int = typer.Option(
+        500, "--n-samples", min=1, help="Background sample size for SHAP"
+    ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
+) -> None:
+    """
+    Compute principal adverse-action reasons per row from folded SHAP values.
+
+    Example:
+        autoxgb reasons model.pkl applicants.csv --codes reason_codes.yaml -o reasons.json
+    """
+    import csv
+    import json
+
+    from autoxgb import AutoXGBTrainer
+    from autoxgb.explainability.reason_codes import compute_reason_codes
+    from autoxgb.governance.errors import GovernanceError
+    from autoxgb.workspace import scoring_guard_for_file
+
+    if not model_path.exists():
+        console.print(f"[red]✗[/red] Model file not found: {model_path}")
+        raise typer.Exit(code=1)
+    if not data_path.exists():
+        console.print(f"[red]✗[/red] Data file not found: {data_path}")
+        raise typer.Exit(code=1)
+
+    try:
+        df = _load_dataframe(data_path)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+    if df is None:
+        console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
+        raise typer.Exit(code=1)
+
+    try:
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading model: {e}")
+        raise typer.Exit(code=1)
+
+    try:
+        record = scoring_guard_for_file(model_path, df, labelled=False, source="reasons")
+    except GovernanceError as e:
+        console.print(f"[red]✗[/red] {e.message}")
+        raise typer.Exit(code=1)
+
+    try:
+        result = compute_reason_codes(
+            trainer,
+            df,
+            max_reasons=max_reasons,
+            codes=codes,
+            n_background=n_samples,
+        )
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error computing reason codes: {e}")
+        raise typer.Exit(code=1)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.suffix.lower() == ".csv":
+        fieldnames = ["row_index", "prediction", "probability", "codes_sha256"]
+        for rank in range(1, max_reasons + 1):
+            fieldnames.extend(
+                [
+                    f"reason_{rank}_code",
+                    f"reason_{rank}_feature",
+                    f"reason_{rank}_text",
+                    f"reason_{rank}_contribution",
+                ]
+            )
+        with open(output, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            for row in result["rows"]:
+                flat: dict[str, object] = {
+                    "row_index": row["row_index"],
+                    "prediction": row["prediction"],
+                    "probability": row.get("probability", ""),
+                    "codes_sha256": result["codes_sha256"] or "",
+                }
+                for r in row["reasons"]:
+                    rank = r["rank"]
+                    flat[f"reason_{rank}_code"] = r["code"]
+                    flat[f"reason_{rank}_feature"] = r["feature"]
+                    flat[f"reason_{rank}_text"] = r["text"]
+                    flat[f"reason_{rank}_contribution"] = r["contribution"]
+                writer.writerow(flat)
+    else:
+        output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    record()
+    console.print(f"[green]✓[/green] Wrote reason codes for {result['n_rows']} rows to {output}")
 
 
 @app.command()
@@ -850,21 +1125,39 @@ def serve(
             "Also read from AUTOXGB_CORS_ORIGINS (comma-separated)."
         ),
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Start the AutoXGBoost API server for Studio UI.
 
     This server provides ML operations (training, prediction, analysis)
-    for the Studio frontend. It has no authentication, so it binds to
-    127.0.0.1 and refuses browser requests from origins other than the
-    Studio's (see --cors-origin).
+    for the Studio frontend. By default it has no authentication, so it binds
+    to 127.0.0.1 and refuses browser requests from origins other than the
+    Studio's (see --cors-origin). With --tokens-file every route except
+    /health needs a bearer token with the right scope.
 
     Example:
         autoxgb serve --port 8000
         autoxgb serve --port 3001 --reload
         autoxgb serve --cors-origin http://localhost:5173
+        autoxgb serve --host 0.0.0.0 --tokens-file tokens.toml
     """
     from autoxgb.utils.logger import json_logging
+
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
 
     data_dir.mkdir(parents=True, exist_ok=True)
     if not json_logging():
@@ -896,6 +1189,7 @@ def serve(
             reload=reload,
             data_dir=str(data_dir),
             cors_origins=cors_origin or None,
+            insecure_no_auth=insecure_no_auth,
         )
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
@@ -912,11 +1206,13 @@ def forecast(
     data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
     timestamp_col: str = typer.Argument(..., help="Timestamp column name"),
     target: str = typer.Argument(..., help="Target column name"),
-    horizon: int = typer.Option(7, help="Forecast horizon (steps ahead)"),
+    horizon: int = typer.Option(7, min=1, help="Forecast horizon (steps ahead)"),
     frequency: str = typer.Option(
         "D", help="Data frequency (D=daily, H=hourly, W=weekly, M=monthly)"
     ),
-    steps: int = typer.Option(None, help="Number of steps to forecast (default: same as horizon)"),
+    steps: int = typer.Option(
+        None, min=1, help="Number of steps to forecast (default: same as horizon)"
+    ),
     output_dir: Path = typer.Option(Path("./forecasts"), help="Output directory for forecasts"),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
@@ -933,16 +1229,11 @@ def forecast(
         )
     )
 
-    import pandas as pd
-
     # Load data
     console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
     try:
-        if data_path.suffix == ".csv":
-            df = pd.read_csv(data_path)
-        elif data_path.suffix == ".parquet":
-            df = pd.read_parquet(data_path)
-        else:
+        df = _load_dataframe(data_path)
+        if df is None:
             console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
             console.print("[dim]Supported formats: .csv, .parquet[/dim]")
             _fail(
@@ -1080,6 +1371,19 @@ def mcp(
     home: Optional[Path] = typer.Option(
         None, "--home", help="Workspace directory (default: $AUTOXGB_HOME or ~/.autoxgb)"
     ),
+    tokens_file: Optional[Path] = typer.Option(
+        None,
+        "--tokens-file",
+        help=(
+            "TOML file of hashed bearer tokens and scopes for HTTP transports; turns authentication on. "
+            "Also read from AUTOXGB_API_TOKENS_FILE. See `autoxgb hash-token`."
+        ),
+    ),
+    insecure_no_auth: bool = typer.Option(
+        False,
+        "--insecure-no-auth",
+        help="Silence the warning about binding to a non-loopback host without tokens.",
+    ),
 ) -> None:
     """
     Run the AutoXGBoost MCP server (for Claude, Cursor, VS Code, agent SDKs).
@@ -1087,10 +1391,50 @@ def mcp(
     Example:
         autoxgb mcp
         autoxgb mcp --transport streamable-http --port 8765
+        autoxgb mcp --transport streamable-http --tokens-file tokens.toml
     """
     from autoxgb.mcp_server import main as mcp_main
 
-    mcp_main(transport=transport, host=host, port=port, home=str(home) if home else None)
+    if tokens_file is not None:
+        os.environ["AUTOXGB_API_TOKENS_FILE"] = str(tokens_file)
+    mcp_main(
+        transport=transport,
+        host=host,
+        port=port,
+        home=str(home) if home else None,
+        insecure_no_auth=insecure_no_auth,
+    )
+
+
+@app.command("hash-token")
+def hash_token_command(
+    name: str = typer.Option("studio", "--name", help="Name recorded with the token."),
+    scope: List[str] = typer.Option(
+        ["read"], "--scope", help="read, train or admin. Repeat for several."
+    ),
+) -> None:
+    """
+    Create a random bearer token and print it with a [[tokens]] entry for the tokens file.
+
+    The token is shown once; only its SHA-256 hash goes in the file.
+
+    Example:
+        autoxgb hash-token --name alice --scope train >> tokens.toml
+    """
+    import secrets
+
+    from autoxgb.api.auth import SCOPES, hash_token
+
+    bad = [s for s in scope if s not in SCOPES]
+    if bad:
+        console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
+        raise typer.Exit(code=2)
+    token = secrets.token_urlsafe(32)
+    scopes = ", ".join(f'"{s}"' for s in scope)
+    typer.echo(f"# token (keep it secret, shown once): {token}", err=True)
+    typer.echo(
+        f'[[tokens]]\nname = {json.dumps(name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
+    )
 
 
 if __name__ == "__main__":

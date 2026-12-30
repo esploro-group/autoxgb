@@ -164,7 +164,12 @@ print(f"Number of folds: {results['n_folds']}")
 print("\nOverall metrics:")
 for metric, value in results["overall_metrics"].items():
     if not metric.endswith("_mean") and not metric.endswith("_std"):
-        print(f"  {metric}: {value:.3f}")
+        if metric == "mape":
+            print(f"  {metric}: {value:.2%}")
+        elif metric == "smape":
+            print(f"  {metric}: {value:.2f}%")
+        else:
+            print(f"  {metric}: {value:.3f}")
 
 
 # Example 7: Automatic Lag Selection
@@ -221,7 +226,7 @@ metrics = metrics_calc.calculate_all(y_true=y_true, y_pred=y_pred, y_train=y_tra
 print("\nTemporal forecast metrics:")
 print(f"  MAE: {metrics['mae']:.3f}")
 print(f"  RMSE: {metrics['rmse']:.3f}")
-print(f"  MAPE: {metrics['mape']:.2f}%")
+print(f"  MAPE: {metrics['mape']:.2%}")
 print(f"  SMAPE: {metrics['smape']:.2f}%")
 print(f"  MASE: {metrics['mase']:.3f} (< 1.0 is good)")
 print(f"  Forecast Bias: {metrics['bias']:.3f} (close to 0 is good)")

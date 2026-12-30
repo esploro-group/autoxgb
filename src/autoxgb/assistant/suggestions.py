@@ -144,8 +144,8 @@ class SuggestionsEngine:
     def _check_data_types(self, df: pd.DataFrame):
         """Check for potential data type issues."""
         for col in df.columns:
-            # Check if numeric column is stored as object
-            if df[col].dtype == "object":
+            # Check if numeric column is stored as object or string
+            if df[col].dtype == "object" or pd.api.types.is_string_dtype(df[col].dtype):
                 try:
                     # Try converting to numeric
                     numeric_vals = pd.to_numeric(df[col], errors="coerce")
@@ -167,6 +167,8 @@ class SuggestionsEngine:
     def _check_temporal_features(self, df: pd.DataFrame):
         """Check for date columns and suggest temporal features."""
         for col in df.columns:
+            if pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_bool_dtype(df[col]):
+                continue
             if "date" in str(col).lower() or "time" in str(col).lower():
                 try:
                     # Try parsing as datetime
@@ -191,7 +193,7 @@ class SuggestionsEngine:
 
     def _check_categorical_encoding(self, df: pd.DataFrame):
         """Check for categorical columns that need encoding."""
-        for col in df.select_dtypes(include=["object", "category"]).columns:
+        for col in df.select_dtypes(include=["object", "string", "category"]).columns:
             n_unique = df[col].nunique()
 
             if n_unique > 100:
@@ -281,14 +283,16 @@ class SuggestionsEngine:
 
         if len(numeric_cols) > 1:
             corr_matrix = df[numeric_cols].corr().abs()
+            correlations = corr_matrix.to_numpy(dtype=float)
 
             # Find pairs with correlation > 0.9
             high_corr = []
             for i in range(len(corr_matrix.columns)):
                 for j in range(i + 1, len(corr_matrix.columns)):
-                    if corr_matrix.iloc[i, j] > 0.9:  # type: ignore[operator]  # pandas-stubs: iloc scalar is a broad union
+                    correlation = float(correlations[i, j])
+                    if correlation > 0.9:
                         high_corr.append(
-                            (corr_matrix.columns[i], corr_matrix.columns[j], corr_matrix.iloc[i, j])
+                            (corr_matrix.columns[i], corr_matrix.columns[j], correlation)
                         )
 
             if high_corr:
@@ -311,8 +315,8 @@ class SuggestionsEngine:
         if len(numeric_cols) > 0:
             # Check if features have very different scales
             ranges = df[numeric_cols].max() - df[numeric_cols].min()
-            max_range = ranges.max()
-            min_range = ranges[ranges > 0].min() if (ranges > 0).any() else 1
+            max_range = float(ranges.max())
+            min_range = float(ranges[ranges > 0].min()) if (ranges > 0).any() else 1.0
 
             if max_range / min_range > 1000:
                 self.suggestions.append(

@@ -89,6 +89,12 @@ class ConversationalAssistant:
         gpt4, claude, bedrock and openai-compatible. For azure-openai, supply
         the deployment name, azure_endpoint and api_version instead.
         """
+        if (
+            isinstance(context_window, bool)
+            or not isinstance(context_window, int)
+            or context_window < 0
+        ):
+            raise ValueError("context_window must be a non-negative integer")
         self.llm_provider = llm_provider
         self.api_key = api_key
         self.context_window = context_window
@@ -175,11 +181,13 @@ class ConversationalAssistant:
             )
         )
 
-        # Trim history to context window
-        if len(self.context.conversation_history) > self.context_window * 2:
-            self.context.conversation_history = self.context.conversation_history[
-                -(self.context_window * 2) :
-            ]
+        # Trim history to context window. A window of 0 keeps no history:
+        # history[-0:] would be the whole list, so clear it explicitly.
+        limit = self.context_window * 2
+        if len(self.context.conversation_history) > limit:
+            self.context.conversation_history = (
+                self.context.conversation_history[-limit:] if limit else []
+            )
 
         return response
 
@@ -196,17 +204,18 @@ class ConversationalAssistant:
         message_lower = message.lower()
         parameters = {}
 
+        def _has_any(keywords: List[str]) -> bool:
+            return any(re.search(rf"\b{re.escape(word)}", message_lower) for word in keywords)
+
         # Training intents
-        if any(word in message_lower for word in ["train", "build", "create model", "fit"]):
-            if any(
-                word in message_lower for word in ["forecast", "predict", "time series", "temporal"]
-            ):
+        if _has_any(["train", "build", "create model", "fit"]):
+            if _has_any(["forecast", "predict", "time series", "temporal"]):
                 intent = Intent.FORECAST
                 parameters["action"] = "train"
-            elif any(word in message_lower for word in ["classif", "churn", "detect"]):
+            elif _has_any(["classif", "churn", "detect"]):
                 intent = Intent.TRAIN_MODEL
                 parameters["task"] = "classification"
-            elif any(word in message_lower for word in ["regress", "estimate", "predict value"]):
+            elif _has_any(["regress", "estimate", "predict value"]):
                 intent = Intent.TRAIN_MODEL
                 parameters["task"] = "regression"
             else:
@@ -214,38 +223,28 @@ class ConversationalAssistant:
                 parameters["task"] = "auto"
 
         # Forecasting intents
-        elif any(word in message_lower for word in ["forecast", "predict future", "project"]):
+        elif _has_any(["forecast", "predict future", "project"]):
             intent = Intent.FORECAST
             parameters["action"] = "predict"
 
         # Explanation intents
-        elif any(
-            word in message_lower
-            for word in ["explain", "why", "interpret", "shap", "feature importance"]
-        ):
+        elif _has_any(["explain", "why", "interpret", "shap", "feature importance"]):
             intent = Intent.EXPLAIN
 
         # Data analysis intents
-        elif any(
-            word in message_lower
-            for word in ["analyze", "explore", "show data", "statistics", "summary"]
-        ):
+        elif _has_any(["analyze", "explore", "show data", "statistics", "summary"]):
             intent = Intent.ANALYZE_DATA
 
         # Tuning intents
-        elif any(
-            word in message_lower for word in ["tune", "optimize", "hyperparameter", "improve"]
-        ):
+        elif _has_any(["tune", "optimize", "hyperparameter", "improve"]):
             intent = Intent.TUNE_PARAMETERS
 
         # Comparison intents
-        elif any(
-            word in message_lower for word in ["compare", "difference", "better", "versus", "vs"]
-        ):
+        elif _has_any(["compare", "difference", "better", "versus", "vs"]):
             intent = Intent.COMPARE_MODELS
 
         # Help intents
-        elif any(word in message_lower for word in ["help", "how to", "what can", "guide"]):
+        elif _has_any(["help", "how to", "what can", "guide"]):
             intent = Intent.HELP
 
         else:
@@ -273,17 +272,16 @@ class ConversationalAssistant:
             if len(columns) >= 2:
                 params["timestamp"] = columns[1]
 
-        # Extract numbers (for horizon, steps, etc.)
-        numbers = re.findall(r"\b(\d+)\b", message)
-        if numbers:
-            # Common patterns: "30 days", "7 steps", "100 trials"
-            for i, num in enumerate(numbers):
-                if i < len(message.split()):
-                    next_word = message.split()[min(i + 1, len(message.split()) - 1)].lower()
-                    if next_word in ["day", "days", "step", "steps"]:
-                        params["horizon"] = int(num)
-                    elif next_word in ["trial", "trials", "iteration", "iterations"]:
-                        params["n_trials"] = int(num)
+        # Extract numbers (for horizon, steps, etc.): the unit is the word
+        # that follows each number, e.g. "30 days", "7 steps", "100 trials"
+        tokens = re.findall(r"[A-Za-z]+|\d+", message)
+        for i, token in enumerate(tokens):
+            if token.isdigit() and i + 1 < len(tokens):
+                next_word = tokens[i + 1].lower()
+                if next_word in ["day", "days", "step", "steps"]:
+                    params["horizon"] = int(token)
+                elif next_word in ["trial", "trials", "iteration", "iterations"]:
+                    params["n_trials"] = int(token)
 
         return params
 

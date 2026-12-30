@@ -50,3 +50,29 @@ def test_valid_registration_and_promotion_stages(tmp_path, stage):
     assert registry.get_model(version=version)["stage"] == stage
     assert registry.promote_model(version, stage)
     assert registry.get_model(version=version)["stage"] == stage
+
+
+@pytest.mark.parametrize("stage", ["Production", ""])
+def test_list_versions_rejects_invalid_stage(tmp_path, stage):
+    registry, model = make_registry(tmp_path)
+    registry.register_model(model, stage="production")
+
+    with pytest.raises(ValueError) as error:
+        registry.list_versions(stage=stage)
+
+    message = str(error.value)
+    assert repr(stage) in message
+    assert all(allowed in message for allowed in STAGES)
+
+
+def test_list_versions_filters_by_valid_stage(tmp_path):
+    registry, model = make_registry(tmp_path)
+    dev_version = registry.register_model(model, stage="development")
+    prod_version = registry.register_model(model, stage="production")
+
+    prod_df = registry.list_versions(stage="production")
+    assert prod_df["version"].tolist() == [prod_version]
+    assert prod_df["stage"].tolist() == ["production"]
+
+    all_df = registry.list_versions()
+    assert all_df["version"].tolist() == [dev_version, prod_version]

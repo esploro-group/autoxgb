@@ -4,6 +4,7 @@ Pipeline data models.
 Defines the structure for pipelines, steps, and execution runs.
 """
 
+from collections import Counter
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, field
@@ -91,9 +92,7 @@ class PipelineStep:
                 {
                     "status": self.result.status.value,
                     "output": (
-                        str(self.result.output)[:500]
-                        if self.result and self.result.output
-                        else None
+                        str(self.result.output)[:500] if self.result.output is not None else None
                     ),
                     "error": self.result.error,
                     "duration_seconds": self.result.duration_seconds,
@@ -164,7 +163,10 @@ class Pipeline:
         if not self.steps:
             errors.append("Pipeline must have at least one step")
 
-        step_ids = {s.id for s in self.steps}
+        step_ids = Counter(step.id for step in self.steps)
+        for step_id, count in step_ids.items():
+            if count > 1:
+                errors.append(f"Step id '{step_id}' is used by more than one step")
 
         for step in self.steps:
             # Check dependencies exist

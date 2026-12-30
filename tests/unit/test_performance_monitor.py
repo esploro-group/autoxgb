@@ -111,7 +111,7 @@ def test_rising_accuracy_uses_only_the_requested_window():
     assert monitor.calculate_trend("accuracy", window=2) == pytest.approx(0.1)
 
 
-@pytest.mark.parametrize("window", [-1, 0, 1])
+@pytest.mark.parametrize("window", [-1, 0, 1, 2.5, "5", True])
 def test_trend_rejects_short_window_even_without_history(window):
     monitor = PerformanceMonitor(task_type="regression")
 
@@ -158,6 +158,25 @@ def test_good_batch_without_a_baseline_is_not_degraded():
 
     assert monitor.is_degraded() is False
     assert monitor.get_degradation_alerts().empty
+
+
+def test_exact_list_predictions_are_not_degraded():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([10.0, 20.0, 30.0], [10.0, 20.0, 30.0])
+
+    assert "error" not in metrics
+    assert metrics["mape"] == 0.0
+    assert monitor.is_degraded() is False
+
+
+def test_list_input_with_a_zero_actual_skips_mape():
+    monitor = PerformanceMonitor("regression")
+
+    metrics = monitor.log_performance([0.0, 2.0], [1.0, 2.0])
+
+    assert "error" not in metrics
+    assert "mape" not in metrics
 
 
 @pytest.mark.parametrize("task_type", ["Classification", "classifier", "binary", ""])
@@ -265,3 +284,103 @@ def test_multiclass_probabilities_use_weighted_ovr_auc():
 
     assert metrics["roc_auc"] == pytest.approx(1.0)
     assert metrics["log_loss"] == pytest.approx(-np.mean(np.log([0.8, 0.8, 0.8, 0.2])))
+
+
+@pytest.mark.parametrize("lookback_periods", [0, -1, True, 1.5, "1"])
+def test_is_degraded_rejects_invalid_lookback_periods(lookback_periods):
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    with pytest.raises(ValueError, match="lookback_periods"):
+        monitor.is_degraded(lookback_periods)
+
+
+def test_is_degraded_lookback_counts_only_recent_periods():
+    monitor = _monitor({"rmse": 1.0})
+    monitor.log_performance(np.array([0.0, 0, 0]), np.array([5.0, 5, 5]))
+    monitor.log_performance(np.array([0.0, 1, 2]), np.array([0.0, 1, 2]))
+
+    assert monitor.is_degraded(1) is False
+    assert monitor.is_degraded(2) is True
+
+
+def test_report_formats_missing_and_numeric_baselines():
+    monitor = _monitor({"mae": None, "rmse": 1.0})
+    monitor.log_performance([1.0, 2.0], [1.0, 2.0])
+
+    report = monitor.generate_report()
+
+    assert "- **mae:** None" in report
+    assert "- **rmse:** 1.0000" in report
+
+
+def test_r2_score_baseline_is_checked_for_regression():
+    # The trainer/CLI name the metric "r2_score"; a baseline keyed that way
+    # must be compared, not silently skipped (issue #619).
+    monitor = _monitor({"r2_score": 0.9})
+    y_true = np.arange(20, dtype=float)
+    y_pred = y_true + np.tile([3.0, -3.0], 10)  # R² well below 0.9
+
+    metrics = monitor.log_performance(y_true, y_pred)
+
+    assert metrics["r2_score"] == metrics["r2"] < 0.9
+    assert monitor.is_degraded() is True
+    degraded = monitor.performance_history[-1]["degraded_metrics"]
+    assert [entry["metric"] for entry in degraded] == ["r2_score"]
+
+
+def test_calculate_trend_is_zero_for_constant_metric():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    y_pred = y_true + 0.5
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    assert monitor.calculate_trend("mae") == 0.0
+
+
+def test_report_marks_flat_trend_as_stable():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    y_pred = y_true + 0.5
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    report = monitor.generate_report()
+
+    assert "- **mae:** ➡️ Stable (slope: 0.000000)" in report
+
+
+def test_report_no_baseline_with_enough_periods_says_so():
+    monitor = PerformanceMonitor("regression")
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    for _ in range(5):
+        monitor.log_performance(y_true, y_true + 0.5)
+
+    report = monitor.generate_report()
+
+    assert "need at least 5 periods" not in report
+    assert "No baseline metrics set, so no trends are shown" in report
+
+
+def test_report_baseline_without_computable_trend_is_not_empty():
+    monitor = PerformanceMonitor("classification", baseline_metrics={"roc_auc": 0.9})
+    y_true = np.array([0, 1, 0, 1])
+    y_pred = np.array([0, 1, 1, 1])
+    for _ in range(5):
+        monitor.log_performance(y_true, y_pred)
+
+    report = monitor.generate_report()
+
+    trends = report.split("## Performance Trends")[1].strip()
+    assert trends
+    assert "No trend could be computed for the baseline metrics" in report
+
+
+def test_report_few_periods_with_baseline_still_asks_for_more():
+    monitor = PerformanceMonitor("regression", baseline_metrics={"mae": 1.0})
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    for _ in range(3):
+        monitor.log_performance(y_true, y_true + 0.5)
+
+    assert "need at least 5 periods" in monitor.generate_report()

@@ -20,6 +20,10 @@ from autoxgb.mlops import ModelRegistry
         ("count", {"count": np.uint64(5)}, {"count": np.uint64(2)}, -3, -60.0),
         ("loss", {"loss": np.float32(0.5)}, {"loss": np.float32(0.25)}, -0.25, -50.0),
         ("score", {"score": np.int64(3)}, {"score": np.int64(5)}, 2, pytest.approx(200 / 3)),
+        ("r2_up", {"r2_up": -2.0}, {"r2_up": -1.0}, 1.0, 50.0),
+        ("r2", {"r2": -0.5}, {"r2": 0.1}, pytest.approx(0.6), pytest.approx(120.0)),
+        ("r2", {"r2": 0.1}, {"r2": -0.5}, pytest.approx(-0.6), pytest.approx(-600.0)),
+        ("r2_down", {"r2_down": -1.0}, {"r2_down": -2.0}, -1.0, -100.0),
     ],
 )
 def test_compare_models(tmp_path, metric, metrics1, metrics2, diff, pct_change):
@@ -63,3 +67,37 @@ def test_generate_report_distinguishes_booleans_from_integers(tmp_path):
 
     assert "- count: 1.0000" in lines
     assert "- passed: True" in lines
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["", ".", "..", "../outside", "a/b", "a\\b"],
+)
+def test_invalid_model_name_raises_without_creating_directories(tmp_path, model_name):
+    with pytest.raises(ValueError, match="model_name must be a single folder name"):
+        ModelRegistry(tmp_path / "registry", model_name)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_valid_model_name_creates_metadata_on_register(tmp_path):
+    model_file = tmp_path / "model.pkl"
+    model_file.write_bytes(b"model")
+    registry = ModelRegistry(tmp_path / "registry", "churn_model")
+    registry.register_model(model_file, metrics={"accuracy": 0.92})
+
+    assert (tmp_path / "registry" / "churn_model" / "metadata.json").exists()
+
+
+def test_numpy_metadata_survives_registry_reload(tmp_path):
+    model_file = tmp_path / "model.pkl"
+    model_file.write_bytes(b"model")
+    registry = ModelRegistry(tmp_path / "registry", "example")
+    metadata = {"n_rows": np.int64(100), "auc_floor": np.float32(0.7), "label": "baseline"}
+    version = registry.register_model(model_file, metadata=metadata)
+
+    reloaded = ModelRegistry(tmp_path / "registry", "example")
+    saved = reloaded.get_model(version)["metadata"]
+    assert saved["n_rows"] == 100
+    assert saved["auc_floor"] == pytest.approx(0.7)
+    assert saved["label"] == "baseline"

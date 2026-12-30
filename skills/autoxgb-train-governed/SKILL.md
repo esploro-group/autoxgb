@@ -29,22 +29,27 @@ holdout sealed. Your job is to stay inside the experiment and report what it rec
    without one, validation is a random split that leaks the future.
 2. **Pick the holdout before any fit.** Choose `holdout_start` (ISO date) so that about the
    last 20 to 25 per cent of the time range is held out. Name identifier columns (`loan_id`,
-   `customer_id`) as `id_columns`. Tell the user the window you chose and why.
-3. **Start the experiment.** `start_experiment(path, target, time_column, holdout_start,
-   id_columns, name)`. Keep the `experiment_id`. Rows on or after `holdout_start` are sealed.
+   `customer_id`) as `id_columns`. For repeated entities, declare the ID as `entity_column`
+   to measure distinct nonmissing OOT ID overlap. Use `entity_disjoint=true` when the
+   intended use requires unseen entities. Tell the user the window you chose and why.
+3. **Start the experiment.** `start_experiment` with the chosen named arguments. Keep the
+   `experiment_id`. Rows on or after `holdout_start` are sealed through any declared
+   `holdout_end` (inclusive).
 4. **Check leakage.** For binary group comparisons, pass the same `evaluation_only_columns`
    to `check_leakage` and `fit`. Keep them out of `drop_columns`. Findings on these columns
    are warnings. Only the selected model gets a group table, after the out-of-time unseal.
    Call `check_leakage(experiment_id)`. For each finding read `code`, `column`,
-   `evidence` and `suggested_action`. Errors block the fit. Drop the column, or put it in
-   `acknowledged` as `{column: reason}` only after you have checked, and can say, why it is
-   known at decision time. Report warnings (`time_proxy`, `outcome_name`, a `missingness_proxy`
+   `evidence` and `suggested_action`. Errors block the fit. For feature errors, drop the
+   column, or put it in `acknowledged` as `{column: reason}` only after you have checked,
+   and can say, why it is known at decision time. For strict entity overlap, use an
+   entity-disjoint holdout in a new experiment; dropping or acknowledging the ID cannot
+   resolve it. Report warnings (`entity_overlap`, `time_proxy`, `outcome_name`, a `missingness_proxy`
    below the error threshold) to the user; do not silently drop or keep them.
 5. **Fit on development rows.** `fit(experiment_id, n_trials, drop_columns, n_splits, gap,
    metric)`. With a time column this is expanding-window walk-forward tuning. Set `gap` to the
    label horizon in rows when labels overlap (for example a 12-month default flag). `fit` is
    synchronous: start with `n_trials` 5 to 10. If the result is `ok: false`, act on
-   `error.code` and `error.next_actions` (for `LEAKAGE_DETECTED`, `details.columns_to_drop`).
+   `error.code` and `error.next_actions` (for feature leakage, `details.columns_to_drop`).
    For `FIT_FAILED`, read `error.message` for the reason and `error.details.fit` for the fit
    number. The attempt was counted. Check `experiment_report` against the agreed budget before
    retrying. `monotone_constraints` work only on numeric columns that are not encoded as

@@ -157,10 +157,14 @@ def test_full_tool_flow(tmp_path, credit_csv):
                                 "region": "north",
                             }
                         ],
+                        "id_columns": ["application_date"],
                     },
                 )
             )
             assert pred["n_rows"] == 1 and len(pred["probabilities"][0]) == 2
+            [keyed] = pred["records"]
+            assert keyed["application_date"] == "2020-01-01"
+            assert keyed["prediction"] == pred["predictions"][0]
 
             current = tmp_path / "current.csv"
             pd.read_csv(credit_csv).drop(columns="default").to_csv(current, index=False)
@@ -421,6 +425,36 @@ def test_period_split_through_mcp(tmp_path, credit_csv, gap, last_train):
     anyio.run(run)
 
 
+def test_purged_kfold_through_mcp(tmp_path, credit_csv):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "application_date",
+                "cv": "purged_kfold",
+                "label_horizon": 2,
+                "embargo": 1,
+                "n_trials": 1,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            model = {"model_id": job["result"]["model_id"]}
+            saved = _payload(await client.call_tool("get_model", model))
+            info = saved["validation"]
+            assert info["strategy"] == "purged_kfold"
+            assert (info["label_horizon"], info["embargo"]) == (2, 1)
+            card = _payload(await client.call_tool("generate_model_card", model))
+            assert "### Purged k-fold" in card["markdown"]
+            assert "### Walk-forward" not in card["markdown"]
+            assert _err(await client.call_tool("train_model", {**params, "embargo": -1}))
+
+    anyio.run(run)
+
+
 def test_entity_exclusions_through_mcp(tmp_path, credit_csv):
     df = pd.read_csv(credit_csv)
     df["day"] = np.arange(len(df))
@@ -617,6 +651,8 @@ def test_governed_model_keeps_its_seal_in_the_main_server(tmp_path, credit_csv):
     frame[frame.application_date >= "2019-11-01"].to_csv(tail, index=False)
     later = tmp_path / "later.csv"
     frame[frame.application_date > "2019-11-30"].to_csv(later, index=False)
+    benchmark = tmp_path / "benchmark.csv"
+    frame[frame.application_date.between("2019-11-01", "2019-11-30")].to_csv(benchmark, index=False)
     server = create_server(ws)
 
     async def run():
@@ -630,6 +666,14 @@ def test_governed_model_keeps_its_seal_in_the_main_server(tmp_path, credit_csv):
                 await client.call_tool("compare_models", args | {"path": str(later)})
             )
             assert outside["rows"] == 26
+            refused_benchmark = _payload(
+                await client.call_tool(
+                    "compare_models", args | {"path": str(later), "benchmark_train": str(benchmark)}
+                )
+            )
+            assert refused_benchmark["ok"] is False
+            assert refused_benchmark["error"]["code"] == "HOLDOUT_SEALED"
+            assert refused_benchmark["error"]["details"]["rows_in_window"] == 30
             assert not exp.ledger.entries("holdout_evaluated")
 
             predicted = _payload(
@@ -712,5 +756,77 @@ def test_cancel_active_and_queued_jobs(tmp_path, credit_csv, monkeypatch):
                     await anyio.sleep(0.1)
             assert _payload(await client.call_tool("cancel_job", active)) == current
             assert not list(ws.models_dir.iterdir())
+
+    anyio.run(run)
+
+
+def test_profile_rejects_a_header_only_file(tmp_path):
+    from autoxgb.workspace import WorkspaceError
+
+    csv = tmp_path / "empty.csv"
+    csv.write_text("a,b\n")
+    with pytest.raises(WorkspaceError, match="no rows or no columns"):
+        Workspace(tmp_path / "ws").profile_dataset(csv)
+
+
+def test_profile_classifies_high_cardinality_text_target(tmp_path):
+    csv = tmp_path / "labels.csv"
+    pd.DataFrame({"x": range(25), "label": [f"class_{i}" for i in range(25)]}).to_csv(
+        csv, index=False
+    )
+
+    profile = Workspace(tmp_path / "ws").profile_dataset(csv, target="label")
+
+    assert profile["target"]["name"] == "label"
+    assert profile["target"]["suggested_task"] == "classification"
+    assert len(profile["target"]["class_balance"]) == 25
+
+
+def test_profile_treats_high_cardinality_numeric_target_as_regression(tmp_path):
+    csv = tmp_path / "numbers.csv"
+    values = list(range(25))
+    pd.DataFrame({"x": range(25), "target": values}).to_csv(csv, index=False)
+
+    profile = Workspace(tmp_path / "ws").profile_dataset(csv, target="target")
+
+    assert profile["target"]["name"] == "target"
+    assert profile["target"]["suggested_task"] == "regression"
+    assert profile["target"]["mean"] == pytest.approx(12.0)
+    assert profile["target"]["std"] == pytest.approx(pd.Series(values).std())
+
+
+def test_tool_annotations_mark_scoring_tools_as_writes(tmp_path):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            by_name = {
+                t.name: bool(getattr(t.annotations, "readOnlyHint", False))
+                for t in (await client.list_tools()).tools
+            }
+            read_only = {
+                "profile_dataset",
+                "list_domain_templates",
+                "get_job",
+                "list_jobs",
+                "list_models",
+                "get_model",
+                "inventory",
+            }
+            writes = {
+                "train_model",
+                "cancel_job",
+                "predict",
+                "compare_models",
+                "check_stability",
+                "explain_model",
+                "adverse_action_reasons",
+                "generate_model_card",
+            }
+            assert set(by_name) == read_only | writes
+            for name in read_only:
+                assert by_name[name] is True, name
+            for name in writes:
+                assert by_name[name] is False, name
 
     anyio.run(run)

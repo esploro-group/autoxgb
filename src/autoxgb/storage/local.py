@@ -35,7 +35,15 @@ class LocalStorage(StorageBackend):
             (self.base_path / subdir).mkdir(parents=True, exist_ok=True)
 
     def _get_full_path(self, key: str) -> Path:
-        """Get full filesystem path for a key."""
+        """Get full filesystem path for a key.
+
+        Raises:
+            ValueError: If the key is absolute or resolves outside ``base_path``.
+        """
+        base = self.base_path.resolve()
+        path = (base / key).resolve()
+        if Path(key).is_absolute() or not path.is_relative_to(base):
+            raise ValueError(f"storage key must stay inside the storage folder: {key!r}")
         return self.base_path / key
 
     def save(
@@ -92,7 +100,15 @@ class LocalStorage(StorageBackend):
         return self._get_full_path(key).exists()
 
     def list(self, prefix: str = "", suffix: str = "") -> List[str]:
-        """List files matching prefix and suffix."""
+        """List files matching prefix and suffix.
+
+        Raises:
+            ValueError: If the prefix is absolute or resolves outside
+                ``base_path``, as with the other storage methods.
+        """
+        if prefix:
+            self._get_full_path(prefix)
+
         results = []
 
         # Determine search directory
@@ -113,7 +129,7 @@ class LocalStorage(StorageBackend):
         for path in search_dir.rglob("*"):
             if path.is_file():
                 # Get key relative to base path
-                key = str(path.relative_to(self.base_path))
+                key = path.relative_to(self.base_path).as_posix()
 
                 # Apply filters
                 if prefix and not key.startswith(prefix):

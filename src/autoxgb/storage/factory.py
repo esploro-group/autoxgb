@@ -89,12 +89,17 @@ def _config_from_env() -> StorageConfig:
         AUTOXGB_AWS_ACCESS_KEY_ID: AWS access key
         AUTOXGB_AWS_SECRET_ACCESS_KEY: AWS secret key
     """
-    storage_type_str = os.environ.get("AUTOXGB_STORAGE_TYPE", "local").lower()
+    raw_storage_type = os.environ.get("AUTOXGB_STORAGE_TYPE", "local")
+    storage_type_str = raw_storage_type.strip().lower()
 
     try:
         storage_type = StorageType(storage_type_str)
-    except ValueError:
-        storage_type = StorageType.LOCAL
+    except ValueError as error:
+        supported = ", ".join(member.value for member in StorageType)
+        raise ValueError(
+            f"Unsupported AUTOXGB_STORAGE_TYPE value: {raw_storage_type!r}. "
+            f"Expected one of: {supported}."
+        ) from error
 
     config = StorageConfig(
         storage_type=storage_type,

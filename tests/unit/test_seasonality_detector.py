@@ -79,6 +79,18 @@ class TestSeasonalityDetector:
         with pytest.raises(ValueError, match="max_period must be an integer >= min_period"):
             SeasonalityDetector(min_period=30, max_period=5)
 
+    @pytest.mark.parametrize("significance_level", [0, 1, -0.1, 5, float("nan"), True])
+    def test_invalid_significance_level_raises_error(self, significance_level):
+        with pytest.raises(
+            ValueError, match="significance_level must be a finite number between 0 and 1"
+        ):
+            SeasonalityDetector(significance_level=significance_level)
+
+    @pytest.mark.parametrize("significance_level", [0.01, 0.05])
+    def test_valid_significance_level_is_accepted(self, significance_level):
+        detector = SeasonalityDetector(significance_level=significance_level)
+        assert detector.significance_level == significance_level
+
     def test_equal_period_bounds_and_numpy_integers(self):
         detector = SeasonalityDetector(min_period=np.int64(1), max_period=np.int64(1))
         assert detector.min_period == detector.max_period == 1
@@ -258,6 +270,36 @@ class TestSeasonalityDetector:
 
         assert result["has_seasonality"] is True
 
+    def test_frequency_does_not_change_detection(self, weekly_seasonal_series):
+        dates = pd.date_range("2024-01-01", periods=len(weekly_seasonal_series), freq="D")
+        detector = SeasonalityDetector()
+        with_dates = detector.detect(weekly_seasonal_series, timestamp=dates)
+        without_dates = detector.detect(weekly_seasonal_series)
+
+        assert "frequency" in with_dates
+        assert with_dates.pop("frequency") == "D"
+        assert "frequency" in without_dates
+        assert without_dates.pop("frequency") is None
+        assert with_dates == without_dates
+
+    def test_frequency_on_constant_series(self):
+        dates = pd.date_range("2024-01-01", periods=10, freq="D")
+        result = SeasonalityDetector().detect(np.ones(10), timestamp=dates)
+        assert result["has_seasonality"] is False
+        assert result.get("frequency") == "D"
+
+    @pytest.mark.parametrize("days", [[1, 2], [1, 2, 4, 7]])
+    def test_frequency_unknown(self, days):
+        dates = pd.to_datetime([f"2024-01-{day:02d}" for day in days])
+        result = SeasonalityDetector().detect(np.ones(len(days)), timestamp=dates)
+        assert "frequency" in result
+        assert result["frequency"] is None
+
+    def test_timestamp_length_checked_before_dropping_missing_values(self):
+        dates = pd.date_range("2024-01-01", periods=3, freq="D")
+        with pytest.raises(ValueError, match="3.*4"):
+            SeasonalityDetector().detect([np.nan, 1, 2, 3], timestamp=dates)
+
     def test_min_max_period_constraints(self):
         """Test min and max period constraints."""
         np.random.seed(42)
@@ -285,6 +327,19 @@ class TestSeasonalityDetector:
 
         assert result["has_seasonality"] is True
         assert isinstance(result["dominant_period"], int)
+
+    @pytest.mark.parametrize("method", ["auto", "fft", "acf"])
+    def test_python_list_input_matches_numpy_array(self, method):
+        """Test that a plain Python list gives the same result as the same NumPy array."""
+        values = [float(np.sin(2 * np.pi * i / 7) * 10 + (i % 7)) for i in range(70)]
+
+        detector = SeasonalityDetector()
+        from_list = detector.detect(values, method=method)
+        from_array = detector.detect(np.array(values), method=method)
+
+        assert from_list["dominant_period"] == from_array["dominant_period"]
+        assert from_list["has_seasonality"] == from_array["has_seasonality"]
+        assert from_list["seasonality_type"] == from_array["seasonality_type"]
 
     def test_short_series_handling(self):
         """Test handling of short time-series."""
@@ -417,6 +472,8 @@ class TestSeasonalityDetector:
         ("h", [24, 24 * 7, 24 * 30]),
         ("H", [24, 24 * 7, 24 * 30]),
         ("D", [7, 30, 365]),
+        ("B", [5, 21, 252]),
+        ("2B", [5, 21, 252]),
         ("W", [4, 13, 52]),
         ("W-SUN", [4, 13, 52]),
         ("ME", [3, 6, 12]),

@@ -215,3 +215,156 @@ def test_json_result_normalizes_nonfinite_metrics_and_keeps_warnings_off_stdout(
     capture = capsys.readouterr()
     assert _strict_json(capture.out) == {"metrics": {"not_defined": None, "unbounded": None}}
     assert capture.err == "progress\n"
+
+
+@pytest.mark.parametrize("n_samples", [0, -1])
+def test_explain_rejects_non_positive_n_samples(tmp_path, n_samples):
+    model = tmp_path / "model.pkl"
+    data = tmp_path / "data.csv"
+    model.write_bytes(b"")
+    data.write_text("x,y\n1,2\n")
+
+    result = runner.invoke(app, ["explain", str(model), str(data), "--n-samples", str(n_samples)])
+    assert result.exit_code == 2
+
+
+def test_explain_rejects_unsupported_file_type(tmp_path):
+    model = tmp_path / "model.pkl"
+    data = tmp_path / "data.txt"
+    model.write_bytes(b"")
+    data.write_text("x,y\n1,2\n")
+
+    result = runner.invoke(app, ["explain", str(model), str(data)])
+
+    assert result.exit_code == 1, result.output
+    assert "Unsupported file format: .txt" in result.output
+    assert "Error loading data" not in result.output
+
+
+def test_explain_reports_missing_model_columns(tmp_path, monkeypatch):
+    import pandas as pd
+
+    from autoxgb import AutoXGBTrainer
+
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
+    frame = pd.DataFrame({"income": range(60), "age": [i % 7 for i in range(60)]})
+    trainer = AutoXGBTrainer(task="classification", n_trials=1, n_jobs=1)
+    trainer.fit(frame, pd.Series([i % 2 for i in range(60)], name="target"))
+    model = tmp_path / "model.pkl"
+    trainer.save(model)
+    data = tmp_path / "data.csv"
+    frame.drop(columns=["age"]).to_csv(data, index=False)
+
+    result = runner.invoke(
+        app, ["explain", str(model), str(data), "--output", str(tmp_path / "explanations")]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Error preparing data: Missing model inputs: ['age']" in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert not (tmp_path / "explanations").exists()
+
+
+@pytest.mark.parametrize(
+    "flag,value",
+    [("--horizon", 0), ("--horizon", -1), ("--steps", 0), ("--steps", -3)],
+)
+def test_forecast_rejects_non_positive_horizon_and_steps(tmp_path, monkeypatch, flag, value):
+    from autoxgb import AutoXGBTrainer
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("fit_temporal should not be called for invalid options")
+
+    monkeypatch.setattr(AutoXGBTrainer, "fit_temporal", fail_if_called)
+
+    data = tmp_path / "sales.csv"
+    data.write_text("date,sales\n2026-01-01,10\n2026-01-02,12\n")
+
+    result = runner.invoke(app, ["forecast", str(data), "date", "sales", flag, str(value)])
+    assert result.exit_code == 2
+
+
+def test_train_accepts_uppercase_csv_suffix(tmp_path):
+    dataset = tmp_path / "DATA.CSV"
+    dataset.write_text("feature,target\n1,0\n2,1\n", encoding="utf-8")
+    result = runner.invoke(
+        app,
+        ["train", str(dataset), "missing_target", "--output", str(tmp_path / "output")],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Target column 'missing_target' not found" in result.output
+    assert "Unsupported file format" not in result.output
+
+
+def test_forecast_accepts_uppercase_csv_suffix(tmp_path, monkeypatch):
+    import datetime
+
+    monkeypatch.chdir(tmp_path)
+    dataset = tmp_path / "SALES.CSV"
+    rows = "".join(
+        f"{datetime.date(2025, 1, 1) + datetime.timedelta(days=i)},{i % 10}\n" for i in range(60)
+    )
+    dataset.write_text("date,target\n" + rows, encoding="utf-8")
+    result = runner.invoke(
+        app,
+        ["forecast", str(dataset), "date", "target", "--horizon", "3", "--json"],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    payload = _strict_json(result.stdout)
+    assert payload["steps"] == 3
+
+
+def test_forecast_accepts_pq_parquet_suffix(tmp_path, monkeypatch):
+    import pandas as pd
+
+    dataset = tmp_path / "sales.pq"
+    dataset.write_bytes(b"read_parquet is monkeypatched so the bytes are not parsed")
+    frame = pd.DataFrame(
+        {
+            "date": pd.date_range("2025-01-01", periods=60, freq="D"),
+            "target": [float(i % 10) for i in range(60)],
+        }
+    )
+
+    def fake_read_parquet(path, *args, **kwargs):
+        assert Path(path) == dataset
+        return frame
+
+    monkeypatch.setattr(pd, "read_parquet", fake_read_parquet)
+    result = runner.invoke(
+        app,
+        [
+            "forecast",
+            str(dataset),
+            "date",
+            "target",
+            "--horizon",
+            "3",
+            "--output-dir",
+            str(tmp_path / "forecast"),
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    projected = _strict_json(result.stdout)
+    assert projected["steps"] == 3
+    assert Path(projected["forecast_path"]).is_file()
+
+
+def test_cli_reference_lists_every_train_option():
+    import typer
+
+    reference = Path(__file__).resolve().parents[2] / "docs" / "cli-reference.md"
+    text = reference.read_text(encoding="utf-8")
+    start = text.index("## `autoxgb train DATA_PATH TARGET`")
+    end = text.index("\n## ", start + 1)
+    section = text[start:end]
+
+    command = typer.main.get_command(app).commands["train"]
+    for param in command.params:
+        for opt in param.opts:
+            if opt.startswith("--") and opt != "--help":
+                assert (
+                    opt in section
+                ), f"{opt} is missing from the train section of docs/cli-reference.md"

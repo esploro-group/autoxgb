@@ -11,6 +11,7 @@ with one sub-directory per trained model::
     <root>/models/<model_id>/comparison-<challenger>.json  # latest paired results
     <root>/models/<model_id>/model_card.groups.md  # optional aggregate holdout section
     <root>/models/<model_id>/model_card.md  # written by ``model_card()``
+    <root>/models/<model_id>/model_card.json  # machine-readable companion
 
 Models are only ever loaded from inside the workspace (by id), never from an
 arbitrary path, because loading a pickle executes code.
@@ -18,9 +19,11 @@ arbitrary path, because loading a pickle executes code.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -51,6 +54,12 @@ def _nothing_to_record() -> None:
 
 class WorkspaceError(ValueError):
     """Raised for user-facing errors (bad path, unknown model, bad column)."""
+
+
+def _require_positive_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+        raise WorkspaceError(f"{name} must be an integer >= 1")
+    return int(value)
 
 
 def _jsonable(value: Any) -> Any:
@@ -84,6 +93,12 @@ class Workspace:
         self.root = _default_root(root)
         self.models_dir = self.root / "models"
         self.models_dir.mkdir(parents=True, exist_ok=True)
+        self._experiment_index_lock = threading.Lock()
+        self._experiment_ledger_cache: dict[
+            str, tuple[tuple[int, int, int], tuple[tuple[str, str | None], ...]]
+        ] = {}
+        self._model_experiment_index: dict[str, str] = {}
+        self._model_hash_index: dict[str, tuple[str, str]] = {}
 
         if allowed_dirs is None:
             env = os.environ.get("AUTOXGB_ALLOWED_DIRS", "")
@@ -118,6 +133,8 @@ class Workspace:
         df = self.load_data(path)
         if target is not None and target not in df.columns:
             raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
+        if df.empty:
+            raise WorkspaceError(f"Dataset {path} has no rows or no columns; nothing to profile")
         diag = DatasetDiagnostics(df, target_column=target).analyze()
 
         columns = []
@@ -150,7 +167,7 @@ class Workspace:
         }
         if target is not None:
             y = df[target]
-            if y.nunique() <= 20:
+            if not pd.api.types.is_numeric_dtype(y) or y.nunique() <= 20:
                 counts = y.value_counts(normalize=True).sort_index()
                 out["target"] = {
                     "name": target,
@@ -292,6 +309,7 @@ class Workspace:
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "autoxgb_version": __version__,
             "manifest": trainer.manifest,
+            "model_format": trainer.saved_format_,
             "data_path": str(self.resolve_data_path(data_path)),
             "target": target,
             "task": trainer.task,
@@ -325,6 +343,7 @@ class Workspace:
             meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
         (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        self._refresh_artefact(model_id)
         return meta
 
     # ------------------------------------------------------------- registry
@@ -368,6 +387,19 @@ class Workspace:
             [json.loads(p.read_text()) for p in sorted(folder.glob("comparison-*.json"))],
         )
 
+    def _refresh_artefact(self, model_id: str) -> None:
+        """Record a fresh inventory snapshot and pin the saved reports."""
+        from autoxgb.artefact import refresh_artefact
+
+        folder = self._model_dir(model_id)
+        if not (folder / "artefact.json").exists():
+            return  # Legacy models have no save-time provenance sidecar.
+        self._save_evidence(model_id, "inventory.json", self.inventory(model_id))
+        experiment = self.governed_experiment(model_id)
+        refresh_artefact(
+            folder / "model.pkl", experiment_id=experiment.experiment_id if experiment else None
+        )
+
     def _save_evidence(self, model_id: str, filename: str, data: dict[str, Any]) -> None:
         """Replace one aggregate report atomically so readers never see partial JSON."""
         folder = self._model_dir(model_id)
@@ -377,6 +409,26 @@ class Workspace:
             temp.replace(folder / filename)
         finally:
             temp.unlink(missing_ok=True)
+
+    def invalidate_experiment_index(self, experiment_id: str | None = None) -> None:
+        """Drop cached model-to-experiment ledger entries so the next lookup refreshes them."""
+        with self._experiment_index_lock:
+            if experiment_id is None:
+                self._experiment_ledger_cache.clear()
+                self._model_experiment_index.clear()
+                self._model_hash_index.clear()
+                return
+            self._experiment_ledger_cache.pop(experiment_id, None)
+            self._model_experiment_index = {
+                mid: eid
+                for mid, eid in self._model_experiment_index.items()
+                if eid != experiment_id
+            }
+            self._model_hash_index = {
+                digest: pair
+                for digest, pair in self._model_hash_index.items()
+                if pair[1] != experiment_id
+            }
 
     def governed_experiment(self, model_id: str) -> GovernedExperiment | None:
         """The governed experiment that fitted ``model_id``, or ``None`` for other models.
@@ -446,19 +498,28 @@ class Workspace:
             return Classifier(self.load_trainer(model_id), partial(self._features_for, meta))
 
         frame = self.load_data(path)
+        model_ids = dict.fromkeys([champion, challenger])
         records = [
             self._scoring_guard(model_id, frame, labelled=True, source="compare_models")
-            for model_id in dict.fromkeys([champion, challenger])
+            for model_id in model_ids
         ]
+        benchmark = self.load_data(benchmark_train) if benchmark_train is not None else None
+        if benchmark is not None:
+            # Fitting the logistic benchmark also consumes labels. Apply both
+            # models' seals before any predictions or fitting take place.
+            records.extend(
+                self._scoring_guard(
+                    model_id, benchmark, labelled=True, source="compare_models_benchmark_train"
+                )
+                for model_id in model_ids
+            )
         report = compare_models(
             classifier(champion),
             classifier(challenger),
             frame,
             target=target,
             time_column=time_column,
-            benchmark_train=(
-                self.load_data(benchmark_train) if benchmark_train is not None else None
-            ),
+            benchmark_train=benchmark,
         )
         self._save_evidence(
             champion,
@@ -497,34 +558,41 @@ class Workspace:
         data_path: str | Path | None = None,
         records: list[dict[str, Any]] | None = None,
         max_rows: int = 100,
+        id_columns: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Predict for a file or inline records.
+
+        With ``id_columns``, ``records`` in the result pairs each returned prediction
+        with those columns of its input row.
+        """
+        max_rows = _require_positive_int("max_rows", max_rows)
         meta = self.get_model(model_id)
         if (data_path is None) == (records is None):
             raise WorkspaceError("Provide exactly one of data_path or records")
         df = self.load_data(data_path) if data_path is not None else pd.DataFrame(records)
+        ids = None
+        if id_columns:
+            source = self.resolve_data_path(data_path) if data_path is not None else None
+            ids = read_id_columns(df, id_columns, source)
         record = self._scoring_guard(model_id, df, labelled=False, source="predict")
         X = self._features_for(meta, df)
         trainer = self.load_trainer(model_id)
-        proba = None
-        if point := trainer.validation_info.get("operating_point"):
-            proba = trainer.predict_proba(X)
-            assert trainer.classes_ is not None
-            flagged = proba[:, 1].astype(float) >= point["threshold"]
-            preds = trainer.classes_[flagged.astype(int)]
-        else:
-            preds = trainer.predict(X)
+        preds, proba = predict_with_probabilities(trainer, X)
         out: dict[str, Any] = {
             "model_id": model_id,
             "n_rows": int(len(X)),
             "truncated": bool(len(X) > max_rows),
             "predictions": _jsonable(list(preds[:max_rows])),
         }
-        if trainer.task == "classification":
-            if proba is None:
-                proba = trainer.predict_proba(X)
+        if proba is not None:
             assert trainer.classes_ is not None  # set for classification by fit()
+            proba = np.round(proba[:max_rows], 6)
             out["classes"] = _jsonable(list(trainer.classes_))
-            out["probabilities"] = _jsonable(np.round(proba[:max_rows], 6))
+            out["probabilities"] = _jsonable(proba)
+        if ids is not None:
+            keyed = keyed_predictions(trainer, ids.head(max_rows), preds[:max_rows], proba)
+            keyed = keyed.astype(object).where(keyed.notna(), None)
+            out["records"] = _jsonable(keyed.to_dict("records"))
         record()
         return out
 
@@ -537,6 +605,7 @@ class Workspace:
         n_samples: int = 500,
     ) -> dict[str, Any]:
         """Global SHAP importance (mean |SHAP|), optionally a single-row breakdown."""
+        top_k = _require_positive_int("top_k", top_k)
         meta = self.get_model(model_id)
         if data_path is None:
             if row_index is not None:
@@ -588,6 +657,40 @@ class Workspace:
         record()
         return _jsonable(out)
 
+    def reason_codes(
+        self,
+        model_id: str,
+        data_path: str | Path,
+        max_reasons: int = 4,
+        codes: str | Path | dict[str, Any] | None = None,
+        n_samples: int = 500,
+    ) -> dict[str, Any]:
+        """Principal adverse-action reasons per row: SHAP folded to input columns,
+        adverse contributions only, optionally mapped via a YAML/CSV reason-code table."""
+        max_reasons = _require_positive_int("max_reasons", max_reasons)
+        n_samples = _require_positive_int("n_samples", n_samples)
+        meta = self.get_model(model_id)
+        trainer = self.load_trainer(model_id)
+        df = self.load_data(data_path)
+        record = self._scoring_guard(model_id, df, labelled=False, source="adverse_action_reasons")
+        X = self._features_for(meta, df)
+
+        from autoxgb.explainability.reason_codes import compute_reason_codes
+
+        try:
+            out = compute_reason_codes(
+                trainer,
+                X,
+                max_reasons=max_reasons,
+                codes=codes,
+                n_background=n_samples,
+            )
+        except ValueError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        out["model_id"] = model_id
+        record()
+        return _jsonable(out)
+
     def _shap_importance(
         self, trainer: AutoXGBTrainer, X: pd.DataFrame, top_k: int = 20
     ) -> list[dict[str, Any]]:
@@ -617,10 +720,17 @@ class Workspace:
         intended_use: list[str] | None = None,
         limitations: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Generate (and save) a Markdown model card from the stored training record."""
-        text = self._render_model_card(model_id, intended_use, limitations)
+        """Generate and save Markdown and JSON cards from the stored training record."""
         path = self._model_dir(model_id) / "model_card.md"
-        path.write_text(text)
+        text = self._render_model_card(
+            model_id,
+            intended_use,
+            limitations,
+            json_path=path.with_suffix(".json"),
+            standalone_development=self.governed_experiment(model_id) is not None,
+        )
+        path.write_text(text, encoding="utf-8")
+        self._refresh_artefact(model_id)
         return {"model_id": model_id, "path": str(path), "markdown": text}
 
     def _render_model_card(
@@ -630,6 +740,9 @@ class Workspace:
         limitations: list[str] | None,
         *,
         development_note: str | None = None,
+        json_path: Path | None = None,
+        governance: dict[str, Any] | None = None,
+        standalone_development: bool = False,
     ) -> str:
         """Render without overwriting the standalone card when an experiment calls us."""
         from autoxgb.reporting.model_card import ModelCardGenerator
@@ -641,7 +754,14 @@ class Workspace:
             model_version=meta["model_id"],
             model_type="XGBoost (AutoXGBoost)",
             task_type=meta["task"],
+            model_format=meta.get("model_format"),
         )
+        card.target = meta["target"]
+        card.template = meta.get("template")
+        model_path = self._model_dir(model_id) / "model.pkl"
+        if model_path.exists():
+            with model_path.open("rb") as model_file:
+                card.model_sha256 = hashlib.file_digest(model_file, "sha256").hexdigest()
         card.add_training_details(
             n_samples=meta["n_rows"],
             training_duration=meta.get("training_seconds"),
@@ -733,31 +853,113 @@ class Workspace:
                 )
             return text
 
+        def write_json(path: Path, evidence: dict[str, Any] | None = None) -> None:
+            path.write_text(
+                json.dumps(_jsonable(card.to_dict(evidence)), indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+
         if development_note:
-            # A governed run also produces a standalone card in the model directory.
+            # Preserve the legacy standalone Markdown wording for governed models.
             path = self._model_dir(model_id) / "model_card.md"
             if not path.exists():
-                path.write_text(render())
-            card.development_note = development_note
-        return render()
+                path.write_text(render(), encoding="utf-8")
+                card.development_note = development_note
+                write_json(path.with_suffix(".json"))
+        card.development_note = development_note
+        text = render()
+        if json_path is not None:
+            if standalone_development:
+                # Label the JSON evidence accurately without changing legacy Markdown.
+                card.development_note = "Development results only; not the out-of-time holdout."
+            write_json(json_path, governance)
+        return text
 
 
 def scoring_guard_for_file(
     model_path: str | Path, frame: pd.DataFrame, *, labelled: bool, source: str
 ) -> Callable[[], None]:
-    """Apply the holdout seal to a model given by file, when it is a workspace model.
+    """Apply the holdout seal to a model given by file, including copies outside the workspace.
 
-    The CLI loads models by path. A ``model.pkl`` inside the workspace (``AUTOXGB_HOME``)
-    is looked up by its model id; any other file gets a no-op.
+    A ``model.pkl`` inside ``AUTOXGB_HOME/models/<id>/`` is looked up directly by model id.
+    Any other readable file is matched by its SHA-256 fingerprint against governed fit
+    ledger entries so copied governed models remain subject to their experiment's seal.
     """
     path = Path(model_path).expanduser().resolve()
     root = _default_root()
     folder = path.parent
-    if path.name != "model.pkl" or folder.parent != root / "models":
+    if (
+        path.name == "model.pkl"
+        and folder.parent == root / "models"
+        and (folder / "meta.json").exists()
+    ):
+        return Workspace(root)._scoring_guard(folder.name, frame, labelled=labelled, source=source)
+    if not path.is_file() or not (root / "experiments").is_dir():
         return _nothing_to_record
-    if not (folder / "meta.json").exists():
+    from autoxgb.governance.experiment import _file_sha256, experiment_for_model_hash
+
+    match = experiment_for_model_hash(Workspace(root), _file_sha256(path))
+    if match is None:
         return _nothing_to_record
-    return Workspace(root)._scoring_guard(folder.name, frame, labelled=labelled, source=source)
+    model_id, experiment = match
+    return experiment.check_scoring(model_id, frame, labelled=labelled, source=source)
+
+
+def predict_with_probabilities(
+    trainer: AutoXGBTrainer, X: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Predictions, and class probabilities for a classifier.
+
+    A model with an operating point is cut at its own threshold instead of 0.5.
+    """
+    if trainer.task != "classification":
+        return trainer.predict(X), None
+    proba = trainer.predict_proba(X)
+    if point := trainer.validation_info.get("operating_point"):
+        assert trainer.classes_ is not None
+        flagged = proba[:, 1].astype(float) >= point["threshold"]
+        return trainer.classes_[flagged.astype(int)], proba
+    return trainer.predict(X), proba
+
+
+def read_id_columns(
+    frame: pd.DataFrame, id_columns: list[str], path: Path | None = None
+) -> pd.DataFrame:
+    """Return the id columns of ``frame`` with the values they have in ``path``.
+
+    Reading a CSV can change an id: ``00123`` becomes 123 and ``NA`` becomes missing.
+    Such a column is returned as the text in the file.
+    """
+    missing = [c for c in id_columns if c not in frame.columns]
+    if missing:
+        raise WorkspaceError(f"Id columns not found: {missing}; columns: {list(frame.columns)}")
+    if len(set(id_columns)) != len(id_columns):
+        raise WorkspaceError(f"Id columns are repeated: {id_columns}")
+    ids = frame[id_columns].reset_index(drop=True)
+    if path is not None and path.suffix.lower() == ".csv":
+        text = pd.read_csv(path, usecols=id_columns, dtype=str, keep_default_na=False)
+        for column in id_columns:
+            if not (ids[column].astype(str) == text[column]).all():
+                ids[column] = text[column]
+    return ids
+
+
+def keyed_predictions(
+    trainer: AutoXGBTrainer,
+    ids: pd.DataFrame,
+    predictions: np.ndarray,
+    probabilities: np.ndarray | None,
+) -> pd.DataFrame:
+    """One row per prediction: the id columns, ``prediction`` and ``probability_<class>``."""
+    scores: dict[str, Any] = {"prediction": predictions}
+    if probabilities is not None:
+        assert trainer.classes_ is not None
+        for i, label in enumerate(trainer.classes_):
+            scores[f"probability_{label}"] = probabilities[:, i]
+    clash = [c for c in ids.columns if c in scores or c == "model_sha256"]
+    if clash:
+        raise WorkspaceError(f"Id columns have the same name as an output column: {clash}")
+    return pd.concat([ids, pd.DataFrame(scores, index=ids.index)], axis=1)
 
 
 def _get_template(name: str):
@@ -818,8 +1020,21 @@ def _looks_like_time(series: pd.Series, name: str) -> bool:
     sample = series.dropna().astype(str).head(20)
     if sample.empty:
         return False
-    parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
+    parsed = _parse_mixed_datetimes(sample)
     return bool(parsed.notna().mean() > 0.8)
+
+
+def _parse_mixed_datetimes(values: pd.Series) -> pd.Series:
+    """Parse mixed date formats, normalising only values with mixed timezones."""
+    try:
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed")
+    except ValueError as error:
+        if "Mixed timezones detected" not in str(error):
+            raise
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
+    if not pd.api.types.is_datetime64_any_dtype(parsed):
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
+    return parsed
 
 
 def _time_column_stats(series: pd.Series) -> dict[str, Any]:
@@ -846,17 +1061,21 @@ def _time_column_stats(series: pd.Series) -> dict[str, Any]:
             r"[+-][0-9]{2}(?::?[0-9]{2})?(?![0-9]))?"
         )
         date_part = text.str.replace(clock, "", regex=True)
-        compact = date_part.str.contains(r"(?<![0-9])[0-9]{8}(?![0-9])", na=False)
-        has_year = compact | date_part.str.contains(r"(?<![0-9])[0-9]{4}(?![0-9])", na=False)
+        compact = date_part.str.contains(r"(?<![0-9])[0-9]{8}(?![0-9])", na=False).to_numpy(
+            dtype=bool
+        )
+        has_year = compact | date_part.str.contains(
+            r"(?<![0-9])[0-9]{4}(?![0-9])", na=False
+        ).to_numpy(dtype=bool)
+        numbers = (
+            date_part.str.count(r"(?<![0-9])[0-9]{1,2}(?![0-9])").fillna(0).to_numpy(dtype=np.int64)
+        )
+        named_month = date_part.str.contains(rf"(?i)\b{month}\b", na=False).to_numpy(dtype=bool)
         # A clock plus a year or year-month can still make pandas use today's day.
-        numbers = date_part.str.count(r"(?<![0-9])[0-9]{1,2}(?![0-9])")
-        named_month = date_part.str.contains(rf"(?i)\b{month}\b", na=False)
-        complete = compact | numbers.ge(2) | (named_month & numbers.ge(1))
-        text = text.where(has_year & (date_part.eq(text) | complete))
-        parsed = pd.to_datetime(text, format="mixed", errors="coerce")
-        if not pd.api.types.is_datetime64_any_dtype(parsed):
-            # Mixed offsets cannot be ordered together with naive timestamps.
-            parsed = pd.to_datetime(text, format="mixed", errors="coerce", utc=True)
+        complete = compact | (numbers >= 2) | (named_month & (numbers >= 1))
+        same_text = date_part.eq(text).fillna(False).to_numpy(dtype=bool)
+        text = text.where(has_year & (same_text | complete))
+        parsed = _parse_mixed_datetimes(text)
 
     valid = parsed.dropna().sort_values()
     stats: dict[str, Any] = dict.fromkeys(("min", "max", "p75", "p80"))

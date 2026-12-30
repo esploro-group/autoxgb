@@ -174,6 +174,45 @@ def test_template_report_generation():
     assert "Alert Budget" in FraudDetectionTemplate().generate_report()
 
 
+class HalfPercentTemplate(FinanceTemplate):
+    """Test template with a half-percent alert budget."""
+
+    alert_budget = 0.005
+
+
+class TwoAndHalfPercentTemplate(FinanceTemplate):
+    """Test template with a two-and-a-half-percent alert budget."""
+
+    alert_budget = 0.025
+
+
+@pytest.mark.parametrize(
+    ("template", "expected_text"),
+    [
+        (HalfPercentTemplate(), "0.5% of training rows"),
+        (TwoAndHalfPercentTemplate(), "2.5% of training rows"),
+        (FraudDetectionTemplate(), "2% of training rows"),
+    ],
+)
+def test_template_report_preserves_alert_budget_precision(template, expected_text):
+    """Test that alert budgets retain fractional percentage precision."""
+    report = template.generate_report()
+
+    assert expected_text in report
+
+
+def test_save_report_creates_missing_parent_dirs(tmp_path):
+    """Test saving template report creates missing parent directories."""
+    template = FinanceTemplate()
+    output_path = tmp_path / "a" / "b" / "report.md"
+
+    result = template.save_report(output_path)
+
+    assert result == output_path
+    assert output_path.is_file()
+    assert output_path.read_text() == template.generate_report()
+
+
 def test_fraud_template_parses_string_timestamps():
     """CSV input gives transaction_time as strings; time features must still be built."""
     df = pd.DataFrame(
@@ -316,3 +355,32 @@ def test_constant_scores_do_not_set_an_alert_everything_cutoff():
         trainer.fit(X, np.arange(len(X)) % 2, alert_budget=0.02)
     assert "operating_point" not in trainer.validation_info
     assert "Using 0.5" in trainer.validation_info["alert_budget_warning"]
+
+
+@pytest.mark.parametrize("present", [[], ["income", "recent_inquiries"]])
+def test_missing_features_and_messages_follow_declared_order(present):
+    template = FinanceTemplate()
+    data = pd.DataFrame({name: [1] for name in present})
+    result = template.validate_data(data)
+    required = [name for name in template.required_features if name not in present]
+    optional = [name for name in template.optional_features if name not in present]
+
+    assert result["missing_required"] == required
+    assert result["missing_optional"] == optional
+    assert result["errors"] == [f"Missing required features: {', '.join(required)}"]
+    assert result["warnings"] == [f"Missing optional features: {', '.join(optional)}"]
+    assert result["valid"] is False
+
+
+def test_no_missing_features_produces_no_missing_messages():
+    template = FinanceTemplate()
+    data = pd.DataFrame(
+        {name: [1] for name in template.required_features + template.optional_features}
+    )
+    result = template.validate_data(data)
+
+    assert result["missing_required"] == []
+    assert result["missing_optional"] == []
+    assert result["errors"] == []
+    assert result["warnings"] == []
+    assert result["valid"] is True

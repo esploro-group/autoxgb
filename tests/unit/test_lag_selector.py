@@ -1,10 +1,26 @@
 """Tests for AutoLagSelector."""
 
+import inspect
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from autoxgb.temporal.lags import AutoLagSelector
+
+
+@pytest.mark.parametrize("method", ["acf", "pacf"])
+@pytest.mark.parametrize("count", [5, 12])
+def test_strongest_significant_lags(method, count):
+    selector = AutoLagSelector()
+    values = np.array([1.0, 0.2, 0.1, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.35, 0.45, -0.9, 0.95])
+    values = values[: count + 1]
+    confint = np.column_stack((values - 0.01, values + 0.01))
+    setattr(selector, f"{method}_values_", (values, confint))
+
+    selected = getattr(selector, f"_select_from_{method}")()
+    assert selected == (list(range(1, 6)) if count == 5 else list(range(3, 13)))
 
 
 @pytest.fixture
@@ -367,6 +383,19 @@ class TestAutoLagSelector:
             max_lags=30, seasonal_period=12, include_seasonal_lags=False
         ).fit(noise)
         assert selector.selected_lags_ == [1, 12]
+
+    def test_docstring_documents_every_constructor_parameter(self):
+        """The class docstring's Args section lists exactly the constructor's parameters."""
+        # cleandoc gives the same indentation on every Python version (3.13 strips it itself).
+        docstring = inspect.cleandoc(AutoLagSelector.__doc__ or "")
+        parameters = list(inspect.signature(AutoLagSelector).parameters)
+        args = docstring.split("Args:", 1)[1].split("\n\n", 1)[0]
+        documented = re.findall(r"^ {4}(\w+):", args, flags=re.MULTILINE)
+
+        missing = [name for name in parameters if name not in documented]
+        unknown = [name for name in documented if name not in parameters]
+        assert not missing, f"parameters missing from the docstring: {missing}"
+        assert not unknown, f"docstring documents unknown parameters: {unknown}"
 
 
 class TestAutoLagSelectorArgumentValidation:

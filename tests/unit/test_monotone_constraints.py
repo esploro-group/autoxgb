@@ -31,6 +31,8 @@ def data():
 
 def test_constraints_follow_each_encoder_and_survive_reload(tmp_path, monkeypatch):
     x, y = data()
+    # Scale the synthetic target so splits on both features clear the sampled gamma penalty.
+    y = 100 * y
     x["day"] = pd.date_range("2020-01-01", periods=len(x))
     directions = {"income": -1, "dti": 1}
     fits = []

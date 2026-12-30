@@ -38,6 +38,9 @@ class ModelRegistry:
         registry_dir: Directory to store registry data
         model_name: Name of the model
 
+    Raises:
+        ValueError: If ``model_name`` is not a single non-empty folder name.
+
     Example:
         >>> registry = ModelRegistry(registry_dir="./model_registry", model_name="churn_model")
         >>> version = registry.register_model(
@@ -53,6 +56,15 @@ class ModelRegistry:
         registry_dir: Union[str, Path],
         model_name: str,
     ):
+        if (
+            not isinstance(model_name, str)
+            or not model_name
+            or model_name in {".", ".."}
+            or "/" in model_name
+            or "\\" in model_name
+        ):
+            raise ValueError(f"model_name must be a single folder name, got {model_name!r}")
+
         self.registry_dir = Path(registry_dir)
         self.model_name = model_name
         self.model_dir = self.registry_dir / model_name
@@ -121,17 +133,21 @@ class ModelRegistry:
         dest_path = version_dir / model_path.name
         shutil.copy2(model_path, dest_path)
 
+        def numeric_values(values: Dict[str, Any]) -> Dict[str, Any]:
+            """Keep NumPy numbers numeric when the registry is saved as JSON."""
+            return {
+                name: value.item() if isinstance(value, (np.integer, np.floating)) else value
+                for name, value in values.items()
+            }
+
         # Create version record
         version_record = {
             "version": version,
             "model_path": str(dest_path),
             "registered_at": timestamp.isoformat(),
             "stage": stage,
-            "metrics": {
-                name: value.item() if isinstance(value, (np.integer, np.floating)) else value
-                for name, value in (metrics or {}).items()
-            },
-            "metadata": metadata or {},
+            "metrics": numeric_values(metrics or {}),
+            "metadata": numeric_values(metadata or {}),
         }
 
         # Add to metadata
@@ -232,14 +248,18 @@ class ModelRegistry:
         """List all model versions.
 
         Args:
-            stage: Filter by stage (optional)
+            stage: Filter by stage ("development", "staging", "production") (optional)
 
         Returns:
             DataFrame with version information
+
+        Raises:
+            ValueError: If ``stage`` is provided and is not one of the allowed stages.
         """
         versions = self.metadata["versions"]
 
-        if stage:
+        if stage is not None:
+            _validate_stage(stage)
             versions = [v for v in versions if v["stage"] == stage]
 
         if not versions:
@@ -306,7 +326,7 @@ class ModelRegistry:
                 "version1": val1,
                 "version2": val2,
                 "diff": diff,
-                "pct_change": diff / val1 * 100 if diff is not None and val1 != 0 else None,
+                "pct_change": diff / abs(val1) * 100 if diff is not None and val1 != 0 else None,
             }
 
         return comparison

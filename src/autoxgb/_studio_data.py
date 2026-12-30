@@ -129,6 +129,8 @@ def backup_studio(data_dir: Path, out: Path) -> None:
     database = data_dir / DATABASE
     if not database.is_file():
         raise ValueError(f"No Studio database at {database}")
+    if out.exists():
+        raise ValueError(f"{out} already exists; choose a new archive name")
     if any(out.resolve().is_relative_to((data_dir / folder).resolve()) for folder in FOLDERS):
         raise ValueError("Write the backup outside the directories being archived")
     with TemporaryDirectory() as tmp:

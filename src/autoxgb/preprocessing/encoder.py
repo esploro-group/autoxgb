@@ -76,6 +76,12 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
             raise ValueError(
                 f"numerical_strategy must be one of {tuple(_SCALERS)}, got {numerical!r}"
             )
+        if (
+            isinstance(self.max_categories, bool)
+            or not isinstance(self.max_categories, (int, np.integer))
+            or self.max_categories < 1
+        ):
+            raise ValueError(f"max_categories must be an integer >= 1, got {self.max_categories!r}")
 
     def _detect_column_types(self, X: pd.DataFrame) -> None:
         """Detect categorical vs numerical columns."""
@@ -252,6 +258,25 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
             return X_transformed
         else:
             return pd.DataFrame(index=X.index)
+
+    def encoded_feature_map(self) -> Dict[str, str]:
+        """Map each encoded output column name back to its input column name."""
+        if not self.encoders_ and not self.scalers_:
+            raise ValueError("Encoder not fitted. Call fit() first.")
+        mapping: Dict[str, str] = {}
+        for col in self.categorical_cols_:
+            encoder_info = self.encoders_.get(col)
+            if not encoder_info:
+                continue
+            if encoder_info["type"] == "onehot":
+                for name in encoder_info["encoder"].get_feature_names_out([col]):
+                    mapping[str(name)] = col
+            else:
+                mapping[col] = col
+        for col in self.numerical_cols_:
+            if col in self.scalers_:
+                mapping[col] = col
+        return mapping
 
     def fit_transform(
         self,

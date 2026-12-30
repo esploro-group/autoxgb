@@ -5,8 +5,10 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from typer.testing import CliRunner
 
 from autoxgb import AutoXGBTrainer
+from autoxgb.cli.main import app
 
 
 def test_held_out_rows_cannot_change_the_reference(tmp_path):
@@ -76,19 +78,42 @@ def test_score_reference_matches_predictions(task):
         trainer.monitor(X)
 
 
-def test_monitor_command_uses_saved_reference(tmp_path):
-    from typer.testing import CliRunner
-
-    from autoxgb.cli.main import app
-
+@pytest.fixture(scope="module")
+def monitor_files(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("monitor")
     X = pd.DataFrame({"signal": np.arange(100.0)})
     trainer = AutoXGBTrainer(n_trials=1).fit(X, np.arange(100) % 2)
     model, data = tmp_path / "model.pkl", tmp_path / "new.csv"
     trainer.save(model)
     X.to_csv(data, index=False)
+    return model, data, trainer.monitor(X)
+
+
+def test_monitor_command_uses_saved_reference(monitor_files):
+    model, data, report = monitor_files
     result = CliRunner().invoke(app, ["monitor", str(model), str(data)])
     assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == trainer.monitor(X)["markdown"].strip()
+    assert result.stdout == report["markdown"]
     assert "0.10" in result.stdout and "0.25" in result.stdout
     assert "10.21314/JRMV.2020.227" in result.stdout
     assert "raw P(1)" in result.stdout
+
+
+def test_monitor_command_json(monitor_files):
+    model, data, report = monitor_files
+    result = CliRunner().invoke(app, ["monitor", str(model), str(data), "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["current_rows"] == 100
+    assert payload == report
+
+
+def test_monitor_command_json_bad_suffix(monitor_files):
+    model, data, _ = monitor_files
+    bad = data.with_suffix(".txt")
+    bad.touch()
+    result = CliRunner().invoke(app, ["monitor", str(model), str(bad), "--json"])
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "unsupported_input_format"
+    assert "CSV or Parquet" in error["message"]

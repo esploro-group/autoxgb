@@ -1,21 +1,34 @@
 """Schema validation and data quality checks."""
 
-from typing import Any, Dict, List, Optional
+import math
+from typing import Any, Dict, Hashable, List, Optional, Self
 
 import pandas as pd
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ColumnSchema(BaseModel):
     """Schema definition for a single column."""
 
-    name: str
+    name: Hashable
     dtype: str
     nullable: bool = True
     unique: bool = False
-    min_value: Optional[float] = None
-    max_value: Optional[float] = None
+    min_value: Optional[float] = Field(default=None, allow_inf_nan=False)
+    max_value: Optional[float] = Field(default=None, allow_inf_nan=False)
     allowed_values: Optional[List[Any]] = None
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> Self:
+        if (
+            self.min_value is not None
+            and self.max_value is not None
+            and self.min_value > self.max_value
+        ):
+            raise ValueError(
+                f"min_value ({self.min_value}) must not be greater than max_value ({self.max_value})"
+            )
+        return self
 
 
 class DataSchema(BaseModel):
@@ -23,14 +36,22 @@ class DataSchema(BaseModel):
 
     columns: List[ColumnSchema]
     min_rows: int = Field(default=1, gt=0)
-    max_rows: Optional[int] = None
+    max_rows: Optional[int] = Field(default=None, gt=0)
     allow_extra_columns: bool = True
+
+    @model_validator(mode="after")
+    def validate_row_bounds(self) -> Self:
+        if self.max_rows is not None and self.max_rows < self.min_rows:
+            raise ValueError(
+                f"max_rows ({self.max_rows}) must not be less than min_rows ({self.min_rows})"
+            )
+        return self
 
 
 class ValidationError(BaseModel):
     """A single validation error."""
 
-    column: Optional[str] = None
+    column: Optional[Hashable] = None
     error_type: str
     message: str
     severity: str = "error"  # error, warning
@@ -98,8 +119,8 @@ class SchemaValidator:
             )
 
         # Check for required columns
-        schema_cols = {col.name for col in self.schema.columns}
-        df_cols = set(df.columns)
+        schema_cols: set[Any] = {col.name for col in self.schema.columns}
+        df_cols: set[Any] = set(df.columns)
 
         missing_cols = schema_cols - df_cols
         if missing_cols:
@@ -291,12 +312,20 @@ class SchemaValidator:
             min_value = None
             max_value = None
             if is_numeric:
-                min_value = float(series.min()) if pd.notna(series.min()) else None
-                max_value = float(series.max()) if pd.notna(series.max()) else None
+                minimum = series.min()
+                maximum = series.max()
+                if pd.notna(minimum) and math.isfinite(float(minimum)):
+                    min_value = float(minimum)
+                if pd.notna(maximum) and math.isfinite(float(maximum)):
+                    max_value = float(maximum)
 
             # Infer allowed values for categorical columns
             allowed_values = None
-            if series.dtype == "object" or str(series.dtype) == "category":
+            if (
+                pd.api.types.is_object_dtype(series)
+                or pd.api.types.is_string_dtype(series)
+                or isinstance(series.dtype, pd.CategoricalDtype)
+            ):
                 n_unique = series.nunique()
                 # Only set allowed values for low-cardinality columns
                 if n_unique <= 50:

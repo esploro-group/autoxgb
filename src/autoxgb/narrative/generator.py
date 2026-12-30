@@ -4,6 +4,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
+from autoxgb._metric_direction import LOWER_IS_BETTER_METRICS
+
+
+def _format_change(metric: str, change: float, baseline: float) -> str:
+    """Show the magnitude in metric units when relative change is undefined."""
+    if baseline != 0:
+        return f"{abs(change / baseline * 100):.1f}%"
+    if metric == "mape":
+        points = f"{abs(change) * 100:.1f}"
+        return f"{points} percentage point" if points == "1.0" else f"{points} percentage points"
+    return f"{abs(change):.3f}"
+
 
 class LLMNarrativeGenerator:
     """Generate natural language narratives for ML model insights.
@@ -44,7 +56,8 @@ class LLMNarrativeGenerator:
         """Generate narrative summary of model performance.
 
         Args:
-            metrics: Performance metrics
+            metrics: Performance metrics; MAPE values use the canonical fraction
+                convention (0.1 means 10%).
             task_type: 'classification' or 'regression'
             model_name: Name of the model
             context: Additional context (baseline, previous metrics, etc.)
@@ -54,8 +67,12 @@ class LLMNarrativeGenerator:
         """
         if task_type == "classification":
             return self._generate_classification_summary(metrics, model_name, context)
-        else:
+        elif task_type == "regression":
             return self._generate_regression_summary(metrics, model_name, context)
+        else:
+            raise ValueError(
+                f"task_type must be 'classification' or 'regression', got {task_type!r}"
+            )
 
     def _generate_classification_summary(
         self,
@@ -69,7 +86,7 @@ class LLMNarrativeGenerator:
         precision = metrics.get("precision", 0.0)
         recall = metrics.get("recall", 0.0)
         f1 = metrics.get("f1_score", 0.0)
-        auc = metrics.get("roc_auc", metrics.get("auc_roc", 0.0))
+        auc = metrics.get("roc_auc", metrics.get("auc_roc"))
 
         # Determine performance level
         if accuracy >= 0.9:
@@ -86,8 +103,16 @@ class LLMNarrativeGenerator:
         narrative += f"The model demonstrates **{performance_level}** performance overall. "
 
         # Accuracy narrative
-        narrative += f"With an accuracy of **{accuracy:.1%}**, the model correctly classifies "
-        narrative += f"approximately {int(accuracy * 100)} out of every 100 predictions.\n\n"
+        accuracy_text = f"{accuracy:.1%}"
+        correct = round(accuracy * 100)
+        if accuracy < 1 and correct == 100:
+            if accuracy_text == "100.0%":
+                accuracy_text = "over 99.9%"
+            count = "more than 99"
+        else:
+            count = f"approximately {correct}"
+        narrative += f"With an accuracy of **{accuracy_text}**, the model correctly classifies "
+        narrative += f"{count} out of every 100 predictions.\n\n"
 
         # Precision-Recall balance
         if abs(precision - recall) < 0.05:
@@ -108,19 +133,20 @@ class LLMNarrativeGenerator:
 
         narrative += f"The F1-score of {f1:.1%} reflects this balance.\n\n"
 
-        # AUC interpretation
-        if auc >= 0.9:
-            auc_level = "exceptional discrimination ability"
-        elif auc >= 0.8:
-            auc_level = "strong discrimination ability"
-        elif auc >= 0.7:
-            auc_level = "acceptable discrimination ability"
-        else:
-            auc_level = "limited discrimination ability"
+        # AUC interpretation, only when an AUC was actually measured
+        if auc is not None:
+            if auc >= 0.9:
+                auc_level = "exceptional discrimination ability"
+            elif auc >= 0.8:
+                auc_level = "strong discrimination ability"
+            elif auc >= 0.7:
+                auc_level = "acceptable discrimination ability"
+            else:
+                auc_level = "limited discrimination ability"
 
-        narrative += (
-            f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
-        )
+            narrative += (
+                f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
+            )
 
         # Comparison with baseline if available
         if context and "baseline_metrics" in context:
@@ -154,8 +180,9 @@ class LLMNarrativeGenerator:
         # Extract key metrics
         mae = metrics.get("mae", 0.0)
         rmse = metrics.get("rmse", 0.0)
-        r2 = metrics.get("r2_score", 0.0)
+        r2 = metrics.get("r2_score", metrics.get("r2", 0.0))
         mape = metrics.get("mape", 0.0)
+        mape_percent = mape * 100
 
         # Determine performance level based on R²
         if r2 >= 0.9:
@@ -173,7 +200,7 @@ class LLMNarrativeGenerator:
 
         # R² interpretation
         narrative += f"With an R² score of **{r2:.3f}**, the model explains "
-        narrative += f"approximately {int(r2 * 100)}% of the variance in the target variable.\n\n"
+        narrative += f"approximately {round(r2 * 100)}% of the variance in the target variable.\n\n"
 
         # Error metrics
         narrative += "### Error Analysis\n\n"
@@ -183,8 +210,10 @@ class LLMNarrativeGenerator:
         narrative += "This metric penalizes larger errors more heavily.\n"
 
         if mape > 0:
-            narrative += f"- **Mean Absolute Percentage Error (MAPE)**: {mape:.1f}% - "
-            narrative += f"Predictions are typically off by {mape:.1f}% from actual values.\n"
+            narrative += f"- **Mean Absolute Percentage Error (MAPE)**: {mape_percent:.1f}% - "
+            narrative += (
+                f"Predictions are typically off by {mape_percent:.1f}% from actual values.\n"
+            )
 
         narrative += "\n"
 
@@ -205,7 +234,7 @@ class LLMNarrativeGenerator:
         narrative += "### 💡 Recommendations\n\n"
         if r2 < 0.7:
             narrative += "- Explore additional features or feature interactions\n"
-        if mape > 20:
+        if mape_percent > 20:
             narrative += "- High MAPE suggests predictions may be unreliable for some ranges\n"
         if rmse > mae * 2:
             narrative += "- Investigate outliers and consider robust regression techniques\n"
@@ -225,20 +254,31 @@ class LLMNarrativeGenerator:
             if metric in baseline:
                 baseline_value = baseline[metric]
                 change = value - baseline_value
-                change_pct = (change / baseline_value * 100) if baseline_value != 0 else 0
+
+                # Display MAPE as a percentage; all internal values remain fractions.
+                if metric == "mape":
+                    baseline_display = f"{baseline_value:.1%}"
+                    current_display = f"{value:.1%}"
+                else:
+                    baseline_display = f"{baseline_value:.3f}"
+                    current_display = f"{value:.3f}"
 
                 # Determine if improvement (depends on metric)
-                is_improvement = False
-                if metric in ["mae", "rmse", "mse", "mape"]:
-                    is_improvement = change < 0  # Lower is better
-                else:
-                    is_improvement = change > 0  # Higher is better
+                if change == 0:
+                    narrative += (
+                        f"➖ **{metric.upper()}** remained unchanged "
+                        f"(from {baseline_display} to {current_display})\n"
+                    )
+                    continue
+
+                is_improvement = change < 0 if metric in LOWER_IS_BETTER_METRICS else change > 0
 
                 direction = "improved" if is_improvement else "declined"
                 emoji = "✅" if is_improvement else "⚠️"
 
-                narrative += f"{emoji} **{metric.upper()}** {direction} by {abs(change_pct):.1f}% "
-                narrative += f"(from {baseline_value:.3f} to {value:.3f})\n"
+                amount = _format_change(metric, change, baseline_value)
+                narrative += f"{emoji} **{metric.upper()}** {direction} by {amount} "
+                narrative += f"(from {baseline_display} to {current_display})\n"
 
         return narrative + "\n"
 
@@ -282,7 +322,7 @@ class LLMNarrativeGenerator:
 
             narrative += f"**⚠️ Data drift has been detected** requiring {urgency}. "
             narrative += f"The overall drift score of **{drift_score:.1%}** indicates that "
-            narrative += f"{int(drift_score * 100)}% of features have shifted significantly.\n\n"
+            narrative += f"{round(drift_score * 100)}% of features have shifted significantly.\n\n"
 
             # Drifted features
             narrative += f"### Affected Features ({len(drifted_features)})\n\n"
@@ -372,21 +412,28 @@ class LLMNarrativeGenerator:
         # Compare metrics
         improvements = []
         declines = []
+        unchanged = []
 
         for metric, new_value in new_metrics.items():
             if metric in old_metrics:
                 old_value = old_metrics[metric]
                 change = new_value - old_value
-                change_pct = (change / old_value * 100) if old_value != 0 else 0
+
+                if metric == "mape":
+                    old_display = f"{old_value:.1%}"
+                    new_display = f"{new_value:.1%}"
+                else:
+                    old_display = f"{old_value:.3f}"
+                    new_display = f"{new_value:.3f}"
+                amount = _format_change(metric, change, old_value)
+                item = f"**{metric}**: {old_display} → {new_display} ({amount})"
+
+                if change == 0:
+                    unchanged.append(item)
+                    continue
 
                 # Determine if improvement
-                is_improvement = False
-                if metric in ["mae", "rmse", "mse", "mape"]:
-                    is_improvement = change < 0
-                else:
-                    is_improvement = change > 0
-
-                item = f"**{metric}**: {old_value:.3f} → {new_value:.3f} ({abs(change_pct):.1f}%)"
+                is_improvement = change < 0 if metric in LOWER_IS_BETTER_METRICS else change > 0
 
                 if is_improvement:
                     improvements.append(item)
@@ -396,6 +443,12 @@ class LLMNarrativeGenerator:
         if improvements:
             narrative += "#### ✅ Improvements\n\n"
             for item in improvements:
+                narrative += f"- {item}\n"
+            narrative += "\n"
+
+        if unchanged:
+            narrative += "#### ➖ Unchanged\n\n"
+            for item in unchanged:
                 narrative += f"- {item}\n"
             narrative += "\n"
 

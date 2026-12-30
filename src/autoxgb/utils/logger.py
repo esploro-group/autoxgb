@@ -47,7 +47,7 @@ class JsonFormatter(logging.Formatter):
 def setup_logger(
     name: str = "autoxgb",
     level: str = "INFO",
-    log_file: Optional[Path] = None,
+    log_file: str | Path | None = None,
     format_string: Optional[str] = None,
     *,
     stderr: bool = False,
@@ -65,11 +65,19 @@ def setup_logger(
     Returns:
         logger: Configured logger instance
     """
-    logger = logging.getLogger(name)
-    logger.setLevel(getattr(logging, level.upper()))
+    levels = logging.getLevelNamesMapping()
+    normalized_level = level.upper()
 
-    # Remove existing handlers
-    logger.handlers.clear()
+    if normalized_level not in levels:
+        accepted = ", ".join(sorted(levels))
+        raise ValueError(f"unknown log level {level!r}; expected one of {accepted}")
+
+    logger = logging.getLogger(name)
+    logger.setLevel(levels[normalized_level])
+    # Remove and close existing handlers so earlier file handlers release their files
+    for old_handler in list(logger.handlers):
+        logger.removeHandler(old_handler)
+        old_handler.close()
 
     console_handler: logging.Handler
     if json_logging():
@@ -91,6 +99,7 @@ def setup_logger(
 
     # File handler if specified
     if log_file:
+        log_file = Path(log_file)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(log_file)
         file_handler.setLevel(logging.DEBUG)

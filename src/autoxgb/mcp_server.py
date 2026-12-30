@@ -16,6 +16,8 @@ Environment:
     AUTOXGB_HOME          workspace directory (default ``~/.autoxgb``)
     AUTOXGB_ALLOWED_DIRS  optional ``os.pathsep``-separated allowlist of data dirs
     AUTOXGB_MCP_WORKERS   concurrent training jobs (default 1)
+    AUTOXGB_API_TOKENS_FILE  optional hashed bearer tokens for the HTTP transports
+                          (see ``autoxgb/api/auth.py``); unset means no authentication
 """
 
 from __future__ import annotations
@@ -31,10 +33,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
-from pydantic import StrictInt
+from pydantic import Field, StrictInt
 
 try:  # mcp >= 2.0 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as _ServerClass
@@ -56,16 +58,21 @@ AutoXGBoost trains, explains and documents XGBoost models on tabular files (CSV/
 Typical flow: profile_dataset -> train_model (returns job_id) -> get_job until status is
 'completed' -> get_model / explain_model / generate_model_card / predict.
 For time-ordered data (prices, factor panels, loan vintages, transactions) ALWAYS pass
-time_column so validation is walk-forward with an out-of-time holdout instead of a
-random split, which would leak future information. Metrics are estimates on held-out
-data, not guarantees; never present model output as investment advice.
+time_column to reserve the latest rows for an out-of-time holdout. Walk-forward
+tuning is the default. Purged k-fold tuning can train on later rows. Metrics estimate
+performance on held-out data. Never present model output as investment advice.
 A model fitted in a governed experiment keeps its out-of-time holdout sealed here too:
 compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
-predict, check_stability and explain_model on those rows are recorded in its ledger.
+predict, check_stability, explain_model and adverse_action_reasons on those rows are
+recorded in its ledger.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+# Scoring/explanation tools carry readOnlyHint=False because they append
+# holdout_scored audit entries for governed models, while staying in the HTTP
+# ``read`` scope so read-only MCP tokens match REST ``POST /api/models/{id}/predict``.
+READ_SCOPE_TOOLS: frozenset[str] = frozenset({"predict", "explain_model", "adverse_action_reasons"})
 
 
 @dataclass
@@ -228,14 +235,20 @@ def create_server(
         monotone_constraints: dict[str, StrictInt] | None = None,
         evaluation_only_columns: list[str] | None = None,
         min_group_size: StrictInt = 30,
+        cv: Literal["walk_forward", "purged_kfold"] = "walk_forward",
+        label_horizon: Annotated[StrictInt, Field(ge=0)] = 0,
+        embargo: Annotated[StrictInt, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
         Returns a job_id immediately; poll get_job(job_id). Set wait_seconds (max 300)
         to block until done for small datasets.
 
-        - time_column: column ordering rows in time. Enables walk-forward validation:
-          expanding-window folds (n_splits) and a final out-of-time holdout.
+        - time_column: order rows by this column and hold out the latest observations.
+        - cv: "walk_forward" (default) uses only earlier rows in each tuning fold.
+          "purged_kfold" requires time_column and may train on rows after the test window.
+        - label_horizon: for purged k-fold, how far each label extends in split_by units.
+        - embargo: extra units to skip after the last test label ends in purged k-fold.
         - entity_column: with time_column, omit test IDs from each training window.
         - gap: integer count or a duration such as "1D" with time_column.
         - split_by: count the test_size fraction and integer gaps in rows (default) or use
@@ -258,6 +271,9 @@ def create_server(
             task=task,
             time_column=time_column,
             split_by=split_by,
+            cv=cv,
+            label_horizon=label_horizon,
+            embargo=embargo,
             entity_column=entity_column,
             n_trials=max(1, min(int(n_trials), 500)),
             pruning=pruning,
@@ -287,7 +303,7 @@ def create_server(
     def get_job(job_id: str) -> dict[str, Any]:
         """Status of a training job: queued | running | cancelling | cancelled | interrupted | completed | failed, Optuna
         progress (trial / n_trials / best_value), and on completion the model_id,
-        holdout metrics, walk-forward fold summary and top SHAP features."""
+        holdout metrics, tuning fold summary and top SHAP features."""
         return jobs.get(job_id).view()
 
     @mcp.tool(annotations=WRITES)
@@ -319,7 +335,7 @@ def create_server(
     @_log_tool
     def get_model(model_id: str) -> dict[str, Any]:
         """Full training record for a model: validation scheme (train/holdout periods,
-        fold boundaries), holdout metrics, per-fold walk-forward metrics, best
+        fold boundaries), holdout metrics, per-fold tuning metrics, best
         hyperparameters, SHAP importance and input columns."""
         return ws.get_model(model_id)
 
@@ -329,18 +345,22 @@ def create_server(
         """Return saved model evidence and fields requiring institution input."""
         return ws.inventory(model_id)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def predict(
         model_id: str,
         path: str | None = None,
         records: list[dict[str, Any]] | None = None,
         max_rows: int = 100,
+        id_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         """Predict with a trained model. Give either a CSV/Parquet path or inline
         records (list of {column: value}). Classification also returns class
-        probabilities. At most max_rows predictions are returned."""
-        return ws.predict(model_id, data_path=path, records=records, max_rows=max_rows)
+        probabilities. At most max_rows predictions are returned. With id_columns,
+        records in the result pairs each prediction with those input columns."""
+        return ws.predict(
+            model_id, data_path=path, records=records, max_rows=max_rows, id_columns=id_columns
+        )
 
     @mcp.tool(annotations=WRITES)
     @_log_tool
@@ -377,7 +397,7 @@ def create_server(
         No outcome column is required."""
         return ws.monitor(model_id, path)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def explain_model(
         model_id: str,
@@ -389,6 +409,19 @@ def create_server(
         held-out set at training time. With path: recompute on that data; add row_index
         for a single-row breakdown (base value + top contributions)."""
         return ws.explain(model_id, data_path=path, top_k=top_k, row_index=row_index)
+
+    @mcp.tool(annotations=WRITES)
+    @_log_tool
+    def adverse_action_reasons(
+        model_id: str,
+        path: str,
+        max_reasons: int = 4,
+        codes: str | None = None,
+    ) -> dict[str, Any]:
+        """Principal adverse-action reasons per row: fold encoded SHAP contributions back
+        to input columns, keep only positive (adverse) contributions ranked by size up to
+        max_reasons, and optionally map features through a YAML or CSV reason-code table."""
+        return ws.reason_codes(model_id, path, max_reasons=max_reasons, codes=codes)
 
     @mcp.tool(annotations=WRITES)
     @_log_tool
@@ -468,22 +501,57 @@ def _run_stdio(mcp: Any) -> None:
     anyio.run(_serve)
 
 
+def http_app(mcp: Any, kind: str = "streamable-http", tokens: Any = None) -> Any:
+    """The ASGI app for an HTTP transport, wrapped in a bearer-token guard if ``tokens``.
+
+    The MCP SDK's own Host/Origin checks (DNS-rebinding protection) stay in place:
+    the guard wraps the SDK's app rather than replacing it.
+    """
+    from autoxgb.api.auth import MCPTokenGuard, mcp_tool_scope
+
+    host, port = mcp._autoxgb_http["host"], mcp._autoxgb_http["port"]
+    factory = mcp.sse_app if kind == "sse" else mcp.streamable_http_app
+    if MCP_V2:  # pragma: no cover - mcp 2.x takes the bind address here
+        try:
+            app = factory(host=host, port=port)
+        except TypeError:
+            app = factory()
+    else:
+        app = factory()
+    if tokens is None:
+        return app
+    return MCPTokenGuard(app, tokens, mcp_tool_scope(mcp, read_tools=READ_SCOPE_TOOLS))
+
+
 def main(
     transport: str = "stdio",
     host: str = "127.0.0.1",
     port: int = 8765,
     home: str | None = None,
+    insecure_no_auth: bool = False,
 ) -> None:
+    from autoxgb.api.auth import NO_AUTH_WARNING, load_token_store
+    from autoxgb.api.security import is_loopback_host
+
     os.environ.setdefault("AUTOXGB_PROGRESS_BAR", "0")
+    is_http = transport in ("streamable-http", "http", "sse")
+    tokens = load_token_store() if is_http else None
     ws = Workspace(home) if home else Workspace()
     mcp = create_server(ws, host=host, port=port)
     logger.info("Starting MCP server %s over %s", __version__, transport)
+    if is_http and tokens is None and not is_loopback_host(host) and not insecure_no_auth:
+        logger.warning(NO_AUTH_WARNING.format(service="The MCP server", host=host))
     try:
         if transport == "stdio":
             _run_stdio(mcp)
-        elif transport in ("streamable-http", "http", "sse"):
+        elif is_http:
             kind = "sse" if transport == "sse" else "streamable-http"
-            if MCP_V2:
+            if tokens is not None:
+                import uvicorn
+
+                logger.info("Bearer-token authentication on (%d tokens)", len(tokens))
+                uvicorn.run(http_app(mcp, kind, tokens), host=host, port=port)
+            elif MCP_V2:
                 mcp.run(kind, host=host, port=port)
             else:
                 mcp.run(transport=kind)
@@ -508,8 +576,13 @@ def cli() -> None:
     p.add_argument(
         "--home", default=None, help="Workspace directory (default $AUTOXGB_HOME or ~/.autoxgb)"
     )
+    p.add_argument(
+        "--insecure-no-auth",
+        action="store_true",
+        help="Silence the warning about a non-loopback bind without AUTOXGB_API_TOKENS_FILE",
+    )
     a = p.parse_args()
-    main(a.transport, a.host, a.port, a.home)
+    main(a.transport, a.host, a.port, a.home, a.insecure_no_auth)
 
 
 if __name__ == "__main__":

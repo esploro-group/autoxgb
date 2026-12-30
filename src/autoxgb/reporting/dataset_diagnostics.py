@@ -41,6 +41,8 @@ class DatasetDiagnostics:
         data: pd.DataFrame,
         target_column: Optional[str] = None,
     ):
+        if data.empty:
+            raise ValueError("DatasetDiagnostics requires at least one row and one column")
         self.data = data.copy()
         self.target_column = target_column
         self.analysis_results: Dict[str, Any] = {}
@@ -66,12 +68,13 @@ class DatasetDiagnostics:
 
     def _analyze_basic_info(self) -> Dict[str, Any]:
         """Analyze basic dataset information."""
+        duplicates = int(self.data.duplicated().sum())
         return {
             "n_rows": len(self.data),
             "n_columns": len(self.data.columns),
             "memory_usage_mb": self.data.memory_usage(deep=True).sum() / 1024**2,
-            "duplicates": self.data.duplicated().sum(),
-            "duplicate_percentage": (self.data.duplicated().sum() / len(self.data)) * 100,
+            "duplicates": duplicates,
+            "duplicate_percentage": float((duplicates / len(self.data)) * 100),
         }
 
     def _analyze_missing_values(self) -> Dict[str, Any]:
@@ -163,7 +166,7 @@ class DatasetDiagnostics:
                             col_stats["is_normal"] = None
                         else:
                             col_stats["normality_p_value"] = float(p_value)
-                            col_stats["is_normal"] = p_value > 0.05
+                            col_stats["is_normal"] = bool(p_value > 0.05)
                     except Exception:
                         col_stats["normality_p_value"] = None
                         col_stats["is_normal"] = None
@@ -536,7 +539,7 @@ class DatasetDiagnostics:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         report = self.generate_report()
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(report)
 
         return output_path

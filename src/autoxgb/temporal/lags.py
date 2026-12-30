@@ -8,6 +8,14 @@ from scipy import stats
 from statsmodels.tsa.stattools import acf, pacf
 
 
+def _strongest_lags(selected: List[int], values: np.ndarray) -> List[int]:
+    """Keep the ten strongest correlations, breaking ties in favor of earlier lags."""
+    if len(selected) <= 10:
+        return selected
+    ranked = sorted(selected, key=lambda lag: abs(values[lag]), reverse=True)
+    return sorted(ranked[:10])
+
+
 class AutoLagSelector:
     """Automatically select optimal lags for time-series features.
 
@@ -15,10 +23,17 @@ class AutoLagSelector:
 
     Args:
         max_lags: Maximum number of lags to consider
-        selection_method: Method for lag selection ('auto', 'acf', 'pacf', 'both')
+        method: Method for lag selection ('auto', 'acf', 'pacf', 'both').
+            ACF and PACF each contribute at most 10 significant lags, ranked by absolute correlation.
         significance_level: Significance level for statistical tests
-        min_lags: Minimum number of lags to include
+        min_lags: Minimum number of lags to include. It is capped at ``max_lags``, so
+            ``AutoLagSelector(max_lags=3, min_lags=10)`` is accepted and selects at most
+            3 filler lags
         seasonal_period: Seasonal period (e.g., 7 for weekly, 12 for monthly)
+        include_seasonal_lags: Whether to add multiples of ``seasonal_period`` (up to
+            three, within ``max_lags``) to the selected lags. It only has an effect when
+            ``method="auto"``; the 'acf', 'pacf' and 'both' methods never add seasonal
+            lags. Series shorter than 15 points use a fixed fallback that ignores it
 
     Example:
         >>> selector = AutoLagSelector(max_lags=30, seasonal_period=7)
@@ -229,7 +244,7 @@ class AutoLagSelector:
                 if abs(acf_vals[lag]) > confidence_threshold:
                     selected.append(lag)
 
-        return selected[:10]  # Limit to top 10 lags
+        return _strongest_lags(selected, acf_vals)
 
     def _select_from_pacf(self) -> List[int]:
         """Select lags based on PACF significance."""
@@ -262,7 +277,7 @@ class AutoLagSelector:
                 if abs(pacf_vals[lag]) > confidence_threshold:
                     selected.append(lag)
 
-        return selected[:10]  # Limit to top 10 lags
+        return _strongest_lags(selected, pacf_vals)
 
     def transform(self, data: pd.DataFrame, target_col: str) -> pd.DataFrame:
         """Generate lag features for target column.

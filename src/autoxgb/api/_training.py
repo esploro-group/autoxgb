@@ -67,12 +67,15 @@ def train_experiment(job: Worker) -> None:
 
     update_progress(20, f"Training {actual_task} model...")
 
-    # Train (walk-forward validation when a time column is given)
+    # Older queued experiments predate the choice of tuning strategy.
     trainer = AutoXGBTrainer(
         task=actual_task,
         n_trials=n_trials,
         time_column=time_column or None,
         split_by=split_by,
+        cv=config.get("cv", "walk_forward"),
+        label_horizon=config.get("label_horizon", 0),
+        embargo=config.get("embargo", 0),
         entity_column=entity_column,
         gap=gap,
     )

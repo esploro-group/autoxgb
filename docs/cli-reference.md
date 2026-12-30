@@ -13,6 +13,8 @@ autoxgb [--version] COMMAND [ARGS]...
 | `validate` | Score a saved model on new labelled data |
 | `explain` | SHAP summary, importance and waterfall plots for a saved model |
 | `forecast` | Single-series forecasting with automatic lag, rolling and calendar features |
+| `predict` | Score new rows with a saved model, without needing the target column |
+| `experiment` | [Governed experiments](#autoxgb-experiment): leakage checks, counted fits and a sealed holdout |
 | `serve` | Run the Studio API (FastAPI + SQLite) |
 | `mcp` | Run the MCP server (stdio or streamable HTTP) |
 
@@ -21,15 +23,16 @@ below match `--help` for version 0.5.0.
 
 ## Machine-readable results
 
-Add `--json` to `inventory`, `compare`, `train`, `validate` or `forecast` to write exactly one JSON
-object to stdout. Progress and warnings go to stderr. Without the flag,
-the normal terminal output and generated files are unchanged.
+Add `--json` to `inventory`, `compare`, `monitor`, `train`, `validate`, `predict` or `forecast`
+to write exactly one JSON object to stdout. Progress and warnings go to stderr.
+Without the flag, the normal terminal output and generated files are unchanged.
 
 | Command | Success fields |
 | --- | --- |
 | `inventory` | [Model inventory](schemas/inventory.schema.json), including `missing`, `requires_institution_input` and `unavailable` |
 | `train` | `task`, `validation` (including the description, holdout label and any period), `metrics` for the holdout, `walk_forward` (fold scores, mean and standard deviation; boundaries are in `validation.folds`), `walk_forward_role` (`tuning` when present), `model_path` and `report_path` |
 | `compare` | Row and class counts, `models`, `difference`, `common_counts`, training-window check and Markdown |
+| `monitor` | `development_rows`, `current_rows`, `scores`, `features`, `thresholds`, `source` and `markdown` |
 | `validate` | `task`, `metrics`, `report_path` and `predictions_path` |
 | `forecast` | `task`, `horizon`, `frequency`, `steps`, `walk_forward`, `forecast_path` and `summary` (mean, min and max) |
 
@@ -40,6 +43,7 @@ such as `{"error":{"code":"input_not_found","message":"Data file not found: inpu
 Usage errors on a supported subcommand exit 2 with code `usage_error`
 and diagnostics on stderr when `--json` is supplied. Errors before
 a supported subcommand is identified still use Typer’s normal output.
+[`autoxgb experiment`](#autoxgb-experiment) has its own error object and exit codes.
 
 ## `autoxgb train DATA_PATH TARGET`
 
@@ -49,14 +53,27 @@ a supported subcommand is identified still use Typer’s normal output.
 | `--output`, `-o` | `autoxgb_output` | Where `model.pkl` and `training_report.txt` are written |
 | `--test-size` | `0.2` | Holdout fraction. With `--time-column`, this is the most recent fraction of rows |
 | `--n-trials` | `100` | Optuna trials |
+| `--pruning` | off | Prune weak trials across folds (requires `--time-column`) |
+| `--n-jobs` | none | XGBoost threads per model |
+| `--device` | none | XGBoost device: `cpu` or `cuda` |
+| `--optuna-jobs` | `1` | Number of concurrent Optuna trials |
+| `--early-stopping-rounds` | none | Patience for early stopping within walk-forward folds |
 | `--time-column` | none | Column that orders rows in time. It enables walk-forward tuning and an out-of-time holdout, and it is dropped from the features |
 | `--n-splits` | `5` | Walk-forward folds (only with `--time-column`) |
-| `--gap` | `0` | Rows embargoed between each train window and the test window that follows it |
-| `--metric` | task default | Metric to optimise: `f1_score`, `roc_auc`, `accuracy`, `log_loss` (classification) or `rmse`, `mae`, `r2_score` (regression) |
+| `--cv` | `walk_forward` | Time-based tuning: `walk_forward` or `purged_kfold` |
+| `--label-horizon` | `0` | Purged k-fold label horizon in rows or observed periods |
+| `--embargo` | `0` | Additional units omitted after each test label window |
+| `--gap` | `0` | Rows, periods or a duration such as `1D` before walk-forward tests and the holdout |
+| `--entity-column` | none | With `--time-column`, exclude test IDs from each training window |
+| `--split-by` | `row` | Use `row` or `period` to count `--test-size` and integer `--gap` by row or distinct timestamp |
+| `--metric` | task default | Metric to optimise: `f1_score`, `roc_auc`, `accuracy`, `precision`, `recall`, `log_loss` (classification) or `rmse`, `mae`, `mse`, `r2_score`, `r2`, `mape` (regression) |
 | `--evaluation-only` | none | Holdout grouping column to exclude from training. Repeat for each column |
 | `--min-group-size` | 30 | Minimum holdout rows per group for reporting and comparison (at least 2) |
 | `--monotone` | none | Repeat `FEATURE:+1` or `FEATURE:-1` to constrain numeric features by name |
 | `--random-seed` | `42` | Seed for Optuna, the splits and XGBoost |
+| `--mlflow-experiment` | none | Log the run to MLflow under this experiment name |
+| `--mlflow-tracking-uri` | none | MLflow tracking URI |
+| `--json` | off | Emit one JSON result to stdout |
 
 Example, on the FRED weekly rates frame that `examples/walk_forward_rates.py --csv-out rates_weekly.csv` writes:
 
@@ -165,12 +182,17 @@ autoxgb compare old/model.pkl new/model.pkl holdout.csv --target outcome --time-
 
 ```sh
 autoxgb monitor ./output/model.pkl current.csv > stability.md
+autoxgb monitor ./output/model.pkl current.csv --json | jq .features
 ```
+
+By default, `monitor` prints the Markdown report. With `--json`, `scores` and `features`
+contain unrounded Population Stability Index (PSI) values. The `markdown` field holds
+the same report as the default output.
 
 Give the saved tabular model and a CSV or Parquet file with the input columns.
 No target is needed. For a workspace model, use `Workspace.monitor(model_id, path)`
 or the MCP tool `check_stability` to apply the same template as during training.
-Both return the Markdown plus unrounded Population Stability Index (PSI) values.
+Both return the Markdown report and unrounded PSI values.
 Older models without a saved reference need retraining for monitoring.
 
 Each numeric input and score uses its own deciles from the final training rows,
@@ -192,6 +214,23 @@ Loads `MODEL_PATH` (a `model.pkl` from `train`), scores it on `DATA_PATH`, and
 writes `validation_report.txt` and `predictions.csv` to `--output`
 (default `validation_output`). Use data the model has not seen. Scoring the
 training file reports in-sample numbers.
+
+## `autoxgb predict MODEL_PATH DATA_PATH`
+
+Scores new rows without needing the target column, and writes one row per input
+row to `--output` / `-o` (default `predictions.csv`; `.csv` or `.parquet`):
+
+- the columns named in `--id-cols` (comma-separated), so results can be joined back;
+- `prediction`;
+- `probability_<class>` for each class of a classification model;
+- `model_sha256`, the hash of the model file that made the prediction.
+
+```bash
+autoxgb predict model.pkl today.parquet --id-cols timestamp,symbol -o preds.parquet
+```
+
+Ids that change when a CSV is parsed, such as `00123` or `NA`, are kept as text.
+`--json` prints the number of rows, the model hash and the output path.
 
 ## `autoxgb explain MODEL_PATH DATA_PATH`
 
@@ -218,6 +257,47 @@ last-value forecast before trusting it. Options:
 - `--frequency`: `D`, `H`, `W` or `M`
 - `--steps`
 - `--output-dir` (default `forecasts`)
+
+## `autoxgb experiment`
+
+Runs a [governed experiment](ai-native.md) from a shell. The commands do what the
+[governed MCP tools](ai-native.md#mcp) do, in the same workspace (`$AUTOXGB_HOME`).
+
+| Command | What it does |
+| --- | --- |
+| `start DATA_PATH TARGET` | Declare the experiment. With `--time-column`, `--holdout-start` is required and seals the rows on or after that date. Also `--holdout-end`, `--id-column`, `--entity-column`, `--entity-disjoint`, `--availability COLUMN=DURATION` and `--name` |
+| `check-leakage EXPERIMENT_ID` | Findings on the development rows. `--drop`, `--evaluation-only` |
+| `fit EXPERIMENT_ID` | Leakage check, then a fit. `--n-trials` (default 5), `--drop`, `--acknowledge COLUMN=REASON`, `--n-splits`, `--gap`, `--metric`, `--evaluation-only`, `--min-group-size` |
+| `report EXPERIMENT_ID` | Every fit, the counts and the state of the holdout |
+| `unseal EXPERIMENT_ID MODEL_ID --reason TEXT` | Unseal the holdout, once, and score the chosen model on it |
+| `card EXPERIMENT_ID MODEL_ID` | Write the model card and inventory record. `--intended-use`, `--limitation` |
+| `list` | Experiments, newest first |
+
+Repeat `--id-column`, `--drop`, `--evaluation-only`, `--acknowledge`, `--availability`,
+`--intended-use` and `--limitation` for several values.
+
+```bash
+autoxgb experiment start loans.csv default --time-column application_date \
+  --holdout-start 2024-01-01 --id-column loan_id --json
+autoxgb experiment check-leakage EXPERIMENT_ID --json
+autoxgb experiment fit EXPERIMENT_ID --drop chargeoff_amount --n-trials 10 --json
+autoxgb experiment unseal EXPERIMENT_ID MODEL_ID --reason "best walk-forward AUC" --json
+autoxgb experiment card EXPERIMENT_ID MODEL_ID --json
+```
+
+With `--json`, each command writes one JSON object to stdout, the same one as the MCP
+tool, and everything else goes to stderr. A refusal looks like
+`{"ok":false,"error":{"code":"...","message":"...","details":{},"next_actions":[]}}`.
+The exit code is 0 only when `ok` is true:
+
+| Exit code | Meaning | `error.code` |
+| --- | --- | --- |
+| 0 | Success | |
+| 1 | Any other refusal or failure | such as `UNKNOWN_EXPERIMENT` or `COLUMN_NOT_FOUND` |
+| 2 | Usage error | `usage_error` |
+| 3 | Leakage would block a fit | `LEAKAGE_DETECTED`. `check-leakage` prints its report instead of an error |
+| 4 | The holdout is sealed, or already spent | `HOLDOUT_SEALED`, `HOLDOUT_ALREADY_UNSEALED` |
+| 5 | Training failed; the attempt is counted | `FIT_FAILED` |
 
 ## `autoxgb backup` and `autoxgb restore`
 

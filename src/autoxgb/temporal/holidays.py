@@ -23,7 +23,9 @@ class HolidayCalendar:
     Args:
         country: Country code (e.g., 'US', 'UK', 'CA')
         years: List of years to include holidays for
-        include_custom: Whether to include custom events
+        include_custom: If True, always add the ``is_custom_event`` column
+            (all False when no custom events exist). If False, never add it,
+            whatever custom events have been added.
 
     Raises:
         ValueError: If the country is not supported, or if the optional
@@ -161,17 +163,27 @@ class HolidayCalendar:
     def add_custom_event(
         self,
         event_name: str,
-        dates: Sequence[Union[str, datetime, pd.Timestamp, Date]],
+        dates: Union[
+            str,
+            datetime,
+            pd.Timestamp,
+            Date,
+            Sequence[Union[str, datetime, pd.Timestamp, Date]],
+        ],
     ):
         """Add custom event to calendar.
 
         Args:
             event_name: Name of the event
-            dates: Dates for the event, in any supported date format
+            dates: Dates for the event, in any supported date format. A
+                single date string, ``date``, ``datetime`` or ``Timestamp``
+                is treated as a one-item list.
 
         Raises:
             ValueError: If any date is invalid
         """
+        if isinstance(dates, (str, datetime, Date)):
+            dates = [dates]
         event_dates = set()
         for date in dates:
             try:
@@ -226,11 +238,21 @@ class HolidayCalendar:
 
         Returns:
             DataFrame with holiday features
+
+        Raises:
+            ValueError: If a date is missing, with its first zero-based position.
         """
         if isinstance(dates, pd.PeriodIndex):
             dates = dates.to_timestamp()
         elif not isinstance(dates, (pd.Series, pd.DatetimeIndex)):
             dates = pd.to_datetime(dates)
+
+        missing = pd.isna(dates)
+        if missing.any():
+            raise ValueError(
+                f"dates contain a missing value at position {missing.argmax()}; "
+                "drop or fill missing dates before generating holiday features"
+            )
 
         # Ensure we have holidays for all years in the date range
         # Also converts Period dates to Timestamps if needed
@@ -242,8 +264,8 @@ class HolidayCalendar:
         is_holiday_list = [bool(self.is_holiday(d)) for d in dates]
         features[f"{prefix}is_holiday"] = pd.Series(is_holiday_list, dtype=object)
 
-        # Custom event indicator - include if custom events exist or include_custom is True
-        if self.include_custom or len(self.custom_events) > 0:
+        # Custom event indicator - controlled solely by include_custom
+        if self.include_custom:
             is_custom_list = [bool(self.is_custom_event(d)) for d in dates]
             features[f"{prefix}is_custom_event"] = pd.Series(is_custom_list, dtype=object)
 

@@ -66,12 +66,34 @@ class ExperimentLedger:
             first append.
     """
 
+    _RESERVED_FIELDS = frozenset(
+        {"format", "seq", "event", "recorded_at", "prev_sha256", "entry_sha256"}
+    )
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
 
-    def append(self, event: str, **fields: Any) -> dict[str, Any]:
+    def append(self, *args: Any, **fields: Any) -> dict[str, Any]:
         """Write one entry and return it, with ``seq`` and the hash chain filled in."""
+        if args:
+            if len(args) > 1:
+                raise TypeError(
+                    "ExperimentLedger.append() takes 1 positional argument"
+                    f" but {len(args)} were given"
+                )
+            event = args[0]
+        elif "event" in fields:
+            event = fields.pop("event")
+        else:
+            raise TypeError(
+                "ExperimentLedger.append() missing 1 required positional argument: 'event'"
+            )
+        reserved = sorted(self._RESERVED_FIELDS.intersection(fields))
+        if reserved:
+            raise ValueError(
+                f"ExperimentLedger.append cannot accept reserved field(s): {', '.join(reserved)}"
+            )
         with self._lock:
             entries = self.entries()
             entry: dict[str, Any] = {
@@ -108,8 +130,27 @@ class ExperimentLedger:
         """Return a list of problems with the hash chain; empty means intact."""
         problems = []
         prev = None
-        all_entries = self.entries() if entries is None else entries
-        for i, entry in enumerate(all_entries, start=1):
+        if entries is None:
+            indexed_entries: list[tuple[int, dict[str, Any]]] = []
+            if self.path.exists():
+                with self.path.open(encoding="utf-8") as fh:
+                    entry_no = 0
+                    for line in fh:
+                        if not line.strip():
+                            continue
+                        entry_no += 1
+                        try:
+                            parsed = json.loads(line)
+                        except json.JSONDecodeError:
+                            problems.append(f"entry {entry_no}: line is not valid JSON")
+                            continue
+                        if not isinstance(parsed, dict):
+                            problems.append(f"entry {entry_no}: entry is not a JSON object")
+                            continue
+                        indexed_entries.append((entry_no, parsed))
+        else:
+            indexed_entries = list(enumerate(entries, start=1))
+        for i, entry in indexed_entries:
             if entry.get("seq") != i:
                 problems.append(f"entry {i}: seq is {entry.get('seq')!r}, expected {i}")
             if entry.get("prev_sha256") != prev:

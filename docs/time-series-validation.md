@@ -140,7 +140,13 @@ trainer = AutoXGBTrainer(
 trainer.fit(X, y, test_size=0.2)
 ```
 
-The same options work in `Workspace.train`. On the CLI use
+The same options work in `AutoXGBClassifier`, `AutoXGBRegressor`,
+`Workspace.train` and the MCP `train_model` tool. In Studio, choose a time
+column on the Training page, set **Split by** to **Distinct timestamps**
+and select **Purged k-fold**. Set **Label horizon** to 2 and **Embargo**
+to 1 to match the exclusion windows above.
+
+On the CLI use
 `--cv purged_kfold --label-horizon 2 --embargo 1 --split-by period`
 with `--time-column date`. For pre-sorted data, import `PurgedKFold` from
 `autoxgb.validation` and pass timestamps as `groups` for period splits.

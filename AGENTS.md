@@ -95,8 +95,9 @@ same version as `src/autoxgb/__init__.py`.
 - `.github/workflows/release.yml`, unless the issue is about releases. It
   publishes to PyPI.
 - Version numbers (`src/autoxgb/__init__.py`, `mcp/server.json`) and the
-  `CHANGELOG.md` release headings: maintainers bump them at release time. Do add
-  your change under `[Unreleased]`.
+  `CHANGELOG.md`: maintainers update it at release time. Add a changelog
+  fragment for source changes, using `<issue-or-PR-number>.<type>.md` or
+  `+slug.<type>.md` in `changelog.d/` instead (see [fragment conventions](changelog.d/README.md)).
 - Metrics quoted in `README.md` and `docs/`, unless you re-ran the code that
   produced them and say so in the PR.
 - `uv.lock` and `studio-ui/dashboard/package-lock.json` beyond what your change needs.

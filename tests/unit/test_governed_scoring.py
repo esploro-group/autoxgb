@@ -48,6 +48,8 @@ def trained(tmp_path_factory) -> dict:
     data[data.application_date >= HOLDOUT_START].to_csv(tail, index=False)
     later = folder / "after-holdout-end.csv"
     data[data.application_date > HOLDOUT_END].to_csv(later, index=False)
+    tail_sealed = folder / "sealed-only.csv"
+    data[data.application_date.between(HOLDOUT_START, HOLDOUT_END)].to_csv(tail_sealed, index=False)
     ws = Workspace(folder / "ws")
     exp = GovernedExperiment.start(
         full,
@@ -67,6 +69,7 @@ def trained(tmp_path_factory) -> dict:
         "full": full,
         "development": development,
         "tail": tail,
+        "tail_sealed": tail_sealed,
         "later": later,
     }
 
@@ -192,3 +195,227 @@ def test_cli_applies_the_seal_to_workspace_models(setup, tmp_path):
     evaluated = exp.ledger.entries("holdout_evaluated")
     assert [e["source"] for e in evaluated] == ["validate"]
     assert exp.ledger.verify() == []
+
+
+def test_cli_explain_reports_a_governance_error(setup, tmp_path):
+    exp = setup["exp"]
+    pkl = setup["ws"].models_dir / setup["governed"] / "model.pkl"
+    (exp.dir / "experiment.json").unlink()
+
+    result = CliRunner().invoke(
+        app, ["explain", str(pkl), str(setup["later"]), "--output", str(tmp_path / "shap")]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Unknown experiment" in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_cli_explain_reports_a_refused_holdout(setup, tmp_path, monkeypatch):
+    # The guard lets ``explain`` read sealed rows today, so the refusal is simulated.
+    def refuse(*args, **kwargs):
+        raise HoldoutSealedError("45 of the rows are in its sealed out-of-time holdout")
+
+    monkeypatch.setattr("autoxgb.workspace.scoring_guard_for_file", refuse)
+    pkl = setup["ws"].models_dir / setup["governed"] / "model.pkl"
+
+    result = CliRunner().invoke(
+        app, ["explain", str(pkl), str(setup["tail_sealed"]), "--output", str(tmp_path / "shap")]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "45 of the rows are in its sealed out-of-time holdout" in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_benchmark_refuses_sealed_training_rows(setup):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    before = _events(exp)
+
+    # The evaluation rows follow the sealed window, and the benchmark rows
+    # precede them, so the ordinary comparison time checks alone would pass.
+    with pytest.raises(HoldoutSealedError) as refused:
+        ws.compare(
+            model, model, setup["later"], target="default", benchmark_train=setup["tail_sealed"]
+        )
+    assert refused.value.details["rows_in_window"] == SEALED_ROWS
+    assert _events(exp) == before
+    assert not list(ws._model_dir(model).glob("comparison-*.json"))
+
+
+@pytest.mark.parametrize("by_file", [False, True])
+def test_cli_benchmark_refuses_sealed_training_rows(setup, by_file):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    name = str(ws.models_dir / model / "model.pkl") if by_file else model
+    before = _events(exp)
+    result = CliRunner().invoke(
+        app,
+        [
+            "compare",
+            name,
+            name,
+            str(setup["later"]),
+            "--target",
+            "default",
+            "--benchmark-train",
+            str(setup["tail_sealed"]),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["error"]["code"] == "HOLDOUT_SEALED"
+    assert _events(exp) == before
+
+
+def test_benchmark_allows_development_rows_and_records_unsealed_access(setup):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    before = _events(exp)
+    result = ws.compare(
+        model, model, setup["later"], target="default", benchmark_train=setup["development"]
+    )
+    assert "Logistic" in result["models"]
+    assert _events(exp) == before
+
+    exp.unseal(model, "only candidate")
+    result = ws.compare(
+        model, model, setup["later"], target="default", benchmark_train=setup["tail_sealed"]
+    )
+    assert "Logistic" in result["models"]
+    [entry] = exp.ledger.entries("holdout_evaluated")
+    assert entry["source"] == "compare_models_benchmark_train"
+    assert entry["rows"] == entry["scored_rows"] == SEALED_ROWS
+    assert exp.ledger.verify() == []
+
+
+def test_experiment_for_model_caches_ledgers_and_invalidates_on_change(setup, monkeypatch):
+    from autoxgb.governance.ledger import ExperimentLedger
+
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    second = GovernedExperiment.start(
+        setup["full"],
+        "default",
+        time_column="application_date",
+        holdout_start=HOLDOUT_START,
+        holdout_end=HOLDOUT_END,
+        workspace=ws,
+    )
+
+    reads: list[str] = []
+    real_entries = ExperimentLedger.entries
+
+    def counting_entries(self, event=None):
+        reads.append(self.path.parent.name)
+        return real_entries(self, event=event)
+
+    monkeypatch.setattr(ExperimentLedger, "entries", counting_entries)
+
+    # Cold lookup indexes each experiment ledger once.
+    assert ws.governed_experiment(model).experiment_id == exp.experiment_id
+    assert sorted(reads) == sorted([exp.experiment_id, second.experiment_id])
+
+    # Subsequent lookups hit the cached index without re-reading any ledger.
+    reads.clear()
+    assert ws.governed_experiment(model).experiment_id == exp.experiment_id
+    assert ws.governed_experiment(setup["plain"]) is None
+    assert ws.governed_experiment("not-a-model") is None
+    assert reads == []
+
+    # Appending a new fit to one ledger re-reads only that ledger.
+    real_append = ExperimentLedger.append
+    real_append(second.ledger, "fit", fit=1, model_id="synthetic-model-2")
+    reads.clear()
+    assert ws.governed_experiment("synthetic-model-2").experiment_id == second.experiment_id
+    assert reads == [second.experiment_id]
+
+    # Removing an experiment evicts its models from the cached index.
+    shutil.rmtree(second.dir)
+    reads.clear()
+    assert ws.governed_experiment("synthetic-model-2") is None
+    assert ws.governed_experiment(model).experiment_id == exp.experiment_id
+    assert reads == []
+
+
+def test_copied_governed_model_file_stays_sealed_even_if_original_removed(setup, tmp_path):
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    runner = CliRunner()
+    original = ws.models_dir / model / "model.pkl"
+    copied = tmp_path / "exported_model.pkl"
+    shutil.copy2(original, copied)
+    plain_copy = tmp_path / "plain_copy.pkl"
+    shutil.copy2(ws.models_dir / setup["plain"] / "model.pkl", plain_copy)
+    full = str(setup["full"])
+
+    def validate(model_path: str):
+        return runner.invoke(
+            app,
+            ["validate", full, model_path, "default", "--output", str(tmp_path / "val"), "--json"],
+        )
+
+    # Fit ledger entry records the model file SHA-256.
+    [fit_entry] = exp.ledger.entries("fit")
+    assert len(fit_entry["model_sha256"]) == 64
+
+    # Labelled validation and comparison refuse sealed rows via the copied file.
+    refused = validate(str(copied))
+    assert refused.exit_code == 1
+    assert json.loads(refused.stdout)["error"]["code"] == "HOLDOUT_SEALED"
+    compared = runner.invoke(
+        app,
+        [
+            "compare",
+            str(copied),
+            str(copied),
+            str(setup["tail"]),
+            "--target",
+            "default",
+            "--json",
+        ],
+    )
+    assert compared.exit_code == 1
+    assert json.loads(compared.stdout)["error"]["code"] == "HOLDOUT_SEALED"
+
+    # An ungoverned copied model is unaffected.
+    assert validate(str(plain_copy)).exit_code == 0
+
+    # Unlabelled monitoring via the copied file records holdout_scored against the model id.
+    monitored = runner.invoke(app, ["monitor", str(copied), full])
+    assert monitored.exit_code == 0, monitored.output
+    [scored] = exp.ledger.entries("holdout_scored")
+    assert scored["model_id"] == model and scored["source"] == "monitor"
+
+    # Even if the original workspace model file is deleted, the ledger hash still seals the copy.
+    original.unlink()
+    still_refused = validate(str(copied))
+    assert still_refused.exit_code == 1
+    assert json.loads(still_refused.stdout)["error"]["code"] == "HOLDOUT_SEALED"
+
+    # Once unsealed, labelled validation via the copied file succeeds and records holdout_evaluated.
+    shutil.copy2(copied, original)
+    exp.unseal(model, "approved for holdout check")
+    allowed = validate(str(copied))
+    assert allowed.exit_code == 0, allowed.output
+    assert [e["source"] for e in exp.ledger.entries("holdout_evaluated")] == ["validate"]
+    assert exp.ledger.verify() == []
+
+
+def test_copied_legacy_governed_model_without_ledger_hash_is_recognized(setup, tmp_path):
+    from autoxgb.governance.experiment import _file_sha256, experiment_for_model_hash
+
+    ws, exp, model = setup["ws"], setup["exp"], setup["governed"]
+    # Simulate a legacy ledger fit entry written before model_sha256 was recorded.
+    raw_lines = exp.ledger.path.read_text(encoding="utf-8").splitlines()
+    rewritten = []
+    for line in raw_lines:
+        entry = json.loads(line)
+        if entry.get("event") == "fit":
+            entry.pop("model_sha256", None)
+        rewritten.append(json.dumps(entry))
+    exp.ledger.path.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
+    ws.invalidate_experiment_index()
+
+    copied = tmp_path / "legacy_copy.pkl"
+    shutil.copy2(ws.models_dir / model / "model.pkl", copied)
+    match = experiment_for_model_hash(ws, _file_sha256(copied))
+    assert match is not None
+    matched_model, matched_exp = match
+    assert matched_model == model and matched_exp.experiment_id == exp.experiment_id
