@@ -271,3 +271,9 @@ def test_hash_token_command_round_trip(tmp_path):
 
     bad = CliRunner().invoke(app, ["hash-token", "--scope", "root"])
     assert bad.exit_code == 2
+
+    for name in ("", "   "):
+        blank = CliRunner().invoke(app, ["hash-token", "--name", name])
+        assert blank.exit_code == 2
+        assert "--name must not be empty" in blank.output
+        assert "sha256" not in blank.stdout

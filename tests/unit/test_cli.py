@@ -352,6 +352,37 @@ def test_forecast_accepts_pq_parquet_suffix(tmp_path, monkeypatch):
     assert Path(projected["forecast_path"]).is_file()
 
 
+def test_mcp_rejects_unknown_transport_before_starting_server(monkeypatch):
+    import autoxgb.mcp_server as mcp_server
+
+    called = []
+    monkeypatch.setattr(mcp_server, "main", lambda **kwargs: called.append(kwargs))
+
+    bad = runner.invoke(app, ["mcp", "--transport", "grpc"])
+    assert bad.exit_code == 2, bad.output
+    assert "Unknown transport" in bad.output
+    assert called == []
+
+    good = runner.invoke(app, ["mcp", "--transport", "http"])
+    assert good.exit_code == 0, good.output
+    assert called and called[0]["transport"] == "http"
+
+
+def test_mcp_server_main_rejects_unknown_transport_before_workspace(tmp_path, monkeypatch):
+    import autoxgb.mcp_server as mcp_server
+
+    created = []
+    monkeypatch.setattr(
+        mcp_server,
+        "Workspace",
+        lambda home=None: created.append(home) or object(),
+    )
+
+    with pytest.raises(SystemExit, match="Unknown transport 'grpc'"):
+        mcp_server.main(transport="grpc", home=str(tmp_path / "ws"))
+    assert created == []
+
+
 def test_cli_reference_lists_every_train_option():
     import typer
 

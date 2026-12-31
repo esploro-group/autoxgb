@@ -1364,7 +1364,7 @@ def forecast(
 @app.command()
 def mcp(
     transport: str = typer.Option(
-        "stdio", "--transport", "-t", help="stdio | streamable-http | sse"
+        "stdio", "--transport", "-t", help="stdio | streamable-http | http | sse"
     ),
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host for HTTP transports"),
     port: int = typer.Option(8765, "--port", "-p", help="Port for HTTP transports"),
@@ -1391,8 +1391,16 @@ def mcp(
     Example:
         autoxgb mcp
         autoxgb mcp --transport streamable-http --port 8765
+        autoxgb mcp --transport http --port 8765
         autoxgb mcp --transport streamable-http --tokens-file tokens.toml
     """
+    transports = ("stdio", "streamable-http", "http", "sse")
+    if transport not in transports:
+        raise typer.BadParameter(
+            f"Unknown transport {transport!r}; use one of {', '.join(transports)}",
+            param_hint="--transport",
+        )
+
     from autoxgb.mcp_server import main as mcp_main
 
     if tokens_file is not None:
@@ -1428,6 +1436,9 @@ def hash_token_command(
     bad = [s for s in scope if s not in SCOPES]
     if bad:
         console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
+        raise typer.Exit(code=2)
+    if not name.strip():
+        console.print("[red]--name must not be empty[/red]")
         raise typer.Exit(code=2)
     token = secrets.token_urlsafe(32)
     scopes = ", ".join(f'"{s}"' for s in scope)

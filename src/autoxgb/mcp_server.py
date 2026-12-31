@@ -538,6 +538,10 @@ def main(
     from autoxgb.api.auth import NO_AUTH_WARNING, load_token_store
     from autoxgb.api.security import is_loopback_host
 
+    transports = ("stdio", "streamable-http", "http", "sse")
+    if transport not in transports:
+        raise SystemExit(f"Unknown transport {transport!r}; use one of {', '.join(transports)}")
+
     os.environ.setdefault("AUTOXGB_PROGRESS_BAR", "0")
     is_http = transport in ("streamable-http", "http", "sse")
     tokens = load_token_store() if is_http else None
