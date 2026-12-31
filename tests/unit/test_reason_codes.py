@@ -111,6 +111,25 @@ def test_load_reason_code_table_yaml_csv_and_hash(tmp_path: Path) -> None:
         load_reason_code_table(bad_path)
 
 
+def test_load_reason_code_table_rejects_duplicate_feature_rows(tmp_path: Path) -> None:
+    csv_path = tmp_path / "dup.csv"
+    csv_path.write_bytes(b"feature,code,text\nincome,R1,Low income\nincome,R2,High debt\n")
+    with pytest.raises(ValueError, match="Duplicate reason-code row for feature 'income'"):
+        load_reason_code_table(csv_path)
+
+    yaml_path = tmp_path / "dup.yaml"
+    yaml_path.write_bytes(
+        b"- feature: income\n"
+        b"  code: R1\n"
+        b"  text: Low income\n"
+        b"- feature: income\n"
+        b"  code: R2\n"
+        b"  text: High debt\n"
+    )
+    with pytest.raises(ValueError, match="Duplicate reason-code row for feature 'income'"):
+        load_reason_code_table(yaml_path)
+
+
 def test_workspace_reason_codes_folds_categoricals_adverse_only_and_sums(tmp_path: Path) -> None:
     df = _make_credit_df(n=240, seed=11)
     train_csv = tmp_path / "train.csv"
