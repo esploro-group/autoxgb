@@ -73,6 +73,36 @@ def test_config_file_round_trip(tmp_path, file_format):
     assert Config.from_file(path) == config
 
 
+@pytest.mark.parametrize(
+    ("filename", "is_yaml"),
+    [("config.yaml", True), ("config.yml", True), ("config.json", False), ("config.JSON", False)],
+)
+def test_config_save_infers_format_from_suffix(tmp_path, filename, is_yaml):
+    config = Config(default_n_trials=12, output_dir=tmp_path / "output", verbose=False)
+    path = tmp_path / filename
+
+    config.save(path)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("{") is not is_yaml
+    assert Config.from_file(path) == config
+
+
+def test_config_save_accepts_yml_format_alias(tmp_path):
+    config = Config(default_n_trials=9, output_dir=tmp_path / "out", verbose=False)
+    path = tmp_path / "explicit.yml"
+
+    config.save(path, "yml")
+
+    assert not path.read_text(encoding="utf-8").startswith("{")
+    assert Config.from_file(path) == config
+
+
+def test_config_save_rejects_unknown_suffix(tmp_path):
+    with pytest.raises(ValueError, match="Unsupported config file format"):
+        Config().save(tmp_path / "config.toml")
+
+
 def test_config_file_preserves_settings_validation(tmp_path):
     path = tmp_path / "invalid.json"
     path.write_text('{"default_n_trials": 0}', encoding="utf-8")
