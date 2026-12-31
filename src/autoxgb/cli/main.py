@@ -999,6 +999,17 @@ def reasons(
     if not data_path.exists():
         console.print(f"[red]✗[/red] Data file not found: {data_path}")
         raise typer.Exit(code=1)
+    if output.suffix.lower() not in {".json", ".csv"}:
+        console.print(
+            f"[red]✗[/red] Unsupported output format: {output.suffix} (expected .json or .csv)"
+        )
+        raise typer.Exit(code=1)
+    inputs = [data_path.resolve(), model_path.resolve()]
+    if codes is not None:
+        inputs.append(codes.resolve())
+    if output.resolve() in inputs:
+        console.print(f"[red]✗[/red] Output would overwrite an input file: {output}")
+        raise typer.Exit(code=1)
 
     try:
         df = _load_dataframe(data_path)

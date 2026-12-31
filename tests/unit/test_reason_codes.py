@@ -244,6 +244,50 @@ def test_cli_reasons_json_and_csv(tmp_path: Path) -> None:
     assert "reason_1_code" in rows[0] and "reason_2_contribution" in rows[0]
 
 
+def test_cli_reasons_rejects_unsupported_output_and_overwrite(tmp_path: Path) -> None:
+    df = _make_credit_df(n=160, seed=3)
+    train_csv = tmp_path / "train.csv"
+    score_csv = tmp_path / "score.csv"
+    df.iloc[:140].to_csv(train_csv, index=False)
+    df.iloc[140:].drop(columns=["default"]).to_csv(score_csv, index=False)
+
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(train_csv, target="default", task="classification", n_trials=2, n_splits=2)
+    model_path = ws._model_dir(meta["model_id"]) / "model.pkl"
+    codes_csv = tmp_path / "codes.csv"
+    codes_csv.write_text("feature,code,text\ndebt_to_income_ratio,R1,High DTI\n", encoding="utf-8")
+    score_before = score_csv.read_bytes()
+    codes_before = codes_csv.read_bytes()
+
+    runner = CliRunner()
+    bad_out = tmp_path / "reasons.txt"
+    res_txt = runner.invoke(
+        app,
+        ["reasons", str(model_path), str(score_csv), "--codes", str(codes_csv), "-o", str(bad_out)],
+    )
+    assert res_txt.exit_code == 1, res_txt.output
+    assert "Unsupported output format" in res_txt.output
+    assert not bad_out.exists()
+
+    for target in (score_csv, codes_csv):
+        res = runner.invoke(
+            app,
+            [
+                "reasons",
+                str(model_path),
+                str(score_csv),
+                "--codes",
+                str(codes_csv),
+                "-o",
+                str(target),
+            ],
+        )
+        assert res.exit_code == 1, res.output
+        assert "overwrite" in res.output
+    assert score_csv.read_bytes() == score_before
+    assert codes_csv.read_bytes() == codes_before
+
+
 def test_mcp_adverse_action_reasons(tmp_path: Path) -> None:
     pytest.importorskip("mcp")
     import anyio
