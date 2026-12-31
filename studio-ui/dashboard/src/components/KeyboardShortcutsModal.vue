@@ -2,7 +2,7 @@
   <Teleport to="body">
     <div
       v-if="show"
-      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+      class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
       @click.self="$emit('close')"
     >
       <div class="card p-6 max-w-2xl w-full">
@@ -90,6 +90,8 @@ function formatKey(shortcut: KeyboardShortcut): string {
 </script>
 
 <style scoped>
+@reference "../style.css";
+
 .kbd {
   @apply px-2 py-1 text-xs font-mono bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded;
 }

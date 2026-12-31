@@ -44,7 +44,7 @@
             >
             <component
               :is="item.icon"
-              class="w-5 h-5 flex-shrink-0"
+              class="w-5 h-5 shrink-0"
               :class="[
                 (item.path === '/' ? isExactActive : isActive)
                   ? 'text-primary-600 dark:text-primary-400'
@@ -64,7 +64,7 @@
           >
             <component
               :is="uiStore.isDark ? SunIcon : MoonIcon"
-              class="w-5 h-5 flex-shrink-0"
+              class="w-5 h-5 shrink-0"
             />
             <span v-if="!uiStore.sidebarCollapsed" class="ml-3">
               {{ uiStore.isDark ? 'Light' : 'Dark' }} Mode
@@ -77,7 +77,7 @@
           >
             <component
               :is="uiStore.sidebarCollapsed ? ChevronRightIcon : ChevronLeftIcon"
-              class="w-5 h-5 flex-shrink-0"
+              class="w-5 h-5 shrink-0"
             />
             <span v-if="!uiStore.sidebarCollapsed" class="ml-3">Collapse</span>
           </button>
@@ -117,7 +117,7 @@
           v-for="notification in uiStore.notifications"
           :key="notification.id"
           :class="[
-            'card p-4 shadow-lg max-w-sm',
+            'card p-4 shadow-lg max-w-sm dark:border-gray-700',
             {
               'border-l-4 border-green-500': notification.type === 'success',
               'border-l-4 border-red-500': notification.type === 'error',

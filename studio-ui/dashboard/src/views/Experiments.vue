@@ -183,7 +183,7 @@
     <Teleport to="body">
       <div
         v-if="showDetailModal && selectedExperiment"
-        class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+        class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
         @click.self="showDetailModal = false"
       >
         <div class="card p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
@@ -330,7 +330,7 @@
     <Teleport to="body">
       <div
         v-if="showComparisonModal"
-        class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+        class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
         @click.self="showComparisonModal = false"
       >
         <div class="card p-6 max-w-6xl w-full max-h-[90vh] overflow-y-auto">

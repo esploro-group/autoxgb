@@ -94,7 +94,7 @@
     <Teleport to="body">
       <div
         v-if="showUploadModal"
-        class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+        class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
         @click.self="showUploadModal = false"
       >
         <div class="card p-6 max-w-2xl w-full">
@@ -150,7 +150,7 @@
     <Teleport to="body">
       <div
         v-if="showPreviewModal && selectedDataset"
-        class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+        class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
         @click.self="showPreviewModal = false"
       >
         <div class="card p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
