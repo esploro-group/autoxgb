@@ -50,6 +50,7 @@ except ImportError:  # mcp 1.x
 from autoxgb import __version__
 from autoxgb._jobs import JobRunner, Worker
 from autoxgb.governance.errors import GovernanceError
+from autoxgb.governance.mcp import register_governance_tools
 from autoxgb.utils.logger import request_id, setup_logger
 from autoxgb.workspace import Workspace, WorkspaceError, list_templates
 
@@ -64,7 +65,9 @@ performance on held-out data. Never present model output as investment advice.
 A model fitted in a governed experiment keeps its out-of-time holdout sealed here too:
 compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
 predict, check_stability, explain_model and adverse_action_reasons on those rows are
-recorded in its ledger.
+recorded in its ledger. For a governed workflow, use start_experiment -> check_leakage ->
+fit -> unseal_holdout (once, after selecting on development metrics) -> model_card.
+Governed fit runs synchronously; it does not use the train_model job queue.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -435,6 +438,8 @@ def create_server(
         next to the model. Includes any aggregate holdout group report requested
         during training. Returns the markdown and its path."""
         return ws.model_card(model_id, intended_use=intended_use, limitations=limitations)
+
+    register_governance_tools(mcp, ws, log_tool=_log_tool)
 
     @mcp.resource("autoxgb://models", mime_type="application/json")
     def models_resource() -> list[dict[str, Any]]:
