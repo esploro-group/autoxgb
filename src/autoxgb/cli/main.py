@@ -1436,6 +1436,10 @@ def hash_token_command(
 
     from autoxgb.api.auth import SCOPES, hash_token
 
+    clean_name = name.strip()
+    if not clean_name:
+        console.print("[red]--name must not be empty[/red]")
+        raise typer.Exit(code=2)
     bad = [s for s in scope if s not in SCOPES]
     if bad:
         console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
@@ -1444,7 +1448,7 @@ def hash_token_command(
     scopes = ", ".join(f'"{s}"' for s in scope)
     typer.echo(f"# token (keep it secret, shown once): {token}", err=True)
     typer.echo(
-        f'[[tokens]]\nname = {json.dumps(name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
+        f'[[tokens]]\nname = {json.dumps(clean_name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
     )
 
 
