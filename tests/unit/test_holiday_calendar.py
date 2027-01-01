@@ -221,9 +221,7 @@ class TestHolidayCalendar:
         features = calendar.generate_features(dates)
 
         assert features["is_holiday"].tolist() == [True, False, True]
-        assert features["is_major_holiday"].tolist() == [
-            int(v) for v in features["is_holiday"]
-        ]
+        assert features["is_major_holiday"].tolist() == [int(v) for v in features["is_holiday"]]
 
     def test_generate_features_major_holiday_matches_is_holiday_with_prefix(self):
         """Prefixed is_major_holiday is the integer form of prefixed is_holiday."""
