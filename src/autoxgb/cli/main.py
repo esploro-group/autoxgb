@@ -627,6 +627,13 @@ def validate(
         console.print(f"\n[red]✗[/red] Model file not found: {model_path}")
         _fail(json_output, "model_not_found", f"Model file not found: {model_path}")
 
+    report_path = output_dir / "validation_report.txt"
+    predictions_path = output_dir / "predictions.csv"
+    for out_path in (report_path, predictions_path):
+        if out_path.resolve() in (data_path.resolve(), model_path.resolve()):
+            console.print(f"[red]✗[/red] Output would overwrite an input file: {out_path}")
+            _fail(json_output, "output_is_input", f"Output would overwrite an input file: {out_path}")
+
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
     try:
@@ -710,7 +717,6 @@ def validate(
 
     # Save report
     report = evaluator.generate_report()
-    report_path = output_dir / "validation_report.txt"
     with open(report_path, "w") as f:
         f.write(report)
     console.print(f"\n[green]✓[/green] Report saved to: {report_path}")
@@ -721,7 +727,6 @@ def validate(
         for i in range(probabilities.shape[1]):
             predictions_df[f"probability_class_{i}"] = probabilities[:, i]
 
-    predictions_path = output_dir / "predictions.csv"
     predictions_df.to_csv(predictions_path, index=False)
     console.print(f"[green]✓[/green] Predictions saved to: {predictions_path}")
 

@@ -110,6 +110,25 @@ def test_json_cli_usage_error_preserves_exit_code():
     assert not normal.stdout
 
 
+def test_validate_refuses_to_overwrite_input(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    data = out / "predictions.csv"
+    data.write_bytes(SAMPLE.read_bytes())
+    model = tmp_path / "model.joblib"
+    model.write_bytes(b"x")
+    args = ["validate", str(data), str(model), "target", "--output", str(out)]
+
+    result = runner.invoke(app, [*args, "--json"])
+    assert result.exit_code == 1
+    assert _strict_json(result.stdout)["error"]["code"] == "output_is_input"
+    assert data.read_bytes() == SAMPLE.read_bytes()
+
+    plain = runner.invoke(app, args)
+    assert plain.exit_code == 1
+    assert "Output would overwrite an input file" in plain.output
+
+
 def test_json_cli_train_validate_and_forecast(tmp_path, monkeypatch):
     import datetime
 
