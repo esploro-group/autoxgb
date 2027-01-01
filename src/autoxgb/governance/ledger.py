@@ -114,14 +114,26 @@ class ExperimentLedger:
             return entry
 
     def entries(self, event: str | None = None) -> list[dict[str, Any]]:
-        """All entries in order, or only those of one event type."""
+        """All entries in order, or only those of one event type.
+
+        Raise ValueError with the ledger path and entry number for damaged entries.
+        """
         if not self.path.exists():
             return []
         out = []
         with self.path.open(encoding="utf-8") as fh:
+            entry_no = 0
             for line in fh:
-                if line.strip():
-                    out.append(json.loads(line))
+                if not line.strip():
+                    continue
+                entry_no += 1
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"{self.path}: entry {entry_no}: not valid JSON") from exc
+                if not isinstance(parsed, dict):
+                    raise ValueError(f"{self.path}: entry {entry_no}: not a JSON object")
+                out.append(parsed)
         if event is not None:
             out = [e for e in out if e.get("event") == event]
         return out

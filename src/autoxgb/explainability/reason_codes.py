@@ -73,6 +73,8 @@ def load_reason_code_table(
                 feature = str(item.get("feature") or item.get("column") or "").strip()
                 if not feature:
                     raise ValueError(f"YAML reason-code row in {path} is missing 'feature'")
+                if feature in table:
+                    raise ValueError(f"Duplicate reason-code row for feature {feature!r} in {path}")
                 table[feature] = _normalize_code_entry(feature, item)
         else:
             raise ValueError(f"Unsupported YAML reason-code structure in {path}")
@@ -88,6 +90,8 @@ def load_reason_code_table(
             feature = str(row.get("feature") or row.get("column") or "").strip()
             if not feature:
                 raise ValueError(f"CSV reason-code row in {path} is missing 'feature'")
+            if feature in table:
+                raise ValueError(f"Duplicate reason-code row for feature {feature!r} in {path}")
             table[feature] = _normalize_code_entry(feature, row)
         return table, digest
 

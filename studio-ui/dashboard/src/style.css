@@ -1,8 +1,51 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
+/* Dark mode follows the `dark` class on <html>, as in Tailwind 3's `darkMode: 'class'`. */
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  /* Esploro brand: ink #14324f (800), gold accent #b79b52 */
+  --color-primary-50: #f2f5f8;
+  --color-primary-100: #e1e8ef;
+  --color-primary-200: #c3d1df;
+  --color-primary-300: #96afc6;
+  --color-primary-400: #5f84a6;
+  --color-primary-500: #3a6189;
+  --color-primary-600: #24486d;
+  --color-primary-700: #1b3c5e;
+  --color-primary-800: #14324f;
+  --color-primary-900: #0f263d;
+  --color-primary-950: #091827;
+
+  --color-gold-400: #c9b277;
+  --color-gold-500: #b79b52;
+  --color-gold-600: #9a8142;
+}
+
+/*
+  Tailwind 4 changed some Preflight defaults. These rules keep the Tailwind 3
+  look: gray-200 borders (not currentcolor), gray-400 placeholders, and a
+  pointer cursor on buttons.
+*/
 @layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
   html {
     @apply antialiased;
   }
@@ -14,7 +57,7 @@
 
 @layer components {
   .btn {
-    @apply inline-flex items-center px-4 py-2 rounded-lg font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2;
+    @apply inline-flex items-center px-4 py-2 rounded-lg font-medium transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2;
   }
 
   .btn-primary {
@@ -30,11 +73,11 @@
   }
 
   .card {
-    @apply bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700;
+    @apply bg-white dark:bg-gray-800 rounded-lg shadow-xs border border-gray-200 dark:border-gray-700;
   }
 
   .input {
-    @apply w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 bg-white dark:bg-gray-800;
+    @apply w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-primary-500 bg-white dark:bg-gray-800;
   }
 
   .badge {

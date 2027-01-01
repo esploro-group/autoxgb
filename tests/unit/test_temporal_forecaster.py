@@ -628,3 +628,17 @@ class TestHorizonDefaultSteps:
     def test_constructor_rejects_invalid_n_estimators(self, n_estimators):
         with pytest.raises(ValueError, match="n_estimators must be an integer >= 1"):
             TemporalForecaster(n_estimators=n_estimators)
+
+
+class TestFrequencyValidation:
+    @pytest.mark.parametrize("frequency", ["monthly", "Z"])
+    def test_constructor_rejects_unknown_frequency(self, frequency):
+        with pytest.raises(ValueError, match="frequency must be a pandas frequency alias"):
+            TemporalForecaster(frequency=frequency)
+
+    @pytest.mark.parametrize(
+        "frequency",
+        ["D", "H", "T", "M", "W", "Q", "Y", "h", "15min", "ME", "MS", "W-SUN", "B"],
+    )
+    def test_constructor_accepts_known_aliases(self, frequency):
+        assert TemporalForecaster(frequency=frequency).frequency == frequency

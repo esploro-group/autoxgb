@@ -2,6 +2,7 @@
 
 from unittest.mock import Mock
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -72,3 +73,52 @@ def test_batch_predict_rejects_unsupported_output_extension(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="Unsupported file format:"):
         tasks.batch_predict_task(1, "unused.pkl", str(input_path), str(output_path))
     assert not output_path.exists()
+
+
+def test_train_model_task_auto_detects_decimal_target_as_regression(tmp_path):
+    levels = np.round(np.linspace(1.25, 29.75, 15), 2)
+    n_rows = 120
+    df = pd.DataFrame(
+        {
+            "f1": np.arange(n_rows, dtype=float) % 13 + 0.5,
+            "f2": np.arange(n_rows, dtype=float) * 0.25,
+            "target": np.tile(levels, n_rows // len(levels)),
+        }
+    )
+    csv_path = tmp_path / "decimals.csv"
+    df.to_csv(csv_path, index=False)
+
+    result = tasks.train_model_task(
+        1,
+        str(csv_path),
+        "target",
+        task_type="auto",
+        n_trials=1,
+        output_dir=str(tmp_path / "models"),
+    )
+
+    assert result["task"] == "regression"
+
+
+def test_train_model_task_auto_detects_twenty_integer_classes_as_classification(tmp_path):
+    n_rows = 200
+    df = pd.DataFrame(
+        {
+            "f1": np.arange(n_rows, dtype=float) % 17,
+            "f2": (np.arange(n_rows, dtype=float) * 3) % 19,
+            "target": np.arange(n_rows) % 20,
+        }
+    )
+    csv_path = tmp_path / "classes.csv"
+    df.to_csv(csv_path, index=False)
+
+    result = tasks.train_model_task(
+        2,
+        str(csv_path),
+        "target",
+        task_type="auto",
+        n_trials=1,
+        output_dir=str(tmp_path / "models"),
+    )
+
+    assert result["task"] == "classification"

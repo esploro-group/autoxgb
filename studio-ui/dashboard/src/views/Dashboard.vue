@@ -110,7 +110,7 @@
         >
           <span
             :class="[
-              'badge flex-shrink-0',
+              'badge shrink-0',
               {
                 'badge-error': suggestion.priority === 'CRITICAL',
                 'badge-warning': suggestion.priority === 'HIGH',

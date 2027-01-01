@@ -45,7 +45,7 @@
               type="checkbox"
               :checked="!uiStore.sidebarCollapsed"
               @change="uiStore.toggleSidebar"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Show sidebar expanded by default</span>
           </div>
@@ -118,7 +118,7 @@
             <input
               v-model="settings.notifications.training"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Training completion notifications</span>
           </div>
@@ -126,7 +126,7 @@
             <input
               v-model="settings.notifications.uploads"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Dataset upload notifications</span>
           </div>
@@ -134,7 +134,7 @@
             <input
               v-model="settings.notifications.errors"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Error notifications</span>
           </div>
@@ -185,7 +185,7 @@
             <input
               v-model="settings.autoSaveModels"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Automatically save trained models</span>
           </div>
@@ -215,7 +215,7 @@
             <input
               v-model="settings.autoDeleteFailed"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Automatically delete failed experiments after 7 days</span>
           </div>
@@ -227,7 +227,7 @@
             <input
               v-model="settings.cacheDatasetPreviews"
               type="checkbox"
-              class="rounded"
+              class="rounded-sm"
             />
             <span class="ml-2 text-sm">Cache dataset previews for faster loading</span>
           </div>

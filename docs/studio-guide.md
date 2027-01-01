@@ -55,7 +55,7 @@ The UI talks to these endpoints, which you can also script against:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/datasets` | Upload a CSV or Parquet file (multipart `file`) |
+| `POST` | `/api/datasets` | Upload a `.csv`, `.parquet` or `.pq` file (multipart `file`) |
 | `GET` | `/api/datasets` | List datasets |
 | `POST` | `/api/experiments` | Start training (`dataset_id`, `name`, `target_column`, `task`, `n_trials`, `test_size`, optional `timestamp_column`) |
 | `GET` | `/api/experiments/{id}` | Status, progress message, metrics, config (validation, walk-forward), feature importance |

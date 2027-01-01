@@ -92,12 +92,30 @@ def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
     ledger.append("fit", fit=0)
     ledger.append("fit", fit=1)
     with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n")
         fh.write('{"format": 1, "seq": 3, "ev')
 
     problems = ledger.verify()
     assert problems == ["entry 3: line is not valid JSON"]
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(ValueError) as err:
         ledger.entries()
+    assert str(path) in str(err.value)
+    assert "entry 3" in str(err.value)
+    assert "not valid JSON" in str(err.value)
+
+
+def test_ledger_entries_rejects_non_object_lines(tmp_path: Path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ExperimentLedger(path)
+    ledger.append("fit", fit=0)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n[]\n")
+
+    with pytest.raises(ValueError) as err:
+        ledger.entries()
+    assert str(path) in str(err.value)
+    assert "entry 2" in str(err.value)
+    assert "not a JSON object" in str(err.value)
 
 
 def test_data_fingerprint_tracks_content_not_index():
@@ -721,10 +739,19 @@ def test_list_experiments_ledger_intact(tmp_path: Path, credit_csv: Path):
     listing2 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
     assert listing2[exp1.experiment_id]["ledger_intact"] is False
 
-    # 3. Experiment with no ledger at all (ledger.jsonl missing)
-    ledger_path.unlink()
+    # 3. A valid JSON value that is not an object must not hide other experiments.
+    exp2 = GovernedExperiment.start(credit_csv, "default", workspace=ws)
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        fh.write("[]\n")
     listing3 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
+    assert set(listing3) == {exp1.experiment_id, exp2.experiment_id}
     assert listing3[exp1.experiment_id]["ledger_intact"] is False
+    assert listing3[exp2.experiment_id]["ledger_intact"] is True
+
+    # 4. Experiment with no ledger at all (ledger.jsonl missing)
+    ledger_path.unlink()
+    listing4 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
+    assert listing4[exp1.experiment_id]["ledger_intact"] is False
 
 
 def test_governed_card_distinguishes_development_from_holdout(tmp_path: Path, credit_csv: Path):

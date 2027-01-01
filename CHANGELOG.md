@@ -11,6 +11,7 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Changed
+- Refresh README descriptions of Studio endpoints, walk-forward tuning scores, and the limits of leakage detection to match resolved issues (#692).
 - Support pandas 3 (#306).
 - `TemporalMetrics.mape` and `PerformanceMonitor` MAPE values are now fractions (0.1 = 10%), not percentages. Divide saved percentage-based thresholds such as `mape > 20` by 100 when upgrading.
 
