@@ -99,6 +99,32 @@ def test_monitor_command_uses_saved_reference(monitor_files):
     assert "raw P(1)" in result.stdout
 
 
+def test_monitor_command_allows_unsigned_legacy_model(monitor_files, monkeypatch):
+    model, data, report = monitor_files
+    monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "test-only")
+    args = ["monitor", str(model), str(data)]
+    rejected = CliRunner().invoke(app, args)
+    assert rejected.exit_code == 1
+    assert "Missing model signature" in rejected.output
+    with pytest.warns(UserWarning, match="unsigned"):
+        legacy = CliRunner().invoke(app, [*args, "--allow-unsigned"])
+    assert legacy.exit_code == 0, legacy.output
+    assert legacy.stdout == report["markdown"]
+
+
+def test_monitor_command_rejects_wrong_signature(monitor_files, monkeypatch):
+    model, data, _ = monitor_files
+    monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "test-only")
+    signature = model.with_name(model.name + ".sig")
+    signature.write_text("wrong")
+    try:
+        result = CliRunner().invoke(app, ["monitor", str(model), str(data), "--allow-unsigned"])
+    finally:
+        signature.unlink()
+    assert result.exit_code == 1
+    assert "Model signature mismatch" in result.output
+
+
 def test_monitor_command_json(monitor_files):
     model, data, report = monitor_files
     result = CliRunner().invoke(app, ["monitor", str(model), str(data), "--json"])

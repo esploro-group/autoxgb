@@ -485,6 +485,11 @@ def compare(
     benchmark_train: Optional[Path] = typer.Option(
         None, "--benchmark-train", help="Earlier labelled data for a logistic benchmark"
     ),
+    allow_unsigned: bool = typer.Option(
+        False,
+        "--allow-unsigned",
+        help="Allow trusted legacy .pkl files without a signature.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """Compare two binary models on the same rows, with paired intervals."""
@@ -513,8 +518,8 @@ def compare(
                     for p in model_paths
                 )
             report = compare_models(
-                Classifier(AutoXGBTrainer.load(paths[0])),
-                Classifier(AutoXGBTrainer.load(paths[1])),
+                Classifier(AutoXGBTrainer.load(paths[0], verify=not allow_unsigned)),
+                Classifier(AutoXGBTrainer.load(paths[1], verify=not allow_unsigned)),
                 frame,
                 target=target,
                 time_column=time_column,
@@ -556,6 +561,9 @@ def monitor(
     data: Path = typer.Argument(
         ..., exists=True, dir_okay=False, help="Current data (CSV/Parquet)"
     ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """Print a stability report for a batch of unlabelled data."""
@@ -572,7 +580,7 @@ def monitor(
         if frame is None:
             fail("unsupported_input_format", "Use a CSV or Parquet file for the current data")
         record = scoring_guard_for_file(model, frame, labelled=False, source="monitor")
-        report = AutoXGBTrainer.load(model).monitor(frame)
+        report = AutoXGBTrainer.load(model, verify=not allow_unsigned).monitor(frame)
         record()
     except GovernanceError as exc:
         fail(exc.code, exc.message)
