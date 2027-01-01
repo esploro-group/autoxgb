@@ -343,7 +343,11 @@ class TemporalForecaster:
         Returns:
             Array of shape (n_samples, steps) with forecast samples
         """
-        if isinstance(n_samples, bool) or not isinstance(n_samples, (int, np.integer)) or n_samples < 1:
+        if (
+            isinstance(n_samples, bool)
+            or not isinstance(n_samples, (int, np.integer))
+            or n_samples < 1
+        ):
             raise ValueError(f"n_samples must be an integer >= 1, got {n_samples!r}")
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
