@@ -1,7 +1,7 @@
 """Hyperparameter optimization using Optuna."""
 
 import os
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional
 
 import numpy as np
 import optuna
@@ -27,7 +27,7 @@ class HyperparameterOptimizer:
         timeout: Optional[int] = None,
         n_jobs: int = 1,
         random_seed: int = 42,
-        direction: str = "maximize",
+        direction: Literal["minimize", "maximize"] = "maximize",
         show_progress_bar: Optional[bool] = None,
         pruner: Optional[optuna.pruners.BasePruner] = None,
     ) -> None:
@@ -83,7 +83,10 @@ class HyperparameterOptimizer:
             best_params: Best hyperparameters found
         """
         # Create Optuna study
-        sampler = TPESampler(seed=self.random_seed)
+        # Optuna 5 turned on multivariate TPE and the constant liar by default.
+        # Keep the independent TPE that autoxgb has always used so seeded
+        # searches sample the same way they did under optuna 4.
+        sampler = TPESampler(seed=self.random_seed, multivariate=False, constant_liar=False)
         self.study = optuna.create_study(
             study_name=study_name or "xgboost_optimization",
             direction=self.direction,
