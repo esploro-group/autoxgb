@@ -30,14 +30,7 @@ from autoxgb.governance.errors import GovernanceError
 from autoxgb.governance.experiment import GovernedExperiment, list_experiments
 from autoxgb.workspace import Workspace, WorkspaceError
 
-try:  # mcp >= 2.0 renamed FastMCP to MCPServer
-    from mcp.server.mcpserver import MCPServer as _ServerClass
-
-    MCP_V2 = True
-except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as _ServerClass
-
-    MCP_V2 = False
+from mcp.server.mcpserver import MCPServer
 
 INSTRUCTIONS = """\
 Governed model building with AutoXGBoost. Every fit and hyperparameter trial is counted
@@ -250,10 +243,7 @@ def register_governance_tools(
 def create_governed_server(workspace: Workspace | None = None) -> Any:
     """Build the governed MCP server; separate from ``main`` so tests can drive it in memory."""
     ws = workspace or Workspace()
-    if MCP_V2:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
-    else:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS)
+    mcp = MCPServer("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
     register_governance_tools(mcp, ws)
     return mcp
 

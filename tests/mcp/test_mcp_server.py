@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from autoxgb.mcp_server import MCP_V2, create_server  # noqa: E402
+from autoxgb.mcp_server import create_server  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 
 EXPECTED_TOOLS = {
@@ -73,16 +73,10 @@ async def in_memory_client(server):
     # Match the real server lifespan. Join reapers before the next client
     # configures its logger, even if this session failed an assertion.
     try:
-        if MCP_V2:
-            from mcp.client.client import Client
+        from mcp.client.client import Client
 
-            async with Client(server) as client:
-                yield client
-        else:
-            from mcp.shared.memory import create_connected_server_and_client_session
-
-            async with create_connected_server_and_client_session(server._mcp_server) as session:
-                yield session
+        async with Client(server) as client:
+            yield client
     finally:
         server._autoxgb_jobs.runner.close()
 
@@ -446,18 +440,10 @@ def test_stdio_transport(tmp_path, credit_csv):
         assert result["status"] == "completed", result
 
     async def run():
-        if MCP_V2:
-            from mcp.client.client import Client
+        from mcp.client.client import Client
 
-            async with Client(params) as c:
-                await check_server(c)
-        else:
-            from mcp import ClientSession
-            from mcp.client.stdio import stdio_client
-
-            async with stdio_client(params) as (r, w), ClientSession(r, w) as c:
-                await c.initialize()
-                await check_server(c)
+        async with Client(params) as c:
+            await check_server(c)
 
     anyio.run(run)
 
@@ -876,7 +862,10 @@ def test_tool_annotations_mark_scoring_tools_as_writes(tmp_path):
     async def run():
         async with in_memory_client(server) as client:
             by_name = {
-                t.name: bool(getattr(t.annotations, "readOnlyHint", False))
+                t.name: bool(
+                    getattr(t.annotations, "read_only_hint", None)
+                    or getattr(t.annotations, "readOnlyHint", False)
+                )
                 for t in (await client.list_tools()).tools
             }
             read_only = {

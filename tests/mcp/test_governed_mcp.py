@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("mcp")
 
 from autoxgb.governance import GovernedExperiment  # noqa: E402
-from autoxgb.governance.mcp import MCP_V2, create_governed_server  # noqa: E402
+from autoxgb.governance.mcp import create_governed_server  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 from tests.unit.test_governance import LEAKS, credit_frame  # noqa: E402
 
@@ -29,16 +29,10 @@ TOOLS = {
 
 @asynccontextmanager
 async def client_for(server):
-    if MCP_V2:
-        from mcp.client.client import Client
+    from mcp.client.client import Client
 
-        async with Client(server) as client:
-            yield client
-    else:
-        from mcp.shared.memory import create_connected_server_and_client_session
-
-        async with create_connected_server_and_client_session(server._mcp_server) as session:
-            yield session
+    async with Client(server) as client:
+        yield client
 
 
 def _payload(result) -> dict:

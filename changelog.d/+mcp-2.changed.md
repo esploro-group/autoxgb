@@ -1,0 +1,1 @@
+The MCP server now needs the MCP Python SDK 2.4 or later (`mcp>=2.4,<3`). The HTTP token guard reads tool annotations by their SDK 2.x field names, so tokens with only the `read` scope can still call read-only tools.

@@ -5,8 +5,8 @@ that gives an AI assistant or agent the AutoXGBoost workflow as tools: profile a
 dataset, train with walk-forward validation, poll the job, inspect metrics and
 folds, predict, explain with SHAP and write a model card.
 
-It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) and
-2.x (`MCPServer`). Transports: **stdio** (default) and **streamable HTTP**.
+It is built on the official MCP Python SDK and needs SDK 2.4 or later
+(`MCPServer`). Transports: **stdio** (default) and **streamable HTTP**.
 
 ## Tools
 
