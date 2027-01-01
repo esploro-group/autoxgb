@@ -464,10 +464,9 @@ def check_leakage(
             keep = x.notna() & time_values.notna()
             if keep.sum() >= 20:
                 if pd.api.types.is_datetime64_any_dtype(time_values):
-                    time_numeric = (
-                        pd.Series(time_values[keep].astype("int64"), index=x[keep].index)
-                        .astype(float)
-                    )
+                    time_numeric = pd.Series(
+                        time_values[keep].astype("int64"), index=x[keep].index
+                    ).astype(float)
                 else:
                     time_numeric = pd.Series(time_values[keep], index=x[keep].index).astype(float)
                 rho = x[keep].astype(float).corr(time_numeric, method="spearman")
