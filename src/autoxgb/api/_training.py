@@ -59,10 +59,7 @@ def train_experiment(job: Worker) -> None:
     # Determine task
     actual_task = task
     if actual_task is None or actual_task == "auto":
-        if y.dtype == "object" or y.nunique() < 20:
-            actual_task = "classification"
-        else:
-            actual_task = "regression"
+        actual_task = AutoXGBTrainer._detect_task(y)
 
     update_progress(20, f"Training {actual_task} model...")
 
