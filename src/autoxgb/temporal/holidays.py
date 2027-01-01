@@ -237,7 +237,14 @@ class HolidayCalendar:
             prefix: Prefix for feature names
 
         Returns:
-            DataFrame with holiday features
+            DataFrame with one column per feature (all names prefixed with `prefix`):
+                - `is_holiday`: whether each date is a holiday.
+                - `is_custom_event`: whether each date is a custom event (included when
+                  `include_custom` is true).
+                - `days_to_next_holiday`: number of days until the next holiday.
+                - `days_since_last_holiday`: number of days since the last holiday.
+                - `is_major_holiday`: the integer form of `is_holiday`; it currently
+                  equals `is_holiday` as an integer and is not a separate subset.
 
         Raises:
             ValueError: If a date is missing, with its first zero-based position.
@@ -275,7 +282,7 @@ class HolidayCalendar:
         # Days since last holiday
         features[f"{prefix}days_since_last_holiday"] = self._days_since_last_holiday(dates)
 
-        # Major holiday indicator (subset of is_holiday)
+        # Integer form of is_holiday; no separate list of major holidays exists yet.
         features[f"{prefix}is_major_holiday"] = features[f"{prefix}is_holiday"].astype(int)
 
         return features
