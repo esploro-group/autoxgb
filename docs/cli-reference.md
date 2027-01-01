@@ -176,6 +176,7 @@ autoxgb compare old/model.pkl new/model.pkl holdout.csv --target outcome --time-
 | `--target` | Required outcome column |
 | `--time-column` | Check the time column against both fitted models |
 | `--benchmark-train` | Earlier labelled CSV or Parquet data for a logistic benchmark |
+| `--allow-unsigned` | Allow trusted legacy `.pkl` files without a signature |
 | `--json` | Write a single JSON object instead of Markdown |
 
 ## `autoxgb monitor MODEL DATA`
@@ -194,6 +195,8 @@ No target is needed. For a workspace model, use `Workspace.monitor(model_id, pat
 or the MCP tool `check_stability` to apply the same template as during training.
 Both return the Markdown report and unrounded PSI values.
 Older models without a saved reference need retraining for monitoring.
+With `AUTOXGB_MODEL_SIGNING_KEY` set, pass `--allow-unsigned` to monitor a trusted
+legacy model that has no signature.
 
 Each numeric input and score uses its own deciles from the final training rows,
 excluding the holdout. Repeated cuts collapse and the outer bins extend beyond

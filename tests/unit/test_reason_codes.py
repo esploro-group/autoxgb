@@ -111,6 +111,25 @@ def test_load_reason_code_table_yaml_csv_and_hash(tmp_path: Path) -> None:
         load_reason_code_table(bad_path)
 
 
+def test_load_reason_code_table_rejects_duplicate_feature_rows(tmp_path: Path) -> None:
+    csv_path = tmp_path / "dup.csv"
+    csv_path.write_bytes(b"feature,code,text\nincome,R1,Low income\nincome,R2,High debt\n")
+    with pytest.raises(ValueError, match="Duplicate reason-code row for feature 'income'"):
+        load_reason_code_table(csv_path)
+
+    yaml_path = tmp_path / "dup.yaml"
+    yaml_path.write_bytes(
+        b"- feature: income\n"
+        b"  code: R1\n"
+        b"  text: Low income\n"
+        b"- feature: income\n"
+        b"  code: R2\n"
+        b"  text: High debt\n"
+    )
+    with pytest.raises(ValueError, match="Duplicate reason-code row for feature 'income'"):
+        load_reason_code_table(yaml_path)
+
+
 def test_workspace_reason_codes_folds_categoricals_adverse_only_and_sums(tmp_path: Path) -> None:
     df = _make_credit_df(n=240, seed=11)
     train_csv = tmp_path / "train.csv"
@@ -242,6 +261,41 @@ def test_cli_reasons_json_and_csv(tmp_path: Path) -> None:
         rows = list(csv.DictReader(fh))
     assert len(rows) == 20
     assert "reason_1_code" in rows[0] and "reason_2_contribution" in rows[0]
+
+    txt_out = tmp_path / "reasons.txt"
+    res_txt = runner.invoke(
+        app,
+        ["reasons", str(model_path), str(score_csv), "-o", str(txt_out)],
+    )
+    assert res_txt.exit_code == 1, res_txt.output
+    assert "Unsupported output format: .txt (expected .json or .csv)" in res_txt.output
+    assert not txt_out.exists()
+
+    score_bytes = score_csv.read_bytes()
+    res_overwrite = runner.invoke(
+        app,
+        ["reasons", str(model_path), str(score_csv), "-o", str(score_csv)],
+    )
+    assert res_overwrite.exit_code == 1, res_overwrite.output
+    assert "Output would overwrite an input file" in res_overwrite.output
+    assert score_csv.read_bytes() == score_bytes
+
+    codes_bytes = codes_csv.read_bytes()
+    res_codes = runner.invoke(
+        app,
+        [
+            "reasons",
+            str(model_path),
+            str(score_csv),
+            "--codes",
+            str(codes_csv),
+            "-o",
+            str(codes_csv),
+        ],
+    )
+    assert res_codes.exit_code == 1, res_codes.output
+    assert "Output would overwrite an input file" in res_codes.output
+    assert codes_csv.read_bytes() == codes_bytes
 
 
 def test_mcp_adverse_action_reasons(tmp_path: Path) -> None:

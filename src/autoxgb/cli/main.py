@@ -485,6 +485,11 @@ def compare(
     benchmark_train: Optional[Path] = typer.Option(
         None, "--benchmark-train", help="Earlier labelled data for a logistic benchmark"
     ),
+    allow_unsigned: bool = typer.Option(
+        False,
+        "--allow-unsigned",
+        help="Allow trusted legacy .pkl files without a signature.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """Compare two binary models on the same rows, with paired intervals."""
@@ -513,8 +518,8 @@ def compare(
                     for p in model_paths
                 )
             report = compare_models(
-                Classifier(AutoXGBTrainer.load(paths[0])),
-                Classifier(AutoXGBTrainer.load(paths[1])),
+                Classifier(AutoXGBTrainer.load(paths[0], verify=not allow_unsigned)),
+                Classifier(AutoXGBTrainer.load(paths[1], verify=not allow_unsigned)),
                 frame,
                 target=target,
                 time_column=time_column,
@@ -556,6 +561,9 @@ def monitor(
     data: Path = typer.Argument(
         ..., exists=True, dir_okay=False, help="Current data (CSV/Parquet)"
     ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
     """Print a stability report for a batch of unlabelled data."""
@@ -572,7 +580,7 @@ def monitor(
         if frame is None:
             fail("unsupported_input_format", "Use a CSV or Parquet file for the current data")
         record = scoring_guard_for_file(model, frame, labelled=False, source="monitor")
-        report = AutoXGBTrainer.load(model).monitor(frame)
+        report = AutoXGBTrainer.load(model, verify=not allow_unsigned).monitor(frame)
         record()
     except GovernanceError as exc:
         fail(exc.code, exc.message)
@@ -626,6 +634,18 @@ def validate(
     if not model_path.exists():
         console.print(f"\n[red]✗[/red] Model file not found: {model_path}")
         _fail(json_output, "model_not_found", f"Model file not found: {model_path}")
+
+    report_path = output_dir / "validation_report.txt"
+    predictions_path = output_dir / "predictions.csv"
+    inputs = (data_path.resolve(), model_path.resolve())
+    for output_path in (report_path, predictions_path):
+        if output_path.resolve() in inputs:
+            console.print(f"\n[red]✗[/red] Output would overwrite an input file: {output_path}")
+            _fail(
+                json_output,
+                "output_is_input",
+                f"Output would overwrite an input file: {output_path}",
+            )
 
     # Load data
     console.print("\n[yellow]⚙[/yellow]  Loading data...")
@@ -686,7 +706,7 @@ def validate(
     evaluator = ModelEvaluator(
         task="classification" if trainer.task == "classification" else "regression"
     )
-    metrics = evaluator.evaluate(y.values, predictions, probabilities)
+    metrics = evaluator.evaluate(y.values, predictions, probabilities, labels=trainer.classes_)
     if probabilities is not None and probabilities.shape[1] == 2:
         from autoxgb.validation.evaluator import alert_budget_metrics
 
@@ -710,7 +730,6 @@ def validate(
 
     # Save report
     report = evaluator.generate_report()
-    report_path = output_dir / "validation_report.txt"
     with open(report_path, "w") as f:
         f.write(report)
     console.print(f"\n[green]✓[/green] Report saved to: {report_path}")
@@ -721,7 +740,6 @@ def validate(
         for i in range(probabilities.shape[1]):
             predictions_df[f"probability_class_{i}"] = probabilities[:, i]
 
-    predictions_path = output_dir / "predictions.csv"
     predictions_df.to_csv(predictions_path, index=False)
     console.print(f"[green]✓[/green] Predictions saved to: {predictions_path}")
 
@@ -998,6 +1016,17 @@ def reasons(
         raise typer.Exit(code=1)
     if not data_path.exists():
         console.print(f"[red]✗[/red] Data file not found: {data_path}")
+        raise typer.Exit(code=1)
+    if output.suffix.lower() not in (".json", ".csv"):
+        console.print(
+            f"[red]✗[/red] Unsupported output format: {output.suffix} (expected .json or .csv)"
+        )
+        raise typer.Exit(code=1)
+    inputs = [data_path.resolve(), model_path.resolve()]
+    if codes is not None:
+        inputs.append(codes.resolve())
+    if output.resolve() in inputs:
+        console.print(f"[red]✗[/red] Output would overwrite an input file: {output}")
         raise typer.Exit(code=1)
 
     try:
@@ -1425,6 +1454,10 @@ def hash_token_command(
 
     from autoxgb.api.auth import SCOPES, hash_token
 
+    clean_name = name.strip()
+    if not clean_name:
+        console.print("[red]--name must not be empty[/red]")
+        raise typer.Exit(code=2)
     bad = [s for s in scope if s not in SCOPES]
     if bad:
         console.print(f"[red]Unknown scope {bad[0]!r}; use {', '.join(SCOPES)}[/red]")
@@ -1433,7 +1466,7 @@ def hash_token_command(
     scopes = ", ".join(f'"{s}"' for s in scope)
     typer.echo(f"# token (keep it secret, shown once): {token}", err=True)
     typer.echo(
-        f'[[tokens]]\nname = {json.dumps(name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
+        f'[[tokens]]\nname = {json.dumps(clean_name)}\nsha256 = "{hash_token(token)}"\nscopes = [{scopes}]'
     )
 
 

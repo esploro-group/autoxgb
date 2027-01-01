@@ -88,7 +88,7 @@ def list_experiments(
                 entries = ledger.entries()
                 counts = ledger.counts(entries)
                 ledger_intact = bool(entries) and not ledger.verify(entries)
-            except (json.JSONDecodeError, KeyError, OSError):
+            except (ValueError, TypeError, KeyError, OSError):
                 entries = []
                 counts = {}
                 ledger_intact = False
@@ -996,7 +996,9 @@ def _holdout_metrics(
                     code="UNSEEN_CLASSES",
                 )
             y_true = trainer.label_encoder.transform(y_true)
-        metrics = ModelEvaluator("classification").evaluate(y_true, proba.argmax(axis=1), proba)
+        metrics = ModelEvaluator("classification").evaluate(
+            y_true, proba.argmax(axis=1), proba, labels=range(proba.shape[1])
+        )
         if proba.shape[1] == 2:
             metrics["brier_score"] = float(np.mean((proba[:, 1] - y_true) ** 2))
             if groups is not None:

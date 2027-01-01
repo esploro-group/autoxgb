@@ -606,6 +606,7 @@ class Workspace:
     ) -> dict[str, Any]:
         """Global SHAP importance (mean |SHAP|), optionally a single-row breakdown."""
         top_k = _require_positive_int("top_k", top_k)
+        n_samples = _require_positive_int("n_samples", n_samples)
         meta = self.get_model(model_id)
         if data_path is None:
             if row_index is not None:

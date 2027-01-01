@@ -1,9 +1,12 @@
 """Model evaluation and metrics calculation."""
 
-from typing import Dict, Optional
+import warnings
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
+from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
@@ -172,6 +175,7 @@ class ModelEvaluator:
         y_true: np.ndarray,
         y_pred: np.ndarray,
         y_pred_proba: Optional[np.ndarray] = None,
+        labels: Optional[ArrayLike] = None,
     ) -> Dict[str, float]:
         """
         Evaluate model predictions.
@@ -180,6 +184,8 @@ class ModelEvaluator:
             y_true: True labels/values
             y_pred: Predicted labels/values
             y_pred_proba: Predicted probabilities (classification only)
+            labels: Every class the model was fitted on, in the order of the probability
+                columns (classification only). Pass it when the rows may lack a class.
 
         Returns:
             metrics: Dictionary of metric names and values
@@ -191,7 +197,7 @@ class ModelEvaluator:
 
         # Calculate appropriate metrics
         if task == "classification":
-            self.metrics = self.evaluate_classification(y_true, y_pred, y_pred_proba)
+            self.metrics = self.evaluate_classification(y_true, y_pred, y_pred_proba, labels)
         else:
             self.metrics = self.evaluate_regression(y_true, y_pred)
 
@@ -202,6 +208,7 @@ class ModelEvaluator:
         y_true: np.ndarray,
         y_pred: np.ndarray,
         y_pred_proba: Optional[np.ndarray] = None,
+        labels: Optional[ArrayLike] = None,
     ) -> Dict[str, float]:
         """
         Calculate classification metrics.
@@ -210,6 +217,8 @@ class ModelEvaluator:
             y_true: True labels
             y_pred: Predicted labels
             y_pred_proba: Predicted probabilities
+            labels: Every class the model was fitted on, in column order. Without it the
+                classes are those seen in ``y_true`` and ``y_pred``.
 
         Returns:
             metrics: Classification metrics
@@ -219,46 +228,52 @@ class ModelEvaluator:
         # Basic metrics
         metrics["accuracy"] = float(accuracy_score(y_true, y_pred))
 
-        # Check if binary or multiclass
-        classes = np.unique(y_true)
-        n_classes = len(classes)
+        # Binary or multiclass is a property of the model. Rows can lack one of its
+        # classes, so the labels in y_true alone must not decide.
+        classes = np.union1d(y_true, y_pred)
+        if labels is not None:
+            classes = np.union1d(classes, labels)
+        two_columns = y_pred_proba is None or y_pred_proba.ndim == 1 or y_pred_proba.shape[1] == 2
+        binary = len(classes) == 2 and two_columns
         # Match the second probability column and the confusion matrix ordering.
-        pos_label = classes[1] if n_classes == 2 else 1
-        average = "binary" if n_classes == 2 else "weighted"
+        options: Dict[str, Any] = {"average": "weighted", "labels": classes, "zero_division": 0}
+        if binary:
+            options.update(average="binary", pos_label=classes[1])
 
-        metrics["precision"] = float(
-            precision_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
-        )
-        metrics["recall"] = float(
-            recall_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
-        )
-        metrics["f1_score"] = float(
-            f1_score(y_true, y_pred, average=average, pos_label=pos_label, zero_division=0)
-        )
+        metrics["precision"] = float(precision_score(y_true, y_pred, **options))
+        metrics["recall"] = float(recall_score(y_true, y_pred, **options))
+        metrics["f1_score"] = float(f1_score(y_true, y_pred, **options))
 
-        # AUC-ROC (only for binary or if probabilities provided)
-        if y_pred_proba is not None:
+        # AUC needs probabilities, and is undefined when the rows hold a single class.
+        if y_pred_proba is not None and len(np.unique(y_true)) > 1:
             try:
-                if n_classes == 2:
+                if binary:
                     # Binary classification - use positive class probability
                     pos_proba = y_pred_proba[:, 1] if y_pred_proba.ndim == 2 else y_pred_proba
                     metrics["roc_auc"] = float(roc_auc_score(y_true, pos_proba))
                     metrics["gini_coefficient"] = float(2.0 * metrics["roc_auc"] - 1.0)
-                    fpr, tpr, _ = roc_curve(y_true, pos_proba, pos_label=pos_label)
+                    fpr, tpr, _ = roc_curve(y_true, pos_proba, pos_label=classes[1])
                     metrics["ks_statistic"] = float(np.max(tpr - fpr))
                 else:
-                    # Multiclass - use one-vs-rest
-                    metrics["roc_auc"] = float(
-                        roc_auc_score(y_true, y_pred_proba, multi_class="ovr", average="weighted")
-                    )
+                    # Multiclass - use one-vs-rest. A class with no rows has no weight.
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", UndefinedMetricWarning)
+                        metrics["roc_auc"] = float(
+                            roc_auc_score(
+                                y_true,
+                                y_pred_proba,
+                                multi_class="ovr",
+                                average="weighted",
+                                labels=classes,
+                            )
+                        )
             except (ValueError, IndexError):
                 # Skip AUC if calculation fails
                 pass
 
         # Confusion matrix stats
-        cm = confusion_matrix(y_true, y_pred)
-        if n_classes == 2:
-            tn, fp, fn, tp = cm.ravel()
+        if binary:
+            tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=classes).ravel()
             metrics["true_negatives"] = float(tn)
             metrics["false_positives"] = float(fp)
             metrics["false_negatives"] = float(fn)

@@ -271,3 +271,15 @@ def test_hash_token_command_round_trip(tmp_path):
 
     bad = CliRunner().invoke(app, ["hash-token", "--scope", "root"])
     assert bad.exit_code == 2
+
+
+@pytest.mark.parametrize("blank_name", ["", "   "])
+def test_hash_token_command_rejects_blank_name(blank_name):
+    from typer.testing import CliRunner
+
+    from autoxgb.cli.main import app
+
+    result = CliRunner().invoke(app, ["hash-token", "--name", blank_name])
+    assert result.exit_code == 2
+    assert "[[tokens]]" not in result.stdout
+    assert "# token" not in result.stderr

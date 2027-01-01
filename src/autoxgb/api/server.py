@@ -35,12 +35,13 @@ from autoxgb import AutoXGBTrainer
 from autoxgb._model_files import SIDECARS
 from autoxgb._jobs import JobRunner
 from autoxgb.api._training import train_experiment
-from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate
+from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate, read_dataset
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 from autoxgb.api.observability import Metrics, RequestLog, server_error
 from autoxgb.utils.logger import JsonFormatter, json_logging, setup_logger
+from autoxgb.workspace import SUPPORTED_SUFFIXES
 from autoxgb.api.auth import (
     NO_AUTH_WARNING,
     BearerTokenGuard,
@@ -250,10 +251,10 @@ def create_app(
         try:
             filepath = data_path / d["filepath"]
             if filepath.exists():
-                if filepath.suffix.lower() == ".parquet":
-                    df = pd.read_parquet(filepath).head(100)
-                else:
+                if filepath.suffix == ".csv":
                     df = pd.read_csv(filepath, nrows=100)
+                else:
+                    df = read_dataset(filepath).head(100)
                 d["preview"] = df.to_dict(orient="records")
                 d["stats"] = df.describe().to_dict()
         except Exception:
@@ -267,11 +268,14 @@ def create_app(
         file: UploadFile = File(...), name: Optional[str] = None, description: str = ""
     ):
         """Upload a new dataset."""
-        if not file.filename or not file.filename.endswith((".csv", ".parquet")):
-            raise HTTPException(status_code=400, detail="Only CSV and Parquet files are supported")
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in SUPPORTED_SUFFIXES:
+            raise HTTPException(
+                status_code=400, detail="Only .csv, .parquet and .pq files are supported"
+            )
 
-        # Generate unique filename
-        ext = Path(file.filename).suffix
+        # Generate unique filename, with one suffix per format for the code that reads it back
+        ext = ".csv" if suffix == ".csv" else ".parquet"
         unique_name = f"{uuid.uuid4()}{ext}"
         filepath = datasets_dir / unique_name
 
@@ -281,10 +285,7 @@ def create_app(
 
         # Load and analyze
         try:
-            if ext == ".csv":
-                df = pd.read_csv(filepath)
-            else:
-                df = pd.read_parquet(filepath)
+            df = read_dataset(filepath)
 
             rows = len(df)
             columns = len(df.columns)
@@ -379,7 +380,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Dataset file not found")
 
         # Load data
-        df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
+        df = read_dataset(filepath)
 
         # Analyze with suggestions engine
         engine = SuggestionsEngine()

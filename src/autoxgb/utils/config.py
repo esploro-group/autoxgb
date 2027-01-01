@@ -115,18 +115,36 @@ class Config(BaseSettings):
         with open(path, "r", encoding="utf-8") as f:
             return yaml.safe_load(f)
 
-    def save(self, path: Path, format: str = "json") -> None:
+    def save(self, path: Path, format: str | None = None) -> None:
         """
         Save configuration to file.
 
+        When ``format`` is not given, the format is chosen from the file suffix
+        the same way ``from_file`` chooses it: ``.json`` writes JSON and
+        ``.yaml`` or ``.yml`` writes YAML. Any other suffix raises ``ValueError``.
+
         Args:
             path: Output file path
-            format: Output format ("json" or "yaml")
+            format: Output format ("json" or "yaml"; "yml" is accepted as an
+                alias for "yaml"). Defaults to the suffix of ``path``.
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
         data = self.model_dump(mode="json")
+
+        if format is None:
+            suffix = path.suffix.lower()
+            if suffix == ".json":
+                format = "json"
+            elif suffix in (".yaml", ".yml"):
+                format = "yaml"
+            else:
+                raise ValueError(
+                    f"Unsupported config file format: {suffix}. Use .json, .yaml, or .yml"
+                )
+        elif format == "yml":
+            format = "yaml"
 
         if format == "json":
             with open(path, "w", encoding="utf-8") as f:

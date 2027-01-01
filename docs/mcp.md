@@ -28,6 +28,42 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | `check_stability(model_id, path)` | write | Score and numeric feature [PSI](cli-reference.md#autoxgb-monitor-model-data) for all current rows, with a Markdown report. No target required. |
 | `generate_model_card(model_id, intended_use?, limitations?)` | write | Markdown model card saved next to the model |
 
+### Governed experiments
+
+The main `autoxgb mcp` server also exposes governed experiment tools. They use the
+same workspace as the other tools and the same `AUTOXGB_ALLOWED_DIRS` dataset
+allowlist.
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `start_experiment(path, target, time_column?, holdout_start?, ...)` | write | Declare the experiment, its data and target, and optionally a sealed out-of-time holdout |
+| `list_governed_experiments()` | read | List experiments, ledger status, fit counts and holdout state |
+| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | write | Check features and record leakage findings before fitting |
+| `fit(experiment_id, n_trials?, ...)` | write | Synchronously fit on development rows, record each attempt and return development metrics |
+| `experiment_report(experiment_id)` | read | Report ledger counts, fit results, leakage checks and holdout state |
+| `unseal_holdout(experiment_id, model_id, reason)` | write | Evaluate the chosen model on the sealed holdout once |
+| `model_card(experiment_id, model_id, intended_use?, limitations?)` | write | Write a model card and inventory record with governance evidence |
+
+Use the tools in this order: declare the experiment with `start_experiment`,
+review `check_leakage`, then call `fit`. Select a candidate using development
+metrics before calling `unseal_holdout`; the holdout cannot be unsealed twice.
+Governed `fit` is synchronous on the main server too: it does not return a job
+ID or use the `train_model` job queue, so keep `n_trials` small for interactive
+calls.
+
+Refusals are structured tool results with `ok: false` and an `error` object;
+branch on `error.code` rather than parsing messages. Examples include
+`DATA_NOT_FOUND` (missing or disallowed dataset), `HOLDOUT_REQUIRED`,
+`LEAKAGE_DETECTED`, `FIT_FAILED`, `HOLDOUT_SEALED`,
+`HOLDOUT_ALREADY_UNSEALED` and `UNKNOWN_EXPERIMENT`. With HTTP bearer tokens,
+`list_governed_experiments` and `experiment_report` require `read`; the other
+governed tools require `train`.
+
+The standalone governed server remains available with
+`python -m autoxgb.governance.mcp [--home PATH]`. It retains the
+`autoxgb-governed` server name and the same tools and behaviour; choose it when
+you want a separate MCP connection containing only governed tools.
+
 `predict`, `explain_model`, `adverse_action_reasons`, `check_stability`, and
 `compare_models` carry `readOnlyHint: false` because scoring or explaining a
 governed model on rows in its out-of-time holdout appends a ledger entry (and
