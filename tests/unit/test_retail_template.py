@@ -35,6 +35,30 @@ class TestRetailTemplate:
         assert result.loc[1, "recency_segment"] == "very_recent"
         assert result.loc[1, "value_segment"] == "low"
 
+    def test_zero_purchases_get_no_purchases_segment(self) -> None:
+        """Customers with no purchases get their own frequency segment."""
+        df = pd.DataFrame({"total_purchases": [0, 1, 2, 6, 11, 25]})
+
+        result = RetailTemplate().engineer_features(df)
+
+        assert list(result["frequency_segment"]) == [
+            "no_purchases",
+            "one_time",
+            "occasional",
+            "regular",
+            "frequent",
+            "loyal",
+        ]
+
+    def test_missing_purchases_stay_missing(self) -> None:
+        """A missing purchase count is not treated as zero purchases."""
+        df = pd.DataFrame({"total_purchases": [float("nan"), 0, 1, 2, 6, 11]})
+
+        result = RetailTemplate().engineer_features(df)
+
+        assert pd.isna(result.loc[0, "frequency_segment"])
+        assert result.loc[1, "frequency_segment"] == "no_purchases"
+
     def test_get_template_info_returns_independent_lists(self) -> None:
         """Editing template information does not change the template."""
         template = RetailTemplate()
