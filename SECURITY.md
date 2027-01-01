@@ -69,6 +69,8 @@ high or critical that is not accepted and in date fails the workflow.
 ## Things to know when deploying
 
 See [data handling](docs/data-handling.md) for storage, deletion and optional network integrations.
+The [threat model](docs/threat-model.md) lists the trust boundaries of the Studio API and
+the MCP server by STRIDE category, the code and tests behind each mitigation, and the open gaps.
 
 | Area | What to know |
 | --- | --- |

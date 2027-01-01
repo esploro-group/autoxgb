@@ -431,6 +431,7 @@ See [docs/architecture.md](docs/architecture.md).
 - [Coding agents: Claude Code, Codex, Cursor, Gemini CLI](docs/agent-harnesses.md)
 - [Integrations](docs/integrations.md)
 - [Data handling](docs/data-handling.md)
+- [Threat model: Studio API and MCP server](docs/threat-model.md)
 - [Versioning and compatibility](docs/versioning.md)
 - [Studio guide](docs/studio-guide.md)
 - [Architecture](docs/architecture.md)
