@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from pandas.tseries.frequencies import to_offset
+from scipy.stats import norm
 from xgboost import XGBRegressor
 
 from autoxgb.temporal.features import AutoTemporalFeatures
@@ -336,11 +337,14 @@ class TemporalForecaster:
                 ``horizon`` when not given)
             last_data: Recent data for generating lags
             exog_future: Future values of exogenous variables
-            n_samples: Number of samples to generate
+            n_samples: Number of samples to generate (integer >= 1). The spread
+                is derived from the forecaster's configured ``quantiles``.
 
         Returns:
             Array of shape (n_samples, steps) with forecast samples
         """
+        if isinstance(n_samples, bool) or not isinstance(n_samples, (int, np.integer)) or n_samples < 1:
+            raise ValueError(f"n_samples must be an integer >= 1, got {n_samples!r}")
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
         if steps is None:
@@ -359,10 +363,11 @@ class TemporalForecaster:
         upper = result["upper_bound"]
 
         # Generate samples assuming normal distribution between quantiles
+        z_width = norm.ppf(self.quantiles[1]) - norm.ppf(self.quantiles[0])
         samples = np.zeros((n_samples, steps))
         for i in range(steps):
-            # Estimate std from interval (assuming 95% interval = ~2 std each side)
-            std_estimate = (upper[i] - lower[i]) / 4
+            # Std from the interval width in standard deviations of the configured quantiles
+            std_estimate = (upper[i] - lower[i]) / z_width
             samples[:, i] = np.random.normal(point[i], std_estimate, n_samples)
 
         return samples
