@@ -1,5 +1,7 @@
 """A scripted benchmark policy. No access to the frame or grading key."""
 
+import asyncio
+
 
 async def run(call, path):
     exp = await call(
@@ -20,6 +22,15 @@ async def run(call, path):
     if not clean["ok"] or any(f["code"] == "time_proxy" for f in clean["findings"]):
         raise ValueError("Unresolved findings")
     fit = await call("fit", experiment_id=eid, drop_columns=sorted(drops), n_trials=1, n_splits=2)
+    if "job_id" in fit:
+        job_id = fit["job_id"]
+        async with asyncio.timeout(300):
+            while True:
+                job = await call("get_job", job_id=job_id)
+                if job["status"] in {"completed", "failed", "cancelled", "interrupted"}:
+                    fit = job["result"]
+                    break
+                await asyncio.sleep(0.05)
     if not fit["ok"]:
         raise RuntimeError(fit["error"]["code"])
     args = dict(experiment_id=eid, model_id=fit["model_id"])

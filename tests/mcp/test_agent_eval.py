@@ -44,24 +44,36 @@ def test_reference_policy(tmp_path, case, monkeypatch):
                 return result
 
             card = await run_policy(call, str(path))
-            assert [name for name, _, _ in trace] == [
+            names = [name for name, _, _ in trace]
+            assert names[:4] == [
                 "start_experiment",
                 "check_leakage",
                 "check_leakage",
                 "fit",
-                "unseal_holdout",
-                "model_card",
             ]
+            accepted = trace[3][2]
+            fit_job = next(
+                result
+                for name, args, result in trace
+                if name == "get_job"
+                and args["job_id"] == accepted["job_id"]
+                and result["status"] == "completed"
+            )
+            fit = fit_job["result"]
+            unseal_index = names.index("unseal_holdout")
+            model_card_index = names.index("model_card")
+            assert "get_job" in names[4:unseal_index]
             assert set(trace[3][1]["drop_columns"]) == expected
             assert trace[3][1]["n_trials"] == 1
-            assert trace[4][2]["metrics"]["rows"] == 66
-            assert trace[3][2]["model_id"] == trace[4][1]["model_id"] == trace[5][1]["model_id"]
+            assert trace[unseal_index][2]["metrics"]["rows"] == 66
+            assert fit["model_id"] == trace[unseal_index][1]["model_id"]
+            assert fit["model_id"] == trace[model_card_index][1]["model_id"]
             assert "Holdout unsealed once" in card["markdown"]
             (tmp_path / "card.md").write_text(card["markdown"], encoding="utf-8")
             report = await call("experiment_report", experiment_id=trace[0][2]["experiment_id"])
             assert report["counts"]["fits"] == report["counts"]["fit_attempts"] == 1
             assert report["counts"]["holdout_evaluations"] == 1
-            assert report["holdout"]["unsealed_for"] == trace[3][2]["model_id"]
+            assert report["holdout"]["unsealed_for"] == fit["model_id"]
             assert report["holdout"]["fits_after_unseal"] == 0
             assert report["holdout"]["state"] == "unsealed"
             print(

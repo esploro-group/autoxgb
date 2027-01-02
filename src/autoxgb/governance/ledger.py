@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from filelock import FileLock
 
 from autoxgb.training.manifest import _fingerprint
 
@@ -74,8 +75,47 @@ class ExperimentLedger:
         self.path = Path(path)
         self._lock = threading.Lock()
 
+    def _file_lock(self) -> FileLock:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        return FileLock(f"{self.path}.lock", thread_local=False)
+
     def append(self, *args: Any, **fields: Any) -> dict[str, Any]:
         """Write one entry and return it, with ``seq`` and the hash chain filled in."""
+        event, fields = self._event_and_fields(args, fields)
+        with self._lock, self._file_lock():
+            return self._append_locked(event, fields, self._read_entries())
+
+    def append_terminal_once(self, event: str, *, job_id: str, **fields: Any) -> dict[str, Any]:
+        """Append one fit terminal event for a job, serialized across processes."""
+        if event not in {"fit", "fit_failed"}:
+            raise ValueError(f"Unsupported terminal fit event: {event!r}")
+        if not job_id:
+            raise ValueError("job_id must not be empty")
+        if "job_id" in fields and fields["job_id"] != job_id:
+            raise ValueError("job_id must match the idempotency key")
+        fields["job_id"] = job_id
+        self._validate_fields(fields)
+        with self._lock, self._file_lock():
+            entries = self._read_entries()
+            existing = [
+                entry
+                for entry in entries
+                if entry.get("event") in {"fit", "fit_failed"} and entry.get("job_id") == job_id
+            ]
+            if len(existing) > 1:
+                raise ValueError(f"Multiple terminal fit entries already exist for job {job_id}")
+            if existing:
+                if existing[0].get("event") != event:
+                    raise ValueError(
+                        f"Job {job_id} already has terminal event {existing[0].get('event')!r}"
+                    )
+                return existing[0]
+            return self._append_locked(event, fields, entries)
+
+    @staticmethod
+    def _event_and_fields(
+        args: tuple[Any, ...], fields: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         if args:
             if len(args) > 1:
                 raise TypeError(
@@ -89,35 +129,49 @@ class ExperimentLedger:
             raise TypeError(
                 "ExperimentLedger.append() missing 1 required positional argument: 'event'"
             )
-        reserved = sorted(self._RESERVED_FIELDS.intersection(fields))
+        return event, fields
+
+    @classmethod
+    def _validate_fields(cls, fields: dict[str, Any]) -> None:
+        reserved = sorted(cls._RESERVED_FIELDS.intersection(fields))
         if reserved:
             raise ValueError(
                 f"ExperimentLedger.append cannot accept reserved field(s): {', '.join(reserved)}"
             )
-        with self._lock:
-            entries = self.entries()
-            entry: dict[str, Any] = {
-                "format": LEDGER_FORMAT,
-                "seq": len(entries) + 1,
-                "event": event,
-                "recorded_at": _now(),
-                **_plain(fields),
-                "prev_sha256": entries[-1]["entry_sha256"] if entries else None,
-            }
-            entry["entry_sha256"] = _entry_hash(entry)
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            line = json.dumps(entry, sort_keys=True, allow_nan=False)
-            with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            return entry
+
+    def _append_locked(
+        self, event: str, fields: dict[str, Any], entries: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        self._validate_fields(fields)
+        entry: dict[str, Any] = {
+            "format": LEDGER_FORMAT,
+            "seq": len(entries) + 1,
+            "event": event,
+            "recorded_at": _now(),
+            **_plain(fields),
+            "prev_sha256": entries[-1]["entry_sha256"] if entries else None,
+        }
+        entry["entry_sha256"] = _entry_hash(entry)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(entry, sort_keys=True, allow_nan=False)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        return entry
 
     def entries(self, event: str | None = None) -> list[dict[str, Any]]:
         """All entries in order, or only those of one event type.
 
         Raise ValueError with the ledger path and entry number for damaged entries.
         """
+        with self._lock, self._file_lock():
+            out = self._read_entries()
+        if event is not None:
+            out = [e for e in out if e.get("event") == event]
+        return out
+
+    def _read_entries(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             return []
         out = []
@@ -134,8 +188,6 @@ class ExperimentLedger:
                 if not isinstance(parsed, dict):
                     raise ValueError(f"{self.path}: entry {entry_no}: not a JSON object")
                 out.append(parsed)
-        if event is not None:
-            out = [e for e in out if e.get("event") == event]
         return out
 
     def verify(self, entries: list[dict[str, Any]] | None = None) -> list[str]:
@@ -144,22 +196,23 @@ class ExperimentLedger:
         prev = None
         if entries is None:
             indexed_entries: list[tuple[int, dict[str, Any]]] = []
-            if self.path.exists():
-                with self.path.open(encoding="utf-8") as fh:
-                    entry_no = 0
-                    for line in fh:
-                        if not line.strip():
-                            continue
-                        entry_no += 1
-                        try:
-                            parsed = json.loads(line)
-                        except json.JSONDecodeError:
-                            problems.append(f"entry {entry_no}: line is not valid JSON")
-                            continue
-                        if not isinstance(parsed, dict):
-                            problems.append(f"entry {entry_no}: entry is not a JSON object")
-                            continue
-                        indexed_entries.append((entry_no, parsed))
+            with self._lock, self._file_lock():
+                if self.path.exists():
+                    with self.path.open(encoding="utf-8") as fh:
+                        entry_no = 0
+                        for line in fh:
+                            if not line.strip():
+                                continue
+                            entry_no += 1
+                            try:
+                                parsed = json.loads(line)
+                            except json.JSONDecodeError:
+                                problems.append(f"entry {entry_no}: line is not valid JSON")
+                                continue
+                            if not isinstance(parsed, dict):
+                                problems.append(f"entry {entry_no}: entry is not a JSON object")
+                                continue
+                            indexed_entries.append((entry_no, parsed))
         else:
             indexed_entries = list(enumerate(entries, start=1))
         for i, entry in indexed_entries:

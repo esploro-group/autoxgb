@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import sqlite3
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import anyio
 import numpy as np
@@ -15,7 +18,9 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from autoxgb.mcp_server import create_server  # noqa: E402
+from autoxgb._jobs import JobRunner  # noqa: E402
+from autoxgb.governance.ledger import ExperimentLedger  # noqa: E402
+from autoxgb.mcp_server import Job, create_server, register_job_tools  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 
 EXPECTED_TOOLS = {
@@ -92,6 +97,19 @@ def _payload(result):
     if sc:
         return sc.get("result", sc) if isinstance(sc, dict) and set(sc) == {"result"} else sc
     return json.loads(result.content[0].text)
+
+
+async def _fit_result(client, args):
+    accepted = _payload(await client.call_tool("fit", args))
+    if "job_id" not in accepted:
+        return accepted
+    with anyio.fail_after(300):
+        while True:
+            job = _payload(await client.call_tool("get_job", {"job_id": accepted["job_id"]}))
+            if job["status"] in {"completed", "failed", "cancelled", "interrupted"}:
+                assert job["result"] is not None
+                return job["result"]
+            await anyio.sleep(0.05)
 
 
 def test_full_tool_flow(tmp_path, credit_csv):
@@ -216,6 +234,154 @@ def test_governed_tools_registered_on_main_server(tmp_path):
     anyio.run(run)
 
 
+def test_list_jobs_reconciles_terminal_race_before_exposing_model(tmp_path, caplog):
+    path = tmp_path / "jobs.db"
+    runner = JobRunner(path, logging.getLogger(__name__))
+    job_id = "governed-terminal-race"
+    model_id = "model-not-yet-finalized"
+    params = {"_governed_fit": {"experiment_id": "exp", "fit": 1}}
+    internal = {
+        "_governed_fit": {"fit": 1, "model_id": model_id},
+        "_public_result": {"ok": True, "model_id": model_id},
+        "model_id": model_id,
+    }
+    with sqlite3.connect(path) as db, db:
+        db.execute(
+            """INSERT INTO training_jobs(job_id,params,status,created_at)
+               VALUES (?,?,'running','now')""",
+            (job_id, json.dumps(params)),
+        )
+
+    ledger = ExperimentLedger(tmp_path / "ledger.jsonl")
+    allow_finalize = False
+
+    def finalize(row):
+        if row["job_id"] != job_id:
+            return
+        if row["result"] and row["result"].get("_governed_finalized"):
+            return
+        if not allow_finalize:
+            raise RuntimeError("ledger writer unavailable")
+        entry = ledger.append_terminal_once("fit", job_id=job_id, fit=1, model_id=model_id)
+        public = {"ok": True, "model_id": entry["model_id"]}
+        with sqlite3.connect(path) as db, db:
+            db.execute(
+                "UPDATE training_jobs SET result=? WHERE job_id=?",
+                (json.dumps({"_governed_finalized": True, "public": public}), job_id),
+            )
+
+    runner.add_terminal_callback(finalize)
+    runner.recover = lambda: None
+    reconcile = runner._reconcile_terminal_jobs
+    transition_pending = True
+
+    def complete_after_reconciliation():
+        nonlocal transition_pending
+        attempted = reconcile()
+        if transition_pending:
+            with sqlite3.connect(path) as db, db:
+                db.execute(
+                    """UPDATE training_jobs SET status='completed',result=?,finished_at='now'
+                       WHERE job_id=?""",
+                    (json.dumps(internal), job_id),
+                )
+            transition_pending = False
+        return attempted
+
+    runner._reconcile_terminal_jobs = complete_after_reconciliation
+
+    class ToolRegistry:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, **kwargs):
+            def register(func):
+                self.tools[func.__name__] = func
+                return func
+
+            return register
+
+    registry = ToolRegistry()
+    jobs = SimpleNamespace(
+        runner=runner,
+        get=lambda key: Job(**runner.records(key)[0]),
+    )
+    register_job_tools(registry, jobs)
+
+    try:
+        with caplog.at_level(logging.ERROR):
+            listed = registry.tools["list_jobs"]()
+        assert listed[0]["status"] == "completed"
+        assert listed[0]["model_id"] is None
+        assert ledger.entries("fit") == []
+        assert runner.records(None)[0]["result"] is None
+        assert registry.tools["get_job"](job_id)["result"] is None
+        assert "Terminal callback failed" in caplog.text
+
+        allow_finalize = True
+        listed = registry.tools["list_jobs"]()
+        assert listed[0]["model_id"] == model_id
+        (entry,) = ledger.entries("fit")
+        assert entry["job_id"] == job_id
+        assert ledger.verify() == []
+    finally:
+        runner.close()
+
+
+def test_finalized_governed_callback_is_skipped_across_restart(tmp_path):
+    path = tmp_path / "jobs.db"
+    job_id = "persisted-governed-finalization"
+    governed_calls = []
+    ordinary_calls = []
+
+    def governed_callback(row):
+        governed_calls.append(row["job_id"])
+
+    def ordinary_callback(row):
+        ordinary_calls.append(row["job_id"])
+
+    runner = JobRunner(path, logging.getLogger(__name__))
+    try:
+        runner.add_terminal_callback(governed_callback, skip_finalized_governed=True)
+        runner.add_terminal_callback(ordinary_callback)
+        with sqlite3.connect(path) as db:
+            db.execute(
+                """INSERT INTO training_jobs(job_id,params,status,created_at,result)
+                   VALUES (?,?,'completed','now',?)""",
+                (
+                    job_id,
+                    json.dumps({"_governed_fit": {"experiment_id": "exp"}}),
+                    json.dumps(
+                        {
+                            "_governed_finalized": True,
+                            "public": {
+                                "ok": False,
+                                "error": {"code": "FIT_FINALIZATION_FAILED"},
+                            },
+                        }
+                    ),
+                ),
+            )
+        assert runner.records(job_id)[0]["result"]["_governed_finalized"] is True
+        runner.records()
+        assert governed_calls == []
+        assert ordinary_calls == [job_id, job_id]
+    finally:
+        runner.close()
+
+    restarted = JobRunner(path, logging.getLogger(__name__))
+    try:
+        restarted.add_terminal_callback(governed_callback, skip_finalized_governed=True)
+        restarted.add_terminal_callback(ordinary_callback)
+        restarted.records(job_id)
+        restarted.records()
+    finally:
+        restarted.close()
+
+    assert governed_calls == []
+    assert ordinary_calls == [job_id] * 5
+
+
 def test_governed_workflow_on_main_server(tmp_path, credit_csv):
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -267,6 +433,17 @@ def test_governed_workflow_on_main_server(tmp_path, credit_csv):
             assert report["counts"]["fits"] == 0
             assert report["counts"]["fit_attempts"] == 1
             assert report["holdout"]["state"] == "sealed"
+            fit = await _fit_result(
+                client,
+                {
+                    "experiment_id": experiment_id,
+                    "n_trials": 1,
+                    "n_splits": 2,
+                    "drop_columns": blocked["error"]["details"]["columns_to_drop"],
+                },
+            )
+            assert fit["ok"] is True
+            assert fit["experiment_id"] == experiment_id
 
     anyio.run(run)
 
@@ -433,7 +610,7 @@ def test_stdio_transport(tmp_path, credit_csv):
                     "n_trials": 1,
                     "n_jobs": 1,
                     "n_splits": 2,
-                    "wait_seconds": 120,
+                    "wait_seconds": 300,
                 },
             )
         )

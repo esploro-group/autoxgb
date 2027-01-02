@@ -18,13 +18,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import shutil
+import sqlite3
 import uuid
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from filelock import FileLock
 
 import numpy as np
 import pandas as pd
@@ -47,6 +53,8 @@ from autoxgb.governance.ledger import ExperimentLedger, data_fingerprint
 from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 from autoxgb.workspace import Workspace, WorkspaceError, _jsonable, _nothing_to_record
 
+_LOGGER = logging.getLogger(__name__)
+
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 # Workspace.train arguments a governed fit sets itself.
 _RESERVED = {"data_path", "target", "time_column", "progress_callback", "name"}
@@ -56,11 +64,86 @@ def _experiments_dir(workspace: Workspace) -> Path:
     return workspace.root / "experiments"
 
 
+def governed_fit_unseal_lock(workspace: Workspace, experiment_id: str) -> FileLock:
+    """Return the process-shared lock serializing governed fit acceptance and unseal."""
+    path = _experiments_dir(workspace) / experiment_id / ".fit-unseal.lock"
+    return FileLock(str(path), thread_local=False)
+
+
 def _fit_counts(counts: dict[str, int]) -> dict[str, int]:
     return {
         "fits": counts.get("fit", 0),
         "fit_attempts": sum(counts.get(k, 0) for k in ("fit", "fit_failed", "fit_blocked")),
     }
+
+
+def reserve_governed_fit_number(
+    db: sqlite3.Connection, experiment_id: str, job_id: str, ledger: ExperimentLedger
+) -> int:
+    """Reserve one fit number transactionally across queued and synchronous fits."""
+    db.execute("""CREATE TABLE IF NOT EXISTS governed_fit_attempts (
+               job_id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, fit INTEGER NOT NULL,
+               UNIQUE(experiment_id, fit)
+           )""")
+    existing = db.execute(
+        "SELECT experiment_id,fit FROM governed_fit_attempts WHERE job_id=?", (job_id,)
+    ).fetchone()
+    if existing is not None:
+        if existing[0] != experiment_id:
+            raise ValueError(f"Job {job_id} is already reserved for another experiment")
+        return int(existing[1])
+    entries = ledger.entries()
+    ledger_numbers = [
+        int(entry["fit"])
+        for entry in entries
+        if entry.get("event") in {"fit", "fit_failed"} and isinstance(entry.get("fit"), int)
+    ]
+    row = db.execute(
+        "SELECT MAX(fit) FROM governed_fit_attempts WHERE experiment_id=?", (experiment_id,)
+    ).fetchone()
+    fit_no = max([*ledger_numbers, int(row[0] or 0)]) + 1
+    db.execute(
+        "INSERT INTO governed_fit_attempts(job_id,experiment_id,fit) VALUES (?,?,?)",
+        (job_id, experiment_id, fit_no),
+    )
+    return fit_no
+
+
+def _unfinalized_governed_fits(db: sqlite3.Connection, experiment_id: str) -> list[dict[str, str]]:
+    has_jobs_table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='training_jobs'"
+    ).fetchone()
+    if has_jobs_table is None:
+        return []
+
+    rows = db.execute(
+        """SELECT job_id,status,params,result FROM training_jobs
+           WHERE params LIKE ?""",
+        ('%"_governed_fit"%',),
+    ).fetchall()
+    active = {"queued", "running", "cancelling"}
+    terminal = {"completed", "failed", "cancelled", "interrupted"}
+    pending: list[dict[str, str]] = []
+    for row in rows:
+        try:
+            params = json.loads(row["params"])
+        except json.JSONDecodeError:
+            continue
+        attempt = params.get("_governed_fit") if isinstance(params, dict) else None
+        if not isinstance(attempt, dict) or attempt.get("experiment_id") != experiment_id:
+            continue
+
+        status = row["status"]
+        finalized = False
+        if status in terminal and row["result"]:
+            try:
+                result = json.loads(row["result"])
+            except json.JSONDecodeError:
+                result = None
+            finalized = isinstance(result, dict) and result.get("_governed_finalized") is True
+        if status in active or status not in terminal or not finalized:
+            pending.append({"job_id": row["job_id"], "status": status})
+    return sorted(pending, key=lambda job: job["job_id"])
 
 
 def _trial_score_summary(values: list[float]) -> dict[str, int | float | None]:
@@ -104,6 +187,47 @@ def list_experiments(
 def _file_sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def governed_fit_staging_dir(workspace: Workspace, job_id: str) -> Path:
+    """Return persistent staging owned by one governed fit attempt."""
+    if not job_id:
+        raise ValueError("job_id must not be empty")
+    key = hashlib.sha256(job_id.encode("utf-8")).hexdigest()
+    return workspace.root / ".governed-fit-staging" / key
+
+
+def publish_governed_model(
+    workspace: Workspace, model_id: str, staged_model: Path, model_sha256: str
+) -> Path:
+    """Atomically publish a verified staged model, accepting an earlier publication."""
+    if not model_id or Path(model_id).name != model_id or "/" in model_id or "\\" in model_id:
+        raise WorkspaceError(f"Invalid model id: {model_id!r}")
+
+    destination = workspace.models_dir / model_id
+    if destination.exists():
+        if governed_model_artifact_matches(destination, model_id, model_sha256):
+            return destination
+        raise WorkspaceError(f"Published model artifact does not match {model_id!r}")
+
+    if governed_model_artifact_matches(staged_model, model_id, model_sha256):
+        staged_model.rename(destination)
+        return destination
+    raise WorkspaceError(f"Staged model artifact is missing or does not match {model_id!r}")
+
+
+def governed_model_artifact_matches(model_dir: Path, model_id: str, model_sha256: str) -> bool:
+    model_file = model_dir / "model.pkl"
+    meta_file = model_dir / "meta.json"
+    if not model_file.is_file() or not meta_file.is_file():
+        return False
+    if _file_sha256(model_file) != model_sha256:
+        return False
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    return isinstance(meta, dict) and meta.get("model_id") == model_id
 
 
 def _stored_model_sha256(workspace: Workspace, model_id: str) -> str | None:
@@ -550,6 +674,38 @@ class GovernedExperiment:
             LeakageError: strict entity overlap or unacknowledged feature leakage errors;
                 the attempt is recorded as ``fit_blocked``.
         """
+        plan = self.prepare_fit(
+            n_trials=n_trials,
+            drop_columns=drop_columns,
+            acknowledged=acknowledged,
+            evaluation_only_columns=evaluation_only_columns,
+            min_group_size=min_group_size,
+            **train_kwargs,
+        )
+        job_id = uuid.uuid4().hex
+        db_path = self.workspace.root / "jobs.db"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            fit_no = reserve_governed_fit_number(db, self.experiment_id, job_id, self.ledger)
+        return self.execute_prepared_fit(
+            plan,
+            fit_no,
+            job_id=job_id,
+            structured_failures=_structured_failures,
+        )
+
+    def prepare_fit(
+        self,
+        *,
+        n_trials: int = 10,
+        drop_columns: list[str] | None = None,
+        acknowledged: dict[str, str] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+        min_group_size: int = 30,
+        **train_kwargs: Any,
+    ) -> dict[str, Any]:
+        """Validate and cache development-only fit data before accepting a job."""
         entity = self.spec.get("entity_column")
         if entity is not None:
             if train_kwargs.get("entity_column", entity) != entity:
@@ -565,7 +721,7 @@ class GovernedExperiment:
         drop = list(drop_columns or [])
         acknowledged = {str(k): str(v) for k, v in (acknowledged or {}).items()}
         frame, report = self._checked_frame(drop, evaluation_only_columns, "fit")
-        target, time_column = self.spec["target"], self.spec["time_column"]
+        target = self.spec["target"]
         blocking = [
             f for f in report.errors if f.code == "entity_overlap" or f.column not in acknowledged
         ]
@@ -610,73 +766,212 @@ class GovernedExperiment:
             raise LeakageError(blocked)
 
         path = self._cache(frame, fingerprint["sha256"])
-        fit_no = len(self.ledger.entries("fit")) + len(self.ledger.entries("fit_failed")) + 1
+        return {
+            "experiment_id": self.experiment_id,
+            "cache_path": str(path),
+            "data": fingerprint,
+            "params": params,
+            "drop_columns": drop,
+            "acknowledged": acknowledged,
+            "leakage_warnings": [finding.to_dict() for finding in report.warnings],
+            "after_unseal": after_unseal,
+            "train_kwargs": train_kwargs,
+        }
+
+    def execute_prepared_fit(
+        self,
+        plan: dict[str, Any],
+        fit_no: int,
+        *,
+        job: Any = None,
+        job_id: str | None = None,
+        structured_failures: bool = False,
+    ) -> dict[str, Any]:
+        """Train a previously checked fit plan, optionally publishing through a job worker."""
+        if plan.get("experiment_id") != self.experiment_id:
+            raise GovernanceError("Fit plan belongs to another experiment", code="INVALID_ARGUMENT")
+        frame = self._training_frame(plan["drop_columns"])
+        frame, _ = split_evaluation_columns(
+            frame,
+            plan["params"].get("evaluation_only_columns"),
+            target=self.spec["target"],
+            time_column=self.spec["time_column"],
+            entity_column=self.spec.get("entity_column"),
+        )
+        if data_fingerprint(frame) != plan["data"]:
+            raise GovernanceError(
+                "The experiment data changed after the fit was accepted",
+                code="DATA_CHANGED",
+            )
+        cache_path = Path(plan["cache_path"])
+        if cache_path.resolve().parent != (self.dir / "data").resolve() or not cache_path.is_file():
+            raise GovernanceError("Fit cache is missing or invalid", code="WORKSPACE_ERROR")
+        target, time_column = self.spec["target"], self.spec["time_column"]
+        fit_job_id: str
+        if job is None:
+            fit_job_id = job_id or uuid.uuid4().hex
+        else:
+            fit_job_id = job.job_id
 
         def on_trial(progress: dict[str, Any]) -> None:
-            self.ledger.append("trial", fit=fit_no, **progress)
+            fields = {"fit": fit_no, **progress}
+            fields["job_id"] = fit_job_id
+            self.ledger.append("trial", **fields)
+            if job is not None:
+                job.progress(progress)
 
-        try:
-            meta = self._train_workspace().train(
-                path,
-                target,
-                time_column=time_column,
-                n_trials=n_trials,
-                name=f"{self.spec['name']}-fit{fit_no}",
-                progress_callback=on_trial,
-                **train_kwargs,
-            )
-        except Exception as exc:
-            failure = self.ledger.append(
-                "fit_failed",
-                fit=fit_no,
-                params=params,
-                data=fingerprint,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            # MCP needs the exact failure we just counted. Python callers keep the
-            # original exception.
-            if _structured_failures:
-                raise GovernanceError(
-                    failure["error"],
-                    code="FIT_FAILED",
-                    details={"fit": failure["fit"]},
-                    next_actions=[
-                        "This attempt was counted. Check experiment_report before retrying."
-                    ],
-                ) from exc
-            raise
+        def train(workspace: Workspace) -> tuple[dict[str, Any], Path]:
+            try:
+                meta = workspace.train(
+                    str(cache_path),
+                    target,
+                    time_column=time_column,
+                    n_trials=plan["params"]["n_trials"],
+                    name=f"{self.spec['name']}-fit{fit_no}",
+                    progress_callback=on_trial,
+                    **plan["train_kwargs"],
+                )
+            except Exception as exc:
+                if job is not None:
+                    raise
+                failure = self.ledger.append_terminal_once(
+                    "fit_failed",
+                    job_id=fit_job_id,
+                    fit=fit_no,
+                    params=plan["params"],
+                    data=plan["data"],
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+                if structured_failures:
+                    raise GovernanceError(
+                        failure["error"],
+                        code="FIT_FAILED",
+                        details={"fit": failure["fit"]},
+                        next_actions=[
+                            "This attempt was counted. Check experiment_report before retrying."
+                        ],
+                    ) from exc
+                raise
+            model_path = workspace.models_dir / meta["model_id"]
+            return meta, model_path
+
+        if job is None:
+            staging_root = governed_fit_staging_dir(self.workspace, fit_job_id)
+            staging_created = False
+            try:
+                staging_root.mkdir(parents=True, exist_ok=False)
+                staging_created = True
+                allowed = self.workspace.allowed_dirs
+                training_workspace = Workspace(
+                    staging_root, [*allowed, self.dir] if allowed else [self.dir]
+                )
+                meta, model_path = train(training_workspace)
+                entry_fields = self._fit_entry_fields(
+                    plan, fit_no, meta, _file_sha256(model_path / "model.pkl"), fit_job_id
+                )
+                terminal_job_id = entry_fields.pop("job_id", None) or fit_job_id
+                entry = self.ledger.append_terminal_once(
+                    "fit", job_id=terminal_job_id, **entry_fields
+                )
+                publish_governed_model(
+                    self.workspace,
+                    meta["model_id"],
+                    model_path,
+                    entry["model_sha256"],
+                )
+                self.workspace.invalidate_experiment_index(self.experiment_id)
+                self.workspace._refresh_artefact(meta["model_id"])
+                shutil.rmtree(staging_root)
+                return self._fit_result(plan, fit_no, entry)
+            except BaseException:
+                successful_fit_exists = True
+                try:
+                    successful_fit_exists = any(
+                        entry.get("job_id") == fit_job_id for entry in self.ledger.entries("fit")
+                    )
+                except Exception:
+                    _LOGGER.exception(
+                        "Could not check the fit ledger; preserving governed staging",
+                        extra={"job_id": fit_job_id},
+                    )
+                if staging_created and not successful_fit_exists:
+                    try:
+                        shutil.rmtree(staging_root)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        _LOGGER.exception(
+                            "Could not remove staging for failed synchronous governed fit",
+                            extra={"job_id": fit_job_id},
+                        )
+                raise
+
+        staging_root = governed_fit_staging_dir(self.workspace, fit_job_id)
+        staging_root.mkdir(parents=True, exist_ok=False)
+        allowed = self.workspace.allowed_dirs
+        training_workspace = Workspace(
+            staging_root, [*allowed, self.dir] if allowed else [self.dir]
+        )
+        meta, staged_model = train(training_workspace)
+        entry_fields = self._fit_entry_fields(
+            plan, fit_no, meta, _file_sha256(staged_model / "model.pkl"), fit_job_id
+        )
+        response = self._fit_result(plan, fit_no, entry_fields)
+        payload = {
+            "_governed_fit": entry_fields,
+            "_public_result": response,
+            "model_id": meta["model_id"],
+        }
+        job.finish(lambda _db: None, _jsonable(payload))
+        return {}
+
+    def _fit_entry_fields(
+        self,
+        plan: dict[str, Any],
+        fit_no: int,
+        meta: dict[str, Any],
+        model_sha256: str,
+        job_id: str | None,
+    ) -> dict[str, Any]:
         wf = meta.get("walk_forward") or {}
-        model_sha256 = _file_sha256(self.workspace.models_dir / meta["model_id"] / "model.pkl")
-        entry = self.ledger.append(
-            "fit",
-            fit=fit_no,
-            model_id=meta["model_id"],
-            model_sha256=model_sha256,
-            params=params,
-            data=fingerprint,
-            features=[c for c in meta.get("input_columns") or [] if c != time_column],
-            dropped_columns=drop,
-            acknowledged=acknowledged,
-            leakage_warnings=[{"code": f.code, "column": f.column} for f in report.warnings],
-            metrics={
-                # The trainer's own holdout, carved from the development rows.
+        fields = {
+            "fit": fit_no,
+            "model_id": meta["model_id"],
+            "model_sha256": model_sha256,
+            "params": plan["params"],
+            "data": plan["data"],
+            "features": [
+                c for c in meta.get("input_columns") or [] if c != self.spec["time_column"]
+            ],
+            "dropped_columns": plan["drop_columns"],
+            "acknowledged": plan["acknowledged"],
+            "leakage_warnings": [
+                {"code": finding["code"], "column": finding["column"]}
+                for finding in plan["leakage_warnings"]
+            ],
+            "metrics": {
                 "development_validation": meta.get("metrics"),
                 "development_validation_label": (meta.get("validation") or {}).get("holdout_label"),
                 "walk_forward_mean": wf.get("mean"),
             },
-            after_unseal=after_unseal,
-        )
-        self.workspace.invalidate_experiment_index(self.experiment_id)
-        self.workspace._refresh_artefact(meta["model_id"])
+            "after_unseal": plan["after_unseal"],
+        }
+        if job_id is not None:
+            fields["job_id"] = job_id
+        return _jsonable(fields)
+
+    def _fit_result(
+        self, plan: dict[str, Any], fit_no: int, entry: dict[str, Any]
+    ) -> dict[str, Any]:
         return {
             "ok": True,
             "experiment_id": self.experiment_id,
             "fit": fit_no,
-            "model_id": meta["model_id"],
+            "model_id": entry["model_id"],
             "metrics": entry["metrics"],
             "features": entry["features"],
-            "leakage_warnings": [f.to_dict() for f in report.warnings],
-            "after_unseal": after_unseal,
+            "leakage_warnings": plan["leakage_warnings"],
+            "after_unseal": plan["after_unseal"],
             "ledger": self._counts(),
         }
 
@@ -738,16 +1033,34 @@ class GovernedExperiment:
     def unseal(self, model_id: str, reason: str) -> dict[str, Any]:
         """Unseal the holdout once, for ``model_id``, and return its OOT metrics."""
         holdout = self._require_holdout()
-        evaluate = self._evaluator(model_id, unsealing=True)
-        entry = holdout.unseal(self._load(), model_id=model_id, reason=reason, evaluate=evaluate)
-        return {
-            "ok": True,
-            "experiment_id": self.experiment_id,
-            "model_id": model_id,
-            "metrics": entry["metrics"],
-            "ledger_seq": entry["seq"],
-            "ledger": self._counts(),
-        }
+        with governed_fit_unseal_lock(self.workspace, self.experiment_id):
+            with closing(sqlite3.connect(self.workspace.root / "jobs.db")) as db, db:
+                db.row_factory = sqlite3.Row
+                db.execute("BEGIN IMMEDIATE")
+                pending = _unfinalized_governed_fits(db, self.experiment_id)
+                if pending:
+                    raise GovernanceError(
+                        "Cannot unseal while governed fit jobs for this experiment are active "
+                        "or awaiting finalization",
+                        code="GOVERNED_FITS_PENDING",
+                        details={"jobs": pending},
+                        next_actions=[
+                            "Poll each job with get_job until its result is finalized, then retry "
+                            "unseal_holdout"
+                        ],
+                    )
+            evaluate = self._evaluator(model_id, unsealing=True)
+            entry = holdout.unseal(
+                self._load(), model_id=model_id, reason=reason, evaluate=evaluate
+            )
+            return {
+                "ok": True,
+                "experiment_id": self.experiment_id,
+                "model_id": model_id,
+                "metrics": entry["metrics"],
+                "ledger_seq": entry["seq"],
+                "ledger": self._counts(),
+            }
 
     def evaluate_holdout(self, model_id: str) -> dict[str, Any]:
         """A recorded holdout evaluation after the unseal; raises while sealed."""
