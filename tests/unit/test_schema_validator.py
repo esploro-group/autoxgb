@@ -58,9 +58,23 @@ class TestSchemaValidator:
         bad = df.drop(columns=["income"])
         assert validator.validate(bad) is False
         assert any(
-            "Missing required columns: {'income'}" in e["message"]
+            "Missing required columns: ['income']" in e["message"]
             for e in validator.get_report()["errors"]
         )
+
+    def test_missing_and_extra_columns_follow_schema_and_data_order(self):
+        schema = DataSchema(
+            columns=[ColumnSchema(name=name, dtype="int64") for name in ["z", 3, "a"]],
+            allow_extra_columns=False,
+        )
+        validator = SchemaValidator(schema)
+        df = pd.DataFrame({"y": [1], 2: [2], "b": [3]})
+
+        assert validator.validate(df) is False
+        assert [e["message"] for e in validator.get_report()["errors"]] == [
+            "Missing required columns: ['z', 3, 'a']",
+            "Unexpected columns: ['y', 2, 'b']",
+        ]
 
     def test_extra_column_allowed_for_inferred_schema(self):
         df = _sample_df()
@@ -79,6 +93,16 @@ class TestSchemaValidator:
         bad = pd.DataFrame({"region": ["east"]})
         assert validator.validate(bad) is False
         assert validator.get_report()["errors"][0]["error_type"] == "invalid_values"
+
+    def test_invalid_values_show_first_five_distinct_values_in_data_order(self):
+        validator = SchemaValidator()
+        validator.infer_schema(pd.DataFrame({"region": ["north", "south", "north"]}))
+        df = pd.DataFrame({"region": ["z", "north", "a", "z", "d", "b", "c", "e"]})
+
+        assert validator.validate(df) is False
+        assert validator.get_report()["errors"][0]["message"] == (
+            "Column 'region' has invalid values: ['z', 'a', 'd', 'b', 'c']"
+        )
 
     @pytest.mark.parametrize("dtype", ["object", "string", "category"])
     def test_unseen_category_fails_for_every_text_dtype(self, dtype):

@@ -1,6 +1,7 @@
 """Schema validation and data quality checks."""
 
 import math
+from itertools import islice
 from typing import Any, Dict, Hashable, List, Optional, Self
 
 import pandas as pd
@@ -119,10 +120,10 @@ class SchemaValidator:
             )
 
         # Check for required columns
-        schema_cols: set[Any] = {col.name for col in self.schema.columns}
-        df_cols: set[Any] = set(df.columns)
+        schema_cols = dict.fromkeys(col.name for col in self.schema.columns)
+        df_cols = dict.fromkeys(df.columns)
 
-        missing_cols = schema_cols - df_cols
+        missing_cols = [name for name in schema_cols if name not in df_cols]
         if missing_cols:
             errors.append(
                 ValidationError(
@@ -131,7 +132,7 @@ class SchemaValidator:
                 )
             )
 
-        extra_cols = df_cols - schema_cols
+        extra_cols = [name for name in df_cols if name not in schema_cols]
         if extra_cols and not self.schema.allow_extra_columns:
             errors.append(
                 ValidationError(
@@ -236,11 +237,10 @@ class SchemaValidator:
 
         # Check allowed values
         if schema.allowed_values is not None:
-            unique_vals = set(series.dropna().unique())
             allowed = set(schema.allowed_values)
-            invalid_vals = unique_vals - allowed
-            if invalid_vals:
-                sample = list(invalid_vals)[:5]
+            invalid_vals = (value for value in series.dropna().unique() if value not in allowed)
+            sample = list(islice(invalid_vals, 5))
+            if sample:
                 errors.append(
                     ValidationError(
                         column=schema.name,
