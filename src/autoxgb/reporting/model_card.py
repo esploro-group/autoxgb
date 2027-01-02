@@ -307,6 +307,9 @@ class ModelCardGenerator:
         if self.bias_metrics:
             sections.append(self._generate_bias_analysis())
 
+        # Adverse Action Reasons
+        sections.append(self._generate_adverse_action_reasons())
+
         # Limitations
         sections.append(self._generate_limitations())
 
@@ -754,6 +757,26 @@ class ModelCardGenerator:
                         sections.append(f"- {metric}: {value}")
 
         return "\n".join(sections)
+
+    def _generate_adverse_action_reasons(self) -> str:
+        """Generate the adverse-action reason-code methodology and non-causality note."""
+        return "\n".join(
+            [
+                "## Adverse Action Reasons",
+                "",
+                "Per-decision principal reasons are computed via `Workspace.reason_codes()`, "
+                "the `adverse_action_reasons` MCP tool, or `autoxgb reasons`. TreeSHAP "
+                "contributions on encoded features are summed back to their source input "
+                "columns, filtered to adverse (positive-class) contributions only, ranked by "
+                "magnitude up to `max_reasons` (default 4), and optionally mapped through a "
+                "YAML or CSV reason-code table whose SHA-256 digest is recorded in the output.",
+                "",
+                "**Non-causal caveat:** SHAP attributions decompose the model's log-odds or "
+                "raw score relative to the training baseline; they are associational model "
+                "explanations, not causal claims, and changing a listed feature does not by "
+                "itself guarantee a different decision.",
+            ]
+        )
 
     def _generate_limitations(self) -> str:
         """Keep caller notes and derive caveats from the recorded fit, if available."""

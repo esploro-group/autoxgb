@@ -73,6 +73,35 @@ def test_config_file_round_trip(tmp_path, file_format):
     assert Config.from_file(path) == config
 
 
+@pytest.mark.parametrize(
+    ("name", "starts_with_brace"),
+    [("config.yaml", False), ("config.yml", False), ("config.json", True)],
+)
+def test_config_save_picks_format_from_suffix(tmp_path, name, starts_with_brace):
+    path = tmp_path / name
+    config = Config(default_n_trials=12, output_dir=tmp_path / "output", verbose=False)
+
+    config.save(path)
+
+    assert path.read_text(encoding="utf-8").lstrip().startswith("{") is starts_with_brace
+    assert Config.from_file(path) == config
+
+
+def test_config_save_accepts_yml_format_name(tmp_path):
+    path = tmp_path / "config.yaml"
+    config = Config(default_n_trials=12, output_dir=tmp_path / "output", verbose=False)
+
+    config.save(path, "yml")
+
+    assert not path.read_text(encoding="utf-8").lstrip().startswith("{")
+    assert Config.from_file(path) == config
+
+
+def test_config_save_rejects_unsupported_suffix(tmp_path):
+    with pytest.raises(ValueError, match="Unsupported config file format: .toml"):
+        Config().save(tmp_path / "config.toml")
+
+
 def test_config_file_preserves_settings_validation(tmp_path):
     path = tmp_path / "invalid.json"
     path.write_text('{"default_n_trials": 0}', encoding="utf-8")

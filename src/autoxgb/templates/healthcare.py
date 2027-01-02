@@ -79,6 +79,8 @@ class HealthcareTemplate(DomainTemplate):
                 df["age"],
                 bins=[0, 18, 40, 65, 80, np.inf],
                 labels=["pediatric", "adult", "elderly", "geriatric", "very_old"],
+                # Cut points belong to the higher group, matching the >= flags.
+                right=False,
             )
             df["elderly"] = (df["age"] >= 65).astype(int)
             df["very_elderly"] = (df["age"] >= 80).astype(int)

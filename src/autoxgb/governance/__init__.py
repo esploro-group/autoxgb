@@ -11,6 +11,7 @@ from autoxgb.governance.errors import GovernanceError
 from autoxgb.governance.experiment import (
     GovernedExperiment,
     experiment_for_model,
+    experiment_for_model_hash,
     list_experiments,
 )
 from autoxgb.governance.holdout import (
@@ -41,5 +42,6 @@ __all__ = [
     "check_leakage",
     "data_fingerprint",
     "experiment_for_model",
+    "experiment_for_model_hash",
     "list_experiments",
 ]

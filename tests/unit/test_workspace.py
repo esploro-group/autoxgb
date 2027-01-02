@@ -23,6 +23,14 @@ def test_explain_rejects_a_top_k_that_is_not_a_positive_integer(tmp_path, top_k)
         ws.explain("any-model", top_k=top_k)
 
 
+@pytest.mark.parametrize("n_samples", [0, -1, True, 1.5, "10"])
+def test_explain_rejects_an_n_samples_that_is_not_a_positive_integer(tmp_path, n_samples):
+    ws = Workspace(tmp_path / "ws")
+
+    with pytest.raises(WorkspaceError, match="n_samples must be an integer >= 1"):
+        ws.explain("any-model", n_samples=n_samples)
+
+
 def test_predict_with_max_rows_equal_to_the_row_count_returns_every_row(tmp_path):
     rng = np.random.default_rng(0)
     a, b = rng.normal(size=120), rng.normal(size=120)

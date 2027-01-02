@@ -69,6 +69,8 @@ high or critical that is not accepted and in date fails the workflow.
 ## Things to know when deploying
 
 See [data handling](docs/data-handling.md) for storage, deletion and optional network integrations.
+The [threat model](docs/threat-model.md) lists the trust boundaries of the Studio API and
+the MCP server by STRIDE category, the code and tests behind each mitigation, and the open gaps.
 
 | Area | What to know |
 | --- | --- |
@@ -108,8 +110,8 @@ default; local single-user use needs no setup.
 
 | Scope | Studio API | MCP tools |
 | --- | --- | --- |
-| `read` | `GET` routes, `POST /api/models/{id}/predict` | read-only tools (`list_models`, `predict`, `explain_model`, ...) |
-| `train` | `read`, plus uploads, training, cancelling, reports | every other tool |
+| `read` | `GET` routes, `POST /api/models/{id}/predict` | read-only tools plus scoring/explanation tools (`list_models`, `predict`, `explain_model`, `adverse_action_reasons`, ...; the scoring tools declare `readOnlyHint: false` because governed models record `holdout_scored` audit entries, but remain callable with `read`) |
+| `train` | `read`, plus uploads, training, cancelling, reports | every other tool (`train_model`, `cancel_job`, `compare_models`, `check_stability`, `generate_model_card`, ...) |
 | `admin` | `train`, plus every `DELETE`, `PATCH /api/models/{id}/active` and `GET /api/models/{id}/download` (a pickle) | same as `train` |
 
 `admin` includes `train`, and `train` includes `read`. `/health` stays public for

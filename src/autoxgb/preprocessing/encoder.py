@@ -259,6 +259,25 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         else:
             return pd.DataFrame(index=X.index)
 
+    def encoded_feature_map(self) -> Dict[str, str]:
+        """Map each encoded output column name back to its input column name."""
+        if not self.encoders_ and not self.scalers_:
+            raise ValueError("Encoder not fitted. Call fit() first.")
+        mapping: Dict[str, str] = {}
+        for col in self.categorical_cols_:
+            encoder_info = self.encoders_.get(col)
+            if not encoder_info:
+                continue
+            if encoder_info["type"] == "onehot":
+                for name in encoder_info["encoder"].get_feature_names_out([col]):
+                    mapping[str(name)] = col
+            else:
+                mapping[col] = col
+        for col in self.numerical_cols_:
+            if col in self.scalers_:
+                mapping[col] = col
+        return mapping
+
     def fit_transform(
         self,
         X: pd.DataFrame,

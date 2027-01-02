@@ -159,7 +159,7 @@ experiment's own `time_column` and out-of-time window, exactly as `start` did:
 | Scoring | Rows in the window, holdout sealed | Rows in the window, after the unseal |
 | --- | --- | --- |
 | With labels: `compare_models` (MCP), `autoxgb compare`, `autoxgb validate` | Refused with `HOLDOUT_SEALED`; nothing is scored or saved | Allowed; a `holdout_evaluated` entry is written |
-| Without labels: `predict`, `check_stability`, `explain_model` (MCP), `autoxgb monitor`, `autoxgb explain` | Allowed; a `holdout_scored` entry is written | Allowed; a `holdout_scored` entry is written |
+| Without labels: `predict`, `check_stability`, `explain_model`, `adverse_action_reasons` (MCP, all annotated `readOnlyHint: false`), `autoxgb monitor`, `autoxgb explain`, `autoxgb reasons` | Allowed; a `holdout_scored` entry is written | Allowed; a `holdout_scored` entry is written |
 
 For comparisons with a logistic benchmark, the same labelled guard checks the
 benchmark's training rows against both models' seals before fitting. After the

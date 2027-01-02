@@ -1,0 +1,1 @@
+Record the model file SHA-256 in governed `fit` ledger entries and match copied model files by SHA-256 fingerprint in `scoring_guard_for_file()` so governed models remain subject to their experiment's holdout seal even when copied outside `$AUTOXGB_HOME/models/<id>/model.pkl`.

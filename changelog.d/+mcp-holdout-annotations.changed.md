@@ -1,0 +1,1 @@
+Annotated the `predict`, `explain_model`, and `adverse_action_reasons` MCP tools with `readOnlyHint: false` to reflect governed `holdout_scored` ledger recording while keeping them in the HTTP `read` scope (refs #262).

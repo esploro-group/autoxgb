@@ -133,6 +133,7 @@ _ENTRIES = [
         {
             "fit": _POSITION,
             "model_id": _STRING,
+            "model_sha256": _DIGEST,
             "params": _PARAMS,
             "data": _DATA,
             "features": _STRINGS,
@@ -151,6 +152,7 @@ _ENTRIES = [
             ),
             "after_unseal": _BOOL,
         },
+        optional=("model_sha256",),
     ),
     _entry(
         "holdout_unsealed",

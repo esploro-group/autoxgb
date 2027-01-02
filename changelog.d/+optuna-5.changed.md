@@ -1,0 +1,1 @@
+autoxgb now runs on optuna 5. The tuner keeps the independent TPE sampler it used under optuna 4 (multivariate and constant liar off), but optuna 5 rewrote how TPE builds its kernels, so seeded searches longer than 10 trials can pick different hyperparameters than before.

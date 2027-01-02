@@ -4,7 +4,7 @@
 name = "autoxgboost"
 version = "0.5.0"
 description = "AutoML for financial tabular data, built around XGBoost: walk-forward validation, SHAP, model cards, MCP server"
-authors = [{name = "Esploro", email = "hello@esploro.group"}]
+authors = [{name = "Skelf Research Limited", email = "hello@esploro.group"}]
 maintainers = [{name = "Dipankar Sarkar", email = "me@dipankar.name"}]
 dynamic = ["readme"]
 license = {text = "MIT"}
@@ -54,8 +54,8 @@ dependencies = [
     "python-multipart>=0.0.20",
     # Reading the UCI .xls in autoxgb.datasets
     "xlrd>=2.0",
-    # MCP server (autoxgb mcp); supports SDK 1.x (FastMCP) and 2.x (MCPServer)
-    "mcp>=1.12",
+    # MCP server (autoxgb mcp); needs SDK 2.4+ (MCPServer, snake_case models)
+    "mcp>=2.4,<3",
 ]
 
 [project.optional-dependencies]
@@ -209,7 +209,6 @@ module = [
     "onnx.*",
     "anthropic.*",
     "openai.*",
-    # mcp >= 2.0 only; mcp_server.py falls back to mcp.server.fastmcp on 1.x.
     "mcp.server.mcpserver",
 ]
 ignore_missing_imports = true

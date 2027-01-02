@@ -210,6 +210,7 @@
         "entry_sha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
         "fit": {"type":"integer","minimum":1},
         "model_id": {"type":"string"},
+        "model_sha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
         "params": {
           "type": "object",
           "properties": {

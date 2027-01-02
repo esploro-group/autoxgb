@@ -71,10 +71,7 @@ def train_model_task(
 
     # Determine task if auto
     if task_type == "auto":
-        if y.dtype == "object" or y.nunique() < 20:
-            task_type = "classification"
-        else:
-            task_type = "regression"
+        task_type = AutoXGBTrainer._detect_task(y)
 
     trainer = AutoXGBTrainer(task=task_type, n_trials=n_trials, time_column=timestamp_column)
     if task_type == "forecasting":

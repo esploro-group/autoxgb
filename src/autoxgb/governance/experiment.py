@@ -16,6 +16,7 @@ fit until the agent drops the column or records why the finding is wrong.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -87,7 +88,7 @@ def list_experiments(
                 entries = ledger.entries()
                 counts = ledger.counts(entries)
                 ledger_intact = bool(entries) and not ledger.verify(entries)
-            except (json.JSONDecodeError, KeyError, OSError):
+            except (ValueError, TypeError, KeyError, OSError):
                 entries = []
                 counts = {}
                 ledger_intact = False
@@ -100,12 +101,104 @@ def list_experiments(
     return out
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _stored_model_sha256(workspace: Workspace, model_id: str) -> str | None:
+    """Resolve a workspace model's SHA-256 for legacy fit entries that predated ``model_sha256``."""
+    folder = workspace.models_dir / model_id
+    artefact_path = folder / "artefact.json"
+    if artefact_path.is_file():
+        try:
+            digest = json.loads(artefact_path.read_text(encoding="utf-8")).get("model_sha256")
+            if isinstance(digest, str) and len(digest) == 64:
+                return digest
+        except (OSError, json.JSONDecodeError, AttributeError):
+            pass
+    model_file = folder / "model.pkl"
+    if model_file.is_file():
+        try:
+            return _file_sha256(model_file)
+        except OSError:
+            return None
+    return None
+
+
+def _sync_experiment_index(workspace: Workspace) -> None:
+    """Refresh ``workspace``'s cached model-id and model-hash indexes under its lock."""
+    root = _experiments_dir(workspace)
+    seen: set[str] = set()
+    dirty = False
+    for path in sorted(root.glob("*/ledger.jsonl")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        exp_id = path.parent.name
+        seen.add(exp_id)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        cached = workspace._experiment_ledger_cache.get(exp_id)
+        if cached is None or cached[0] != stamp:
+            fits = tuple(
+                (str(e["model_id"]), str(e["model_sha256"]) if e.get("model_sha256") else None)
+                for e in ExperimentLedger(path).entries("fit")
+                if e.get("model_id")
+            )
+            workspace._experiment_ledger_cache[exp_id] = (stamp, fits)
+            dirty = True
+    removed = workspace._experiment_ledger_cache.keys() - seen
+    if removed:
+        for exp_id in removed:
+            del workspace._experiment_ledger_cache[exp_id]
+        dirty = True
+    if dirty:
+        model_index: dict[str, str] = {}
+        hash_index: dict[str, tuple[str, str]] = {}
+        for exp_id in sorted(workspace._experiment_ledger_cache):
+            _, fits = workspace._experiment_ledger_cache[exp_id]
+            for mid, digest in fits:
+                model_index.setdefault(mid, exp_id)
+                if digest:
+                    hash_index.setdefault(digest, (mid, exp_id))
+        workspace._model_experiment_index = model_index
+        workspace._model_hash_index = hash_index
+
+
 def experiment_for_model(workspace: Workspace, model_id: str) -> GovernedExperiment | None:
     """The governed experiment whose ledger records a fit of ``model_id``, or ``None``."""
-    for path in sorted(_experiments_dir(workspace).glob("*/ledger.jsonl")):
-        if any(e.get("model_id") == model_id for e in ExperimentLedger(path).entries("fit")):
-            return GovernedExperiment(path.parent.name, workspace)
-    return None
+    with workspace._experiment_index_lock:
+        _sync_experiment_index(workspace)
+        experiment_id = workspace._model_experiment_index.get(model_id)
+    return GovernedExperiment(experiment_id, workspace) if experiment_id is not None else None
+
+
+def experiment_for_model_hash(
+    workspace: Workspace, model_sha256: str
+) -> tuple[str, GovernedExperiment] | None:
+    """The ``(model_id, experiment)`` whose governed model matches ``model_sha256``, or ``None``."""
+    with workspace._experiment_index_lock:
+        _sync_experiment_index(workspace)
+        hit = workspace._model_hash_index.get(model_sha256)
+        if hit is None:
+            for exp_id in sorted(workspace._experiment_ledger_cache):
+                _, fits = workspace._experiment_ledger_cache[exp_id]
+                for mid, digest in fits:
+                    if digest is not None:
+                        continue
+                    legacy = _stored_model_sha256(workspace, mid)
+                    if legacy:
+                        workspace._model_hash_index.setdefault(legacy, (mid, exp_id))
+                        if legacy == model_sha256:
+                            hit = workspace._model_hash_index[legacy]
+                            break
+                if hit is not None:
+                    break
+    if hit is None:
+        return None
+    model_id, experiment_id = hit
+    return model_id, GovernedExperiment(experiment_id, workspace)
 
 
 class GovernedExperiment:
@@ -185,6 +278,13 @@ class GovernedExperiment:
             if {target, time_column} & set(availability):
                 raise GovernanceError(
                     "availability is for features, not the target or time column",
+                    code="INVALID_ARGUMENT",
+                )
+        id_columns = list(id_columns or [])
+        for id_column in id_columns:
+            if id_column is not None and id_column in (target, time_column):
+                raise GovernanceError(
+                    f"id_columns must differ from the target and time column: {id_column!r}",
                     code="INVALID_ARGUMENT",
                 )
         for column in [
@@ -546,10 +646,12 @@ class GovernedExperiment:
                 ) from exc
             raise
         wf = meta.get("walk_forward") or {}
+        model_sha256 = _file_sha256(self.workspace.models_dir / meta["model_id"] / "model.pkl")
         entry = self.ledger.append(
             "fit",
             fit=fit_no,
             model_id=meta["model_id"],
+            model_sha256=model_sha256,
             params=params,
             data=fingerprint,
             features=[c for c in meta.get("input_columns") or [] if c != time_column],
@@ -564,6 +666,7 @@ class GovernedExperiment:
             },
             after_unseal=after_unseal,
         )
+        self.workspace.invalidate_experiment_index(self.experiment_id)
         self.workspace._refresh_artefact(meta["model_id"])
         return {
             "ok": True,
@@ -900,7 +1003,9 @@ def _holdout_metrics(
                     code="UNSEEN_CLASSES",
                 )
             y_true = trainer.label_encoder.transform(y_true)
-        metrics = ModelEvaluator("classification").evaluate(y_true, proba.argmax(axis=1), proba)
+        metrics = ModelEvaluator("classification").evaluate(
+            y_true, proba.argmax(axis=1), proba, labels=range(proba.shape[1])
+        )
         if proba.shape[1] == 2:
             metrics["brier_score"] = float(np.mean((proba[:, 1] - y_true) ** 2))
             if groups is not None:

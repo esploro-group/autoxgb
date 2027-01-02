@@ -90,11 +90,47 @@ def test_auth_on(server):
         )
         assert r.status_code == 200, r.text
         assert "error" not in _result(r)
+        for name, arguments in (
+            ("list_governed_experiments", {}),
+            ("experiment_report", {"experiment_id": "missing"}),
+        ):
+            r = client.post(
+                "/mcp",
+                json=_rpc("tools/call", {"name": name, "arguments": arguments}),
+                headers=reader,
+            )
+            assert r.status_code == 200, (name, r.text)
+
         # Tool that writes: the read scope is not enough.
         call = _rpc("tools/call", {"name": "cancel_job", "arguments": {"job_id": "nope"}})
         r = client.post("/mcp", json=call, headers=reader)
         assert r.status_code == 403
         assert 'scope="train"' in r.headers["www-authenticate"]
+        for name, arguments in (
+            (
+                "start_experiment",
+                {"path": "missing.csv", "target": "default"},
+            ),
+            ("check_leakage", {"experiment_id": "missing"}),
+            ("fit", {"experiment_id": "missing"}),
+            (
+                "unseal_holdout",
+                {"experiment_id": "missing", "model_id": "missing", "reason": "test"},
+            ),
+            ("model_card", {"experiment_id": "missing", "model_id": "missing"}),
+        ):
+            r = client.post(
+                "/mcp",
+                json=_rpc("tools/call", {"name": name, "arguments": arguments}),
+                headers=reader,
+            )
+            assert r.status_code == 403, (name, r.text)
+        # Scoring/explanation tools declare readOnlyHint=False for governed audit
+        # logging but remain in the read scope (matching REST /predict).
+        for name in ("predict", "explain_model", "adverse_action_reasons"):
+            scoring_call = _rpc("tools/call", {"name": name, "arguments": {"model_id": "nope"}})
+            r = client.post("/mcp", json=scoring_call, headers=reader)
+            assert r.status_code == 200, (name, r.text)
         # Batched calls are checked one by one.
         r = client.post(
             "/mcp",
@@ -109,6 +145,18 @@ def test_auth_on(server):
         trainer = _initialize(client, TRAIN)
         r = client.post("/mcp", json=call, headers=trainer)
         assert r.status_code == 200, r.text  # passes the guard; the tool reports the bad id
+        r = client.post(
+            "/mcp",
+            json=_rpc(
+                "tools/call",
+                {
+                    "name": "start_experiment",
+                    "arguments": {"path": "missing.csv", "target": "default"},
+                },
+            ),
+            headers=trainer,
+        )
+        assert r.status_code == 200, r.text
 
 
 def test_host_check_kept_with_auth(server):

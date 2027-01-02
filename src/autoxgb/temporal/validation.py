@@ -21,7 +21,6 @@ _SCORING_METRICS = (
     "mase",
     "rmsse",
     "bias",
-    "interval_coverage",
 )
 
 

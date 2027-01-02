@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from autoxgb.mcp_server import MCP_V2, create_server  # noqa: E402
+from autoxgb.mcp_server import create_server  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 
 EXPECTED_TOOLS = {
@@ -33,6 +33,13 @@ EXPECTED_TOOLS = {
     "check_stability",
     "compare_models",
     "generate_model_card",
+    "start_experiment",
+    "list_governed_experiments",
+    "check_leakage",
+    "fit",
+    "experiment_report",
+    "unseal_holdout",
+    "model_card",
 }
 
 
@@ -66,16 +73,10 @@ async def in_memory_client(server):
     # Match the real server lifespan. Join reapers before the next client
     # configures its logger, even if this session failed an assertion.
     try:
-        if MCP_V2:
-            from mcp.client.client import Client
+        from mcp.client.client import Client
 
-            async with Client(server) as client:
-                yield client
-        else:
-            from mcp.shared.memory import create_connected_server_and_client_session
-
-            async with create_connected_server_and_client_session(server._mcp_server) as session:
-                yield session
+        async with Client(server) as client:
+            yield client
     finally:
         server._autoxgb_jobs.runner.close()
 
@@ -198,6 +199,74 @@ def test_full_tool_flow(tmp_path, credit_csv):
 
             bad = await c.call_tool("get_model", {"model_id": "../etc"})
             assert _err(bad)
+
+    anyio.run(run)
+
+
+def test_governed_tools_registered_on_main_server(tmp_path):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            listed = (await client.list_tools()).tools
+            tools = {tool.name for tool in listed}
+            assert len(tools) == len(listed)
+            assert EXPECTED_TOOLS <= tools
+
+    anyio.run(run)
+
+
+def test_governed_workflow_on_main_server(tmp_path, credit_csv):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    data = allowed / "credit.csv"
+    frame = pd.read_csv(credit_csv)
+    frame["default_copy"] = frame["default"].map({0: "no", 1: "yes"})
+    frame.to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws", allowed_dirs=[allowed])
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+
+            async def call(name, **args):
+                return _payload(await client.call_tool(name, args))
+
+            denied = await call(
+                "start_experiment",
+                path=str(credit_csv),
+                target="default",
+                time_column="application_date",
+                holdout_start="2019-12-01",
+            )
+            assert denied["error"]["code"] == "DATA_NOT_FOUND"
+
+            started = await call(
+                "start_experiment",
+                path=str(data),
+                target="default",
+                time_column="application_date",
+                holdout_start="2019-12-01",
+            )
+            assert started["ok"] is True
+            experiment_id = started["experiment_id"]
+            checked = await call("check_leakage", experiment_id=experiment_id)
+            assert "default_copy" in checked["columns_to_drop"]
+
+            blocked = await call("fit", experiment_id=experiment_id, n_trials=1)
+            assert blocked["error"]["code"] == "LEAKAGE_DETECTED"
+
+            listed = await call("list_governed_experiments")
+            (experiment,) = listed["experiments"]
+            assert experiment["experiment_id"] == experiment_id
+            assert experiment["holdout_state"] == "sealed"
+            assert experiment["fits"] == 0
+            assert experiment["fit_attempts"] == 1
+
+            report = await call("experiment_report", experiment_id=experiment_id)
+            assert report["counts"]["fits"] == 0
+            assert report["counts"]["fit_attempts"] == 1
+            assert report["holdout"]["state"] == "sealed"
 
     anyio.run(run)
 
@@ -371,18 +440,10 @@ def test_stdio_transport(tmp_path, credit_csv):
         assert result["status"] == "completed", result
 
     async def run():
-        if MCP_V2:
-            from mcp.client.client import Client
+        from mcp.client.client import Client
 
-            async with Client(params) as c:
-                await check_server(c)
-        else:
-            from mcp import ClientSession
-            from mcp.client.stdio import stdio_client
-
-            async with stdio_client(params) as (r, w), ClientSession(r, w) as c:
-                await c.initialize()
-                await check_server(c)
+        async with Client(params) as c:
+            await check_server(c)
 
     anyio.run(run)
 
@@ -793,3 +854,50 @@ def test_profile_treats_high_cardinality_numeric_target_as_regression(tmp_path):
     assert profile["target"]["suggested_task"] == "regression"
     assert profile["target"]["mean"] == pytest.approx(12.0)
     assert profile["target"]["std"] == pytest.approx(pd.Series(values).std())
+
+
+def test_tool_annotations_mark_scoring_tools_as_writes(tmp_path):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            by_name = {
+                t.name: bool(
+                    getattr(t.annotations, "read_only_hint", None)
+                    or getattr(t.annotations, "readOnlyHint", False)
+                )
+                for t in (await client.list_tools()).tools
+            }
+            read_only = {
+                "profile_dataset",
+                "list_domain_templates",
+                "get_job",
+                "list_jobs",
+                "list_models",
+                "get_model",
+                "inventory",
+                "list_governed_experiments",
+                "experiment_report",
+            }
+            writes = {
+                "train_model",
+                "cancel_job",
+                "predict",
+                "compare_models",
+                "check_stability",
+                "explain_model",
+                "adverse_action_reasons",
+                "generate_model_card",
+                "start_experiment",
+                "check_leakage",
+                "fit",
+                "unseal_holdout",
+                "model_card",
+            }
+            assert set(by_name) == read_only | writes
+            for name in read_only:
+                assert by_name[name] is True, name
+            for name in writes:
+                assert by_name[name] is False, name
+
+    anyio.run(run)

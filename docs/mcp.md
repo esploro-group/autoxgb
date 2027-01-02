@@ -5,8 +5,8 @@ that gives an AI assistant or agent the AutoXGBoost workflow as tools: profile a
 dataset, train with walk-forward validation, poll the job, inspect metrics and
 folds, predict, explain with SHAP and write a model card.
 
-It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) and
-2.x (`MCPServer`). Transports: **stdio** (default) and **streamable HTTP**.
+It is built on the official MCP Python SDK and needs SDK 2.4 or later
+(`MCPServer`). Transports: **stdio** (default) and **streamable HTTP**.
 
 ## Tools
 
@@ -20,11 +20,56 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | `cancel_job(job_id)` | write | Request cancellation and return the current job status |
 | `list_models()` | read | Models in the workspace with task, target, validation strategy and holdout metrics |
 | `get_model(model_id)` | read | Full record: train/holdout periods, fold boundaries, per-fold metrics, best hyperparameters, SHAP importance, input columns |
-| `predict(model_id, path? \| records?, max_rows?, id_columns?)` | read | Predictions (and class probabilities) for a file or inline records. With `id_columns`, `records` pairs each prediction with those columns of its input row |
-| `explain_model(model_id, path?, top_k?, row_index?)` | read | Global mean \|SHAP\| importance; with `row_index`, a single-row breakdown |
-| `compare_models(champion, challenger, path, target, time_column?, benchmark_train?)` | read | [Compare two workspace model IDs](model-risk.md#comparing-two-binary-models) on one labelled holdout, with paired intervals and alert counts |
-| `check_stability(model_id, path)` | read | Score and numeric feature [PSI](cli-reference.md#autoxgb-monitor-model-data) for all current rows, with a Markdown report. No target required. |
+| `inventory(model_id)` | read | Saved model evidence and fields requiring institution input |
+| `predict(model_id, path? \| records?, max_rows?, id_columns?)` | write | Predictions (and class probabilities) for a file or inline records. With `id_columns`, `records` pairs each prediction with those columns of its input row |
+| `explain_model(model_id, path?, top_k?, row_index?)` | write | Global mean \|SHAP\| importance; with `row_index`, a single-row breakdown |
+| `adverse_action_reasons(model_id, path, max_reasons?, codes?)` | write | Principal adverse-action reasons per row folded back to input columns, optionally mapped through a YAML/CSV reason-code table |
+| `compare_models(champion, challenger, path, target, time_column?, benchmark_train?)` | write | [Compare two workspace model IDs](model-risk.md#comparing-two-binary-models) on one labelled holdout, with paired intervals and alert counts |
+| `check_stability(model_id, path)` | write | Score and numeric feature [PSI](cli-reference.md#autoxgb-monitor-model-data) for all current rows, with a Markdown report. No target required. |
 | `generate_model_card(model_id, intended_use?, limitations?)` | write | Markdown model card saved next to the model |
+
+### Governed experiments
+
+The main `autoxgb mcp` server also exposes governed experiment tools. They use the
+same workspace as the other tools and the same `AUTOXGB_ALLOWED_DIRS` dataset
+allowlist.
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `start_experiment(path, target, time_column?, holdout_start?, ...)` | write | Declare the experiment, its data and target, and optionally a sealed out-of-time holdout |
+| `list_governed_experiments()` | read | List experiments, ledger status, fit counts and holdout state |
+| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | write | Check features and record leakage findings before fitting |
+| `fit(experiment_id, n_trials?, ...)` | write | Synchronously fit on development rows, record each attempt and return development metrics |
+| `experiment_report(experiment_id)` | read | Report ledger counts, fit results, leakage checks and holdout state |
+| `unseal_holdout(experiment_id, model_id, reason)` | write | Evaluate the chosen model on the sealed holdout once |
+| `model_card(experiment_id, model_id, intended_use?, limitations?)` | write | Write a model card and inventory record with governance evidence |
+
+Use the tools in this order: declare the experiment with `start_experiment`,
+review `check_leakage`, then call `fit`. Select a candidate using development
+metrics before calling `unseal_holdout`; the holdout cannot be unsealed twice.
+Governed `fit` is synchronous on the main server too: it does not return a job
+ID or use the `train_model` job queue, so keep `n_trials` small for interactive
+calls.
+
+Refusals are structured tool results with `ok: false` and an `error` object;
+branch on `error.code` rather than parsing messages. Examples include
+`DATA_NOT_FOUND` (missing or disallowed dataset), `HOLDOUT_REQUIRED`,
+`LEAKAGE_DETECTED`, `FIT_FAILED`, `HOLDOUT_SEALED`,
+`HOLDOUT_ALREADY_UNSEALED` and `UNKNOWN_EXPERIMENT`. With HTTP bearer tokens,
+`list_governed_experiments` and `experiment_report` require `read`; the other
+governed tools require `train`.
+
+The standalone governed server remains available with
+`python -m autoxgb.governance.mcp [--home PATH]`. It retains the
+`autoxgb-governed` server name and the same tools and behaviour; choose it when
+you want a separate MCP connection containing only governed tools.
+
+`predict`, `explain_model`, `adverse_action_reasons`, `check_stability`, and
+`compare_models` carry `readOnlyHint: false` because scoring or explaining a
+governed model on rows in its out-of-time holdout appends a ledger entry (and
+`check_stability` / `compare_models` also save inventory records). For HTTP
+bearer-token auth, `predict`, `explain_model`, and `adverse_action_reasons`
+stay in the `read` scope (matching REST `POST /api/models/{id}/predict`).
 
 Resources: `autoxgb://models` (JSON) and `autoxgb://models/{model_id}/card` (Markdown).
 Prompt: `walk_forward_study(path, target, time_column)`.

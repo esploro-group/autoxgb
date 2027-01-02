@@ -38,18 +38,12 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from pydantic import Field, StrictInt
 
-try:  # mcp >= 2.0 renamed FastMCP to MCPServer
-    from mcp.server.mcpserver import MCPServer as _ServerClass
-
-    MCP_V2 = True
-except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as _ServerClass
-
-    MCP_V2 = False
+from mcp.server.mcpserver import MCPServer
 
 from autoxgb import __version__
 from autoxgb._jobs import JobRunner, Worker
 from autoxgb.governance.errors import GovernanceError
+from autoxgb.governance.mcp import register_governance_tools
 from autoxgb.utils.logger import request_id, setup_logger
 from autoxgb.workspace import Workspace, WorkspaceError, list_templates
 
@@ -63,11 +57,18 @@ tuning is the default. Purged k-fold tuning can train on later rows. Metrics est
 performance on held-out data. Never present model output as investment advice.
 A model fitted in a governed experiment keeps its out-of-time holdout sealed here too:
 compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
-predict, check_stability and explain_model on those rows are recorded in its ledger.
+predict, check_stability, explain_model and adverse_action_reasons on those rows are
+recorded in its ledger. For a governed workflow, use start_experiment -> check_leakage ->
+fit -> unseal_holdout (once, after selecting on development metrics) -> model_card.
+Governed fit runs synchronously; it does not use the train_model job queue.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+# Scoring/explanation tools carry readOnlyHint=False because they append
+# holdout_scored audit entries for governed models, while staying in the HTTP
+# ``read`` scope so read-only MCP tokens match REST ``POST /api/models/{id}/predict``.
+READ_SCOPE_TOOLS: frozenset[str] = frozenset({"predict", "explain_model", "adverse_action_reasons"})
 
 
 @dataclass
@@ -173,17 +174,14 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
 ) -> Any:
-    """Build the MCP server (``MCPServer`` on mcp 2.x, ``FastMCP`` on 1.x).
+    """Build the MCP server.
 
     Separated from ``main`` so tests can drive it in-memory.
     """
     setup_logger(logger.name, stderr=True)
     ws = workspace or Workspace()
     jobs = JobManager(ws, max_workers=int(os.environ.get("AUTOXGB_MCP_WORKERS", "1")))
-    if MCP_V2:
-        mcp = _ServerClass("autoxgb", instructions=INSTRUCTIONS, version=__version__)
-    else:
-        mcp = _ServerClass("autoxgb", instructions=INSTRUCTIONS, host=host, port=port)
+    mcp: Any = MCPServer("autoxgb", instructions=INSTRUCTIONS, version=__version__)
     mcp._autoxgb_jobs = jobs
     mcp._autoxgb_http = {"host": host, "port": port}
 
@@ -340,7 +338,7 @@ def create_server(
         """Return saved model evidence and fields requiring institution input."""
         return ws.inventory(model_id)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def predict(
         model_id: str,
@@ -392,7 +390,7 @@ def create_server(
         No outcome column is required."""
         return ws.monitor(model_id, path)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES)
     @_log_tool
     def explain_model(
         model_id: str,
@@ -407,6 +405,19 @@ def create_server(
 
     @mcp.tool(annotations=WRITES)
     @_log_tool
+    def adverse_action_reasons(
+        model_id: str,
+        path: str,
+        max_reasons: int = 4,
+        codes: str | None = None,
+    ) -> dict[str, Any]:
+        """Principal adverse-action reasons per row: fold encoded SHAP contributions back
+        to input columns, keep only positive (adverse) contributions ranked by size up to
+        max_reasons, and optionally map features through a YAML or CSV reason-code table."""
+        return ws.reason_codes(model_id, path, max_reasons=max_reasons, codes=codes)
+
+    @mcp.tool(annotations=WRITES)
+    @_log_tool
     def generate_model_card(
         model_id: str,
         intended_use: list[str] | None = None,
@@ -417,6 +428,8 @@ def create_server(
         next to the model. Includes any aggregate holdout group report requested
         during training. Returns the markdown and its path."""
         return ws.model_card(model_id, intended_use=intended_use, limitations=limitations)
+
+    register_governance_tools(mcp, ws, log_tool=_log_tool)
 
     @mcp.resource("autoxgb://models", mime_type="application/json")
     def models_resource() -> list[dict[str, Any]]:
@@ -444,7 +457,7 @@ def create_server(
 
 
 def _lowlevel(mcp: Any) -> Any:
-    return mcp._lowlevel_server if MCP_V2 else mcp._mcp_server
+    return mcp._lowlevel_server
 
 
 def _run_stdio(mcp: Any) -> None:
@@ -493,16 +506,13 @@ def http_app(mcp: Any, kind: str = "streamable-http", tokens: Any = None) -> Any
 
     host, port = mcp._autoxgb_http["host"], mcp._autoxgb_http["port"]
     factory = mcp.sse_app if kind == "sse" else mcp.streamable_http_app
-    if MCP_V2:  # pragma: no cover - mcp 2.x takes the bind address here
-        try:
-            app = factory(host=host, port=port)
-        except TypeError:
-            app = factory()
-    else:
+    try:  # mcp 2.x takes the bind address here
+        app = factory(host=host, port=port)
+    except TypeError:
         app = factory()
     if tokens is None:
         return app
-    return MCPTokenGuard(app, tokens, mcp_tool_scope(mcp))
+    return MCPTokenGuard(app, tokens, mcp_tool_scope(mcp, read_tools=READ_SCOPE_TOOLS))
 
 
 def main(
@@ -533,10 +543,8 @@ def main(
 
                 logger.info("Bearer-token authentication on (%d tokens)", len(tokens))
                 uvicorn.run(http_app(mcp, kind, tokens), host=host, port=port)
-            elif MCP_V2:
-                mcp.run(kind, host=host, port=port)
             else:
-                mcp.run(transport=kind)
+                mcp.run(kind, host=host, port=port)
         else:
             raise SystemExit(f"Unknown transport {transport!r}")
     finally:

@@ -111,7 +111,11 @@ def test_ledger_lines_without_a_time_column_match_the_schema(tmp_path: Path):
 
 @pytest.mark.parametrize(
     "event, fields",
-    [("experiment_started", ["availability"]), ("trial", ["value", "state", "params"])],
+    [
+        ("experiment_started", ["availability"]),
+        ("trial", ["value", "state", "params"]),
+        ("fit", ["model_sha256"]),
+    ],
 )
 def test_ledger_lines_from_before_a_field_existed_stay_valid(governed, event, fields):
     entry = _first(governed, event)
@@ -142,7 +146,9 @@ def test_ledger_schema_rejects_malformed_lines(governed, event, change):
 @pytest.mark.parametrize("event", sorted(EVENTS))
 def test_ledger_schema_requires_the_fields_of_each_event(governed, event):
     entry = _first(governed, event)
-    added_later = {"availability", "value", "state"} | ({"params"} if event == "trial" else set())
+    added_later = {"availability", "value", "state", "model_sha256"} | (
+        {"params"} if event == "trial" else set()
+    )
     for name in set(entry) - added_later:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate({k: v for k, v in entry.items() if k != name}, LEDGER_SCHEMA)

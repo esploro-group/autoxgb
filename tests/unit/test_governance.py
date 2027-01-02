@@ -92,12 +92,30 @@ def test_ledger_verify_reports_malformed_json_lines(tmp_path: Path):
     ledger.append("fit", fit=0)
     ledger.append("fit", fit=1)
     with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n")
         fh.write('{"format": 1, "seq": 3, "ev')
 
     problems = ledger.verify()
     assert problems == ["entry 3: line is not valid JSON"]
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(ValueError) as err:
         ledger.entries()
+    assert str(path) in str(err.value)
+    assert "entry 3" in str(err.value)
+    assert "not valid JSON" in str(err.value)
+
+
+def test_ledger_entries_rejects_non_object_lines(tmp_path: Path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ExperimentLedger(path)
+    ledger.append("fit", fit=0)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n[]\n")
+
+    with pytest.raises(ValueError) as err:
+        ledger.entries()
+    assert str(path) in str(err.value)
+    assert "entry 2" in str(err.value)
+    assert "not a JSON object" in str(err.value)
 
 
 def test_data_fingerprint_tracks_content_not_index():
@@ -400,6 +418,36 @@ def test_outcome_name_ignores_unrelated_off():
     warned = {f.column for f in report.findings if f.code == "outcome_name"}
 
     assert warned == set()
+
+
+def test_numeric_time_column_does_not_flag_dates_as_future():
+    df = pd.DataFrame(
+        {
+            "year": np.tile(np.arange(2015, 2020), 40),
+            "approval_date": "2014-01-01",
+            "x": np.linspace(0, 1, 200),
+            "y": [0, 1] * 100,
+        }
+    )
+
+    report = check_leakage(df, "y", time_column="year")
+
+    assert not any(f.code == "future_dated_column" for f in report.findings)
+
+
+def test_numeric_time_column_still_flags_time_proxy():
+    df = pd.DataFrame(
+        {
+            "period": np.arange(100),
+            "row_number": np.arange(100),
+            "x": np.linspace(0, 1, 100),
+            "y": [0, 1] * 50,
+        }
+    )
+
+    report = check_leakage(df, "y", time_column="period")
+
+    assert any(f.code == "time_proxy" and f.column == "row_number" for f in report.findings)
 
 
 def test_check_leakage_clean_data_passes():
@@ -721,10 +769,19 @@ def test_list_experiments_ledger_intact(tmp_path: Path, credit_csv: Path):
     listing2 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
     assert listing2[exp1.experiment_id]["ledger_intact"] is False
 
-    # 3. Experiment with no ledger at all (ledger.jsonl missing)
-    ledger_path.unlink()
+    # 3. A valid JSON value that is not an object must not hide other experiments.
+    exp2 = GovernedExperiment.start(credit_csv, "default", workspace=ws)
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        fh.write("[]\n")
     listing3 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
+    assert set(listing3) == {exp1.experiment_id, exp2.experiment_id}
     assert listing3[exp1.experiment_id]["ledger_intact"] is False
+    assert listing3[exp2.experiment_id]["ledger_intact"] is True
+
+    # 4. Experiment with no ledger at all (ledger.jsonl missing)
+    ledger_path.unlink()
+    listing4 = {e["experiment_id"]: e for e in list_experiments(ws, include_status=True)}
+    assert listing4[exp1.experiment_id]["ledger_intact"] is False
 
 
 def test_governed_card_distinguishes_development_from_holdout(tmp_path: Path, credit_csv: Path):
@@ -1061,6 +1118,46 @@ def test_start_rejects_bad_availability(tmp_path: Path, credit_csv: Path, overri
     with pytest.raises(GovernanceError) as err:
         GovernedExperiment.start(credit_csv, "default", workspace=ws, **kwargs)
     assert err.value.code == code
+    assert list_experiments(ws) == []
+
+
+@pytest.mark.parametrize(
+    "id_columns,bad",
+    [
+        (["default"], "default"),
+        (["application_date"], "application_date"),
+    ],
+)
+def test_start_rejects_target_or_time_in_id_columns(
+    tmp_path: Path, credit_csv: Path, id_columns: list[str], bad: str
+):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=id_columns,
+            workspace=ws,
+        )
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert bad in str(err.value)
+    assert list_experiments(ws) == []
+
+
+def test_start_materializes_id_columns_iterator(tmp_path: Path, credit_csv: Path):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=(c for c in ["missing_col"]),
+            workspace=ws,
+        )
+    assert err.value.code == "COLUMN_NOT_FOUND"
     assert list_experiments(ws) == []
 
 

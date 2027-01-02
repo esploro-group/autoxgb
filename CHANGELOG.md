@@ -11,6 +11,7 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Changed
+- Refresh README descriptions of Studio endpoints, walk-forward tuning scores, and the limits of leakage detection to match resolved issues (#692).
 - Support pandas 3 (#306).
 - `TemporalMetrics.mape` and `PerformanceMonitor` MAPE values are now fractions (0.1 = 10%), not percentages. Divide saved percentage-based thresholds such as `mape > 20` by 100 when upgrading.
 
@@ -205,6 +206,7 @@ package and the command stay `autoxgb`.
   source-map-js). Code is reformatted for black 26's stable style.
 
 ### Fixed
+- DatasetDiagnostics counts timezone-aware datetime columns (#297).
 - Pipeline training now fits all rows from `split_data`, keeps test rows out of tuning, and raises a clear error when there are too few training rows for an inner tuning split instead of tuning on the test rows (#562).
 - Standardise MAPE values as fractions across evaluation, monitoring and temporal metrics; convert to percentages only in reports and narratives (#573).
 - Drift summaries and reports display non-string column labels, including missing features (#568).

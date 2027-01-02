@@ -6,8 +6,15 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pandas as pd
+
 DATABASE = "autoxgb.db"
 FOLDERS = ("datasets", "models", "pipelines")
+
+
+def read_dataset(path: Path) -> pd.DataFrame:
+    """Read a stored dataset; uploads are saved with a ``.csv`` or ``.parquet`` suffix."""
+    return pd.read_csv(path) if path.suffix == ".csv" else pd.read_parquet(path)
 
 
 def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:

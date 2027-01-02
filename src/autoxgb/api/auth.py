@@ -375,18 +375,27 @@ async def _too_large(send: Send) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
-def mcp_tool_scope(server: Any) -> ToolScope:
+def mcp_tool_scope(server: Any, *, read_tools: Iterable[str] = ()) -> ToolScope:
     """A ``tool_scope`` for :class:`MCPTokenGuard` built from the server's tool annotations.
 
-    Read-only tools need ``read``; every other or unknown tool needs ``train``.
+    Read-only tools and any tools explicitly listed in ``read_tools`` (for
+    example scoring tools whose ``readOnlyHint`` is false only because of
+    governed audit ledger entries) need ``read``; every other or unknown tool
+    needs ``train``.
     """
+    explicit_read = frozenset(read_tools)
     cache: dict[str, str] = {}
 
     async def tool_scope(name: str) -> str:
         if not cache:
             for tool in await server.list_tools():
                 ann = getattr(tool, "annotations", None)
-                cache[tool.name] = READ if getattr(ann, "readOnlyHint", False) else TRAIN
+                # mcp 2.x exposes snake_case fields; 1.x used the camelCase names.
+                hint = getattr(ann, "read_only_hint", None)
+                if hint is None:
+                    hint = getattr(ann, "readOnlyHint", False)
+                is_read = tool.name in explicit_read or bool(hint)
+                cache[tool.name] = READ if is_read else TRAIN
         return cache.get(name, TRAIN)
 
     return tool_scope

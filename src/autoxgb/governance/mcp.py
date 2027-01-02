@@ -30,14 +30,7 @@ from autoxgb.governance.errors import GovernanceError
 from autoxgb.governance.experiment import GovernedExperiment, list_experiments
 from autoxgb.workspace import Workspace, WorkspaceError
 
-try:  # mcp >= 2.0 renamed FastMCP to MCPServer
-    from mcp.server.mcpserver import MCPServer as _ServerClass
-
-    MCP_V2 = True
-except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as _ServerClass
-
-    MCP_V2 = False
+from mcp.server.mcpserver import MCPServer
 
 INSTRUCTIONS = """\
 Governed model building with AutoXGBoost. Every fit and hyperparameter trial is counted
@@ -86,18 +79,23 @@ def _structured[T](func: Callable[..., T]) -> Callable[..., T | dict[str, Any]]:
     return wrapped
 
 
-def create_governed_server(workspace: Workspace | None = None) -> Any:
-    """Build the governed MCP server; separate from ``main`` so tests can drive it in memory."""
-    ws = workspace or Workspace()
-    if MCP_V2:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
-    else:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS)
+def register_governance_tools(
+    mcp: Any,
+    workspace: Workspace,
+    *,
+    log_tool: Callable[[Callable[..., Any]], Callable[..., Any]] | None = None,
+) -> None:
+    """Register governed experiment tools on an existing MCP server."""
+    ws = workspace
 
     def experiment(experiment_id: str) -> GovernedExperiment:
         return GovernedExperiment(experiment_id, ws)
 
+    def _log(func: Callable[..., Any]) -> Callable[..., Any]:
+        return log_tool(func) if log_tool is not None else func
+
     @mcp.tool(annotations=WRITES)
+    @_log
     @_structured
     def start_experiment(
         path: str,
@@ -139,6 +137,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         return {"ok": True, **exp.spec}
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log
     @_structured
     def list_governed_experiments() -> _ExperimentList:
         """List experiments newest first with completed fits, attempts and holdout state
@@ -146,6 +145,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         return _ExperimentList(ok=True, experiments=list_experiments(ws, include_status=True))
 
     @mcp.tool(annotations=WRITES)
+    @_log
     @_structured
     def check_leakage(
         experiment_id: str,
@@ -162,6 +162,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         )
 
     @mcp.tool(annotations=WRITES)
+    @_log
     @_structured
     def fit(
         experiment_id: str,
@@ -205,6 +206,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         )
 
     @mcp.tool(annotations=READ_ONLY)
+    @_log
     @_structured
     def experiment_report(experiment_id: str) -> dict[str, Any]:
         """Counts of fits, attempts, trials and leakage checks; each fit's features and
@@ -214,6 +216,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         return experiment(experiment_id).report()
 
     @mcp.tool(annotations=WRITES)
+    @_log
     @_structured
     def unseal_holdout(experiment_id: str, model_id: str, reason: str) -> dict[str, Any]:
         """Unseal the out-of-time holdout ONCE for the chosen model and return its OOT
@@ -222,6 +225,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         return experiment(experiment_id).unseal(model_id, reason)
 
     @mcp.tool(annotations=WRITES)
+    @_log
     @_structured
     def model_card(
         experiment_id: str,
@@ -235,6 +239,12 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         summary and OOT metrics."""
         return experiment(experiment_id).model_card(model_id, intended_use, limitations)
 
+
+def create_governed_server(workspace: Workspace | None = None) -> Any:
+    """Build the governed MCP server; separate from ``main`` so tests can drive it in memory."""
+    ws = workspace or Workspace()
+    mcp = MCPServer("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
+    register_governance_tools(mcp, ws)
     return mcp
 
 

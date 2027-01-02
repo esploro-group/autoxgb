@@ -3,3 +3,4 @@
 # Prefix Studio npm advisory ids with npm: and use the GHSA id from npm audit.
 # Example: npm:GHSA-xxxx-yyyy-zzzz,not reachable in the Studio build,2027-01-31
 # An entry stops applying on its expiry date. Review or remove it before then.
+CVE-2026-137940,pillow 13.0.0 has no fixed release yet; only matplotlib pulls it in and autoxgb never opens image files (it writes the PNGs it renders itself); remove once a fixed pillow ships,2027-03-31

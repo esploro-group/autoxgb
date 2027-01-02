@@ -198,6 +198,58 @@ def test_json_cli_train_validate_and_forecast(tmp_path, monkeypatch):
     assert Path(projected["forecast_path"]).is_file()
 
 
+def test_validate_refuses_output_that_would_overwrite_data(tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
+    train = runner.invoke(
+        app,
+        ["train", str(SAMPLE), "target", "--n-trials", "1", "--output", str(tmp_path / "m")],
+    )
+    assert train.exit_code == 0, train.output
+    model = tmp_path / "m" / "model.pkl"
+
+    out = tmp_path / "out"
+    out.mkdir()
+    data = out / "predictions.csv"
+    shutil.copyfile(SAMPLE, data)
+    before = data.read_bytes()
+
+    args = ["validate", str(data), str(model), "target", "--output", str(out)]
+    result = runner.invoke(app, [*args, "--json"])
+    assert result.exit_code == 1, result.output
+    assert _strict_json(result.stdout)["error"]["code"] == "output_is_input"
+    assert data.read_bytes() == before
+    assert not (out / "validation_report.txt").exists()
+
+    plain = runner.invoke(app, args)
+    assert plain.exit_code == 1, plain.output
+    assert "Output would overwrite an input file" in plain.output
+    assert data.read_bytes() == before
+
+
+@pytest.mark.parametrize("input_name", ["validation_report.txt", "predictions.csv"])
+def test_validate_refuses_output_that_would_overwrite_any_input(tmp_path, input_name):
+    out = tmp_path / "out"
+    out.mkdir()
+    clashing = out / input_name
+    clashing.write_text("keep me\n")
+    # The check runs before either input is loaded, so dummy files are enough.
+    if input_name == "validation_report.txt":
+        data, model = clashing, tmp_path / "model.pkl"
+        model.write_bytes(b"model")
+    else:
+        data, model = SAMPLE, clashing
+
+    result = runner.invoke(
+        app, ["validate", str(data), str(model), "target", "--output", str(out), "--json"]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert _strict_json(result.stdout)["error"]["code"] == "output_is_input"
+    assert clashing.read_text() == "keep me\n"
+
+
 def test_json_result_normalizes_nonfinite_metrics_and_keeps_warnings_off_stdout(capsys):
     import warnings
 
@@ -282,6 +334,17 @@ def test_forecast_rejects_non_positive_horizon_and_steps(tmp_path, monkeypatch, 
 
     result = runner.invoke(app, ["forecast", str(data), "date", "sales", flag, str(value)])
     assert result.exit_code == 2
+
+
+def test_forecast_rejects_unknown_frequency(tmp_path):
+    data = tmp_path / "sales.csv"
+    data.write_text("date,sales\n2026-01-01,10\n2026-01-02,12\n")
+
+    result = runner.invoke(app, ["forecast", str(data), "date", "sales", "--frequency", "monthly"])
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+    assert "frequency must be a pandas frequency alias" in result.output
+    assert "monthly" in result.output
 
 
 def test_train_accepts_uppercase_csv_suffix(tmp_path):
