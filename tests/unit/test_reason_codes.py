@@ -7,6 +7,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -20,7 +21,7 @@ from autoxgb.explainability.reason_codes import (
     load_reason_code_table,
 )
 from autoxgb.reporting.model_card import ModelCardGenerator
-from autoxgb.workspace import Workspace
+from autoxgb.workspace import Workspace, WorkspaceError
 
 
 def _make_credit_df(n: int = 300, seed: int = 17) -> pd.DataFrame:
@@ -337,3 +338,139 @@ def test_model_card_includes_adverse_action_reasons_non_causal_note() -> None:
     md = card.generate()
     assert "## Adverse Action Reasons" in md
     assert "not causal" in md.lower()
+
+
+_CODES_YAML = "debt_to_income_ratio:\n  code: AA01\n  text: Debt-to-income ratio too high\n"
+
+
+@pytest.fixture(scope="module")
+def allowlisted_reasons(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """A trained model in a workspace restricted to one allowed data directory."""
+    base = tmp_path_factory.mktemp("allowlist")
+    allowed = base / "allowed"
+    outside = base / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    df = _make_credit_df(n=160, seed=5)
+    train_csv = allowed / "train.csv"
+    score_csv = allowed / "score.csv"
+    df.iloc[:140].to_csv(train_csv, index=False)
+    df.iloc[140:].drop(columns=["default"]).to_csv(score_csv, index=False)
+    (allowed / "codes.yaml").write_text(_CODES_YAML, encoding="utf-8")
+    (outside / "codes.yaml").write_text(_CODES_YAML, encoding="utf-8")
+    ws = Workspace(base / "ws", allowed_dirs=[allowed])
+    meta = ws.train(train_csv, target="default", task="classification", n_trials=2, n_splits=2)
+    return {
+        "ws": ws,
+        "model_id": meta["model_id"],
+        "allowed": allowed,
+        "outside": outside,
+        "score_csv": score_csv,
+    }
+
+
+def test_workspace_reason_codes_accepts_codes_inside_allowed_dirs(
+    allowlisted_reasons: dict[str, Any],
+) -> None:
+    ws = allowlisted_reasons["ws"]
+    codes = allowlisted_reasons["allowed"] / "codes.yaml"
+    out = ws.reason_codes(
+        allowlisted_reasons["model_id"], allowlisted_reasons["score_csv"], codes=codes
+    )
+    assert out["codes_sha256"] == hashlib.sha256(codes.read_bytes()).hexdigest()
+
+
+def test_workspace_reason_codes_inline_mapping_skips_allowlist(
+    allowlisted_reasons: dict[str, Any],
+) -> None:
+    ws = allowlisted_reasons["ws"]
+    out = ws.reason_codes(
+        allowlisted_reasons["model_id"],
+        allowlisted_reasons["score_csv"],
+        codes={"debt_to_income_ratio": {"code": "AA01", "text": "Debt-to-income ratio too high"}},
+    )
+    assert out["codes_sha256"]
+
+
+def _outside_codes_paths(allowed: Path, outside: Path) -> list[Path]:
+    link = allowed / "link_codes.yaml"
+    if not link.exists():
+        link.symlink_to(outside / "codes.yaml")
+    return [
+        outside / "codes.yaml",
+        allowed / ".." / "outside" / "codes.yaml",
+        link,
+    ]
+
+
+def test_workspace_reason_codes_refuses_codes_outside_allowed_dirs(
+    allowlisted_reasons: dict[str, Any],
+) -> None:
+    ws = allowlisted_reasons["ws"]
+    allowed, outside = allowlisted_reasons["allowed"], allowlisted_reasons["outside"]
+    target = (outside / "codes.yaml").resolve()
+    for codes in _outside_codes_paths(allowed, outside):
+        with pytest.raises(WorkspaceError) as excinfo:
+            ws.reason_codes(
+                allowlisted_reasons["model_id"], allowlisted_reasons["score_csv"], codes=codes
+            )
+        # Symlinks and ".." are resolved before the check, and the message names the real path.
+        assert str(excinfo.value) == (
+            f"{target} is outside AUTOXGB_ALLOWED_DIRS ({allowed.resolve()})"
+        )
+
+
+def test_workspace_reason_codes_refuses_codes_before_loading_model(tmp_path: Path) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    (tmp_path / "codes.yaml").write_text(_CODES_YAML, encoding="utf-8")
+    ws = Workspace(tmp_path / "ws", allowed_dirs=[allowed])
+    with pytest.raises(WorkspaceError, match="outside AUTOXGB_ALLOWED_DIRS"):
+        ws.reason_codes("no-such-model", allowed / "score.csv", codes=tmp_path / "codes.yaml")
+
+
+def test_workspace_reason_codes_missing_codes_file(tmp_path: Path) -> None:
+    ws = Workspace(tmp_path / "ws", allowed_dirs=[tmp_path])
+    with pytest.raises(WorkspaceError, match="Reason-code table not found"):
+        ws.reason_codes("no-such-model", tmp_path / "score.csv", codes=tmp_path / "nope.yaml")
+
+
+def test_mcp_adverse_action_reasons_enforces_allowed_dirs_for_codes(
+    allowlisted_reasons: dict[str, Any],
+) -> None:
+    pytest.importorskip("mcp")
+    import anyio
+
+    from autoxgb.mcp_server import create_server
+    from tests.mcp.test_mcp_server import _err, _payload, in_memory_client
+
+    ws = allowlisted_reasons["ws"]
+    allowed, outside = allowlisted_reasons["allowed"], allowlisted_reasons["outside"]
+    server = create_server(ws)
+    args = {
+        "model_id": allowlisted_reasons["model_id"],
+        "path": str(allowlisted_reasons["score_csv"]),
+    }
+    target = (outside / "codes.yaml").resolve()
+
+    async def run() -> None:
+        async with in_memory_client(server) as client:
+            ok = _payload(
+                await client.call_tool(
+                    "adverse_action_reasons", {**args, "codes": str(allowed / "codes.yaml")}
+                )
+            )
+            assert ok["codes_sha256"]
+            for codes in _outside_codes_paths(allowed, outside):
+                res = await client.call_tool(
+                    "adverse_action_reasons", {**args, "codes": str(codes)}
+                )
+                assert _err(res)
+                # The MCP server returns its generic tool error (the same as for a dataset
+                # path outside the allowlist), so neither the path nor the table leaks.
+                text = " ".join(getattr(c, "text", "") for c in res.content)
+                assert "Error executing tool adverse_action_reasons" in text
+                assert str(target) not in text
+                assert "Debt-to-income" not in text
+
+    anyio.run(run)

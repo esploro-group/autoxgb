@@ -26,7 +26,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -107,17 +107,32 @@ class Workspace:
 
     # ------------------------------------------------------------------ data
 
-    def resolve_data_path(self, path: str | Path) -> Path:
-        """Resolve a dataset path and enforce the optional directory allowlist."""
+    def _resolve_allowed_path(self, path: str | Path) -> Path:
+        """Resolve ``path`` (symlinks and ``..`` included) and enforce the allowlist."""
         p = Path(path).expanduser().resolve()
         if self.allowed_dirs and not any(p.is_relative_to(d) for d in self.allowed_dirs):
             raise WorkspaceError(
                 f"{p} is outside AUTOXGB_ALLOWED_DIRS ({', '.join(map(str, self.allowed_dirs))})"
             )
+        return p
+
+    def resolve_data_path(self, path: str | Path) -> Path:
+        """Resolve a dataset path and enforce the optional directory allowlist."""
+        p = self._resolve_allowed_path(path)
         if not p.exists():
             raise WorkspaceError(f"Data file not found: {p}")
         if p.suffix.lower() not in SUPPORTED_SUFFIXES:
             raise WorkspaceError(f"Unsupported file type {p.suffix!r}; use .csv or .parquet")
+        return p
+
+    def resolve_reason_code_path(self, path: str | Path) -> Path:
+        """Resolve a reason-code table path and enforce the optional directory allowlist.
+
+        The table format (YAML or CSV) is checked when the table is loaded.
+        """
+        p = self._resolve_allowed_path(path)
+        if not p.is_file():
+            raise WorkspaceError(f"Reason-code table not found: {p}")
         return p
 
     def load_data(self, path: str | Path) -> pd.DataFrame:
@@ -670,6 +685,8 @@ class Workspace:
         adverse contributions only, optionally mapped via a YAML/CSV reason-code table."""
         max_reasons = _require_positive_int("max_reasons", max_reasons)
         n_samples = _require_positive_int("n_samples", n_samples)
+        if codes is not None and not isinstance(codes, Mapping):
+            codes = self.resolve_reason_code_path(codes)
         meta = self.get_model(model_id)
         trainer = self.load_trainer(model_id)
         df = self.load_data(data_path)
