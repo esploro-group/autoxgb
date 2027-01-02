@@ -281,10 +281,10 @@ class GovernedExperiment:
                     code="INVALID_ARGUMENT",
                 )
         id_columns = list(id_columns or [])
-        for column in id_columns:
-            if column is not None and column in (target, time_column):
+        for id_column in id_columns:
+            if id_column is not None and id_column in (target, time_column):
                 raise GovernanceError(
-                    f"id_columns must differ from the target and time column: {column!r}",
+                    f"id_columns must differ from the target and time column: {id_column!r}",
                     code="INVALID_ARGUMENT",
                 )
         for column in [
