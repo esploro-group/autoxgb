@@ -1121,6 +1121,31 @@ def test_start_rejects_bad_availability(tmp_path: Path, credit_csv: Path, overri
     assert list_experiments(ws) == []
 
 
+@pytest.mark.parametrize(
+    "id_columns,bad",
+    [
+        (["default"], "default"),
+        (["application_date"], "application_date"),
+    ],
+)
+def test_start_rejects_target_or_time_in_id_columns(
+    tmp_path: Path, credit_csv: Path, id_columns: list[str], bad: str
+):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=id_columns,
+            workspace=ws,
+        )
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert bad in str(err.value)
+    assert list_experiments(ws) == []
+
+
 def test_governed_fit_blocks_late_columns_whatever_the_gap(tmp_path: Path):
     availability = {"income": "P30D", "utilization_rate": "P0D", "late_payments": "P0D"}
     exp = _availability_experiment(tmp_path, availability)
