@@ -693,12 +693,15 @@ def validate(
 
     # Make predictions
     console.print("\n[yellow]⚙[/yellow]  Generating predictions...")
-    predictions = trainer.predict(X)
-
-    # Get probabilities for classification
-    probabilities = None
-    if trainer.task == "classification":
-        probabilities = trainer.predict_proba(X)
+    try:
+        predictions = trainer.predict(X)
+        # Get probabilities for classification
+        probabilities = None
+        if trainer.task == "classification":
+            probabilities = trainer.predict_proba(X)
+    except ValueError as e:
+        console.print(f"[red]✗[/red] Error generating predictions: {e}")
+        _fail(json_output, "prediction_failed", f"Error generating predictions: {e}")
 
     # Evaluate
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")

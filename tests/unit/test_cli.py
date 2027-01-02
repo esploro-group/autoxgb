@@ -317,6 +317,38 @@ def test_explain_reports_missing_model_columns(tmp_path, monkeypatch):
     assert not (tmp_path / "explanations").exists()
 
 
+def test_validate_reports_missing_model_columns(tmp_path, monkeypatch):
+    import pandas as pd
+
+    from autoxgb import AutoXGBTrainer
+
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
+    frame = pd.DataFrame({"income": range(60), "age": [i % 7 for i in range(60)]})
+    target = pd.Series([i % 2 for i in range(60)], name="target")
+    trainer = AutoXGBTrainer(task="classification", n_trials=1, n_jobs=1)
+    trainer.fit(frame, target)
+    model = tmp_path / "model.pkl"
+    trainer.save(model)
+    data = tmp_path / "data.csv"
+    frame.drop(columns=["age"]).assign(target=target).to_csv(data, index=False)
+    output = tmp_path / "validation"
+    args = ["validate", str(data), str(model), "target", "--output", str(output)]
+    message = "Error generating predictions: Missing model inputs: ['age']"
+
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert message in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert not output.exists()
+
+    result = runner.invoke(app, [*args, "--json"])
+    assert result.exit_code == 1
+    assert _strict_json(result.stdout) == {
+        "error": {"code": "prediction_failed", "message": message}
+    }
+    assert not output.exists()
+
+
 @pytest.mark.parametrize(
     "flag,value",
     [("--horizon", 0), ("--horizon", -1), ("--steps", 0), ("--steps", -3)],
