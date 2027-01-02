@@ -18,7 +18,8 @@ AUDIT = {
             "via": [{"url": "https://github.com/advisories/GHSA-abcd-efgh-ijkl"}],
         },
         "quiet-lib": {"severity": "moderate", "via": []},
-    }
+    },
+    "metadata": {"vulnerabilities": {"high": 1, "moderate": 1}},
 }
 
 
@@ -54,6 +55,17 @@ def test_main_exit_codes(tmp_path):
     assert check_npm_audit.main(argv) == 1
     accepted_file.write_text("npm:GHSA-abcd-efgh-ijkl,not reachable,2999-01-31\n", encoding="utf-8")
     assert check_npm_audit.main(argv) == 0
+
+
+def test_main_rejects_output_without_metadata(tmp_path):
+    audit_file = tmp_path / "audit.json"
+    audit_file.write_text(json.dumps({"vulnerabilities": {}}), encoding="utf-8")
+    accepted_file = tmp_path / "accepted.txt"
+    accepted_file.write_text("", encoding="utf-8")
+    argv = ["check_npm_audit.py", str(audit_file), str(accepted_file)]
+    assert check_npm_audit.main(argv) == 2
+    audit_file.write_text("not json", encoding="utf-8")
+    assert check_npm_audit.main(argv) == 2
 
 
 def test_main_rejects_audit_error_output(tmp_path):
