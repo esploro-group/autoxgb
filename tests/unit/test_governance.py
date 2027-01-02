@@ -1146,6 +1146,21 @@ def test_start_rejects_target_or_time_in_id_columns(
     assert list_experiments(ws) == []
 
 
+def test_start_materializes_id_columns_iterator(tmp_path: Path, credit_csv: Path):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=(c for c in ["missing_col"]),
+            workspace=ws,
+        )
+    assert err.value.code == "COLUMN_NOT_FOUND"
+    assert list_experiments(ws) == []
+
+
 def test_governed_fit_blocks_late_columns_whatever_the_gap(tmp_path: Path):
     availability = {"income": "P30D", "utilization_rate": "P0D", "late_payments": "P0D"}
     exp = _availability_experiment(tmp_path, availability)
