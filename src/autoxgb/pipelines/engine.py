@@ -214,7 +214,11 @@ class PipelineEngine:
         pipeline: Pipeline,
         context: Optional[Dict[str, Any]] = None,
     ) -> PipelineRun:
-        """Execute a pipeline."""
+        """Execute a pipeline.
+
+        ``context["run_id"]`` is set to this run's ID before the first step, replacing any
+        value already there.
+        """
         # Validate pipeline
         errors = pipeline.validate()
         if errors:
@@ -227,6 +231,8 @@ class PipelineEngine:
             context=context or {},
         )
         self._runs[run.id] = run
+        # Always replaced: a context used for an earlier run still holds that run's ID.
+        run.context["run_id"] = run.id
 
         # Initialize step results
         for step in pipeline.steps:
