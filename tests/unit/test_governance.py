@@ -1206,6 +1206,19 @@ def test_governed_fit_blocks_late_columns_whatever_the_gap(tmp_path: Path):
     assert exp.report()["counts"]["holdout_evaluations"] == 0
 
 
+def test_fit_rejects_acknowledgements_without_a_matching_finding(tmp_path: Path):
+    exp = _availability_experiment(tmp_path, {"income": "P30D"})
+    for acknowledged, message in (
+        ({"incme": "checked"}, "Cannot acknowledge `incme`"),
+        ({"income": "   "}, "Acknowledging `income` needs a reason"),
+    ):
+        with pytest.raises(GovernanceError, match=message) as err:
+            exp.fit(n_trials=1, n_splits=2, acknowledged=acknowledged)
+        assert err.value.code == "INVALID_ARGUMENT"
+    assert exp.report()["counts"]["fits"] == 0
+    assert exp.ledger.entries("fit_blocked") == []
+
+
 def test_availability_is_optional_and_missing_from_older_experiments(tmp_path: Path):
     exp = _availability_experiment(tmp_path, None)
     spec_path = exp.dir / "experiment.json"

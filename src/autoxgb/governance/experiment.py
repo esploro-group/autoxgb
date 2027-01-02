@@ -565,6 +565,17 @@ class GovernedExperiment:
         drop = list(drop_columns or [])
         acknowledged = {str(k): str(v) for k, v in (acknowledged or {}).items()}
         frame, report = self._checked_frame(drop, evaluation_only_columns, "fit")
+        for column, reason in acknowledged.items():
+            if not reason.strip():
+                raise GovernanceError(
+                    f"Acknowledging `{column}` needs a reason, recorded in the model card",
+                    code="INVALID_ARGUMENT",
+                )
+            if column not in {f.column for f in report.errors}:
+                raise GovernanceError(
+                    f"Cannot acknowledge `{column}`: this fit has no leakage error on that column",
+                    code="INVALID_ARGUMENT",
+                )
         target, time_column = self.spec["target"], self.spec["time_column"]
         blocking = [
             f for f in report.errors if f.code == "entity_overlap" or f.column not in acknowledged
