@@ -85,7 +85,7 @@ def test_every_event_the_code_writes_has_a_schema():
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "append"
+                and node.func.attr in {"append", "append_terminal_once"}
                 and ast.unparse(node.func.value).endswith("ledger")
             ):
                 where = f"{path.name}:{node.lineno}"
@@ -113,8 +113,9 @@ def test_ledger_lines_without_a_time_column_match_the_schema(tmp_path: Path):
     "event, fields",
     [
         ("experiment_started", ["availability"]),
-        ("trial", ["value", "state", "params"]),
-        ("fit", ["model_sha256"]),
+        ("trial", ["job_id", "value", "state", "params"]),
+        ("fit_failed", ["job_id"]),
+        ("fit", ["job_id", "model_sha256"]),
     ],
 )
 def test_ledger_lines_from_before_a_field_existed_stay_valid(governed, event, fields):
@@ -122,6 +123,27 @@ def test_ledger_lines_from_before_a_field_existed_stay_valid(governed, event, fi
     for name in fields:
         del entry[name]
     jsonschema.validate(entry, LEDGER_SCHEMA)
+
+
+@pytest.mark.parametrize("event", ["trial", "fit", "fit_failed"])
+def test_job_id_is_optional_and_validates_for_fit_events(governed, event):
+    entry = _first(governed, event)
+    assert isinstance(entry["job_id"], str)
+    jsonschema.validate(entry, LEDGER_SCHEMA)
+
+    legacy_entry = {key: value for key, value in entry.items() if key != "job_id"}
+    jsonschema.validate(legacy_entry, LEDGER_SCHEMA)
+
+    entry["job_id"] = "a" * 32
+    jsonschema.validate(entry, LEDGER_SCHEMA)
+
+
+@pytest.mark.parametrize("event", ["trial", "fit", "fit_failed"])
+def test_job_id_must_be_a_string(governed, event):
+    entry = _first(governed, event)
+    entry["job_id"] = 123
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(entry, LEDGER_SCHEMA)
 
 
 @pytest.mark.parametrize(
@@ -146,7 +168,7 @@ def test_ledger_schema_rejects_malformed_lines(governed, event, change):
 @pytest.mark.parametrize("event", sorted(EVENTS))
 def test_ledger_schema_requires_the_fields_of_each_event(governed, event):
     entry = _first(governed, event)
-    added_later = {"availability", "value", "state", "model_sha256"} | (
+    added_later = {"availability", "job_id", "value", "state", "model_sha256"} | (
         {"params"} if event == "trial" else set()
     )
     for name in set(entry) - added_later:

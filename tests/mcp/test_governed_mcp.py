@@ -1,6 +1,9 @@
 """In-memory tests for the governed MCP server (autoxgb.governance.mcp)."""
 
 from __future__ import annotations
+from typing import Any
+
+import hashlib
 
 import json
 import multiprocessing as mp
@@ -9,17 +12,25 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import sqlite3
 import threading
+from types import SimpleNamespace
 
 import anyio
 import pytest
 
 pytest.importorskip("mcp")
 
+import autoxgb.governance.mcp as governance_mcp  # noqa: E402
+from autoxgb.governance.mcp import create_governed_server  # noqa: E402
 from autoxgb._jobs import Worker, _Stopped  # noqa: E402
 from autoxgb.governance import GovernedExperiment  # noqa: E402
-from autoxgb.governance.experiment import reserve_governed_fit_number  # noqa: E402
+import autoxgb.governance.experiment as experiment_module  # noqa: E402
+from autoxgb.governance.experiment import (  # noqa: E402
+    governed_fit_staging_dir,
+    reserve_governed_fit_number,
+)
 from autoxgb.governance.ledger import ExperimentLedger  # noqa: E402
-from autoxgb.governance.mcp import create_governed_server  # noqa: E402
+from autoxgb.governance.holdout import HoldoutSealedError  # noqa: E402
+from autoxgb.mcp_server import Job  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 from tests.unit.test_governance import LEAKS, credit_frame  # noqa: E402
 
@@ -76,6 +87,105 @@ def _hold_worker(started, release, job):
     job.finish(lambda _db: None, {"released": True})
 
 
+def _stage_fake_model(workspace, job_id: str, model_id: str) -> tuple[Path, str]:
+    model_dir = governed_fit_staging_dir(workspace, job_id) / "models" / model_id
+    model_dir.mkdir(parents=True)
+    model_bytes = f"model artifact for {job_id}".encode()
+    (model_dir / "model.pkl").write_bytes(model_bytes)
+    (model_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "model_id": model_id,
+                "name": model_id,
+                "created_at": "2027-01-01T00:00:00+00:00",
+                "task": "classification",
+                "target": "default",
+                "time_column": "application_date",
+                "metrics": {},
+                "manifest": None,
+                "validation": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return model_dir, hashlib.sha256(model_bytes).hexdigest()
+
+
+def _completed_job_payload(
+    experiment: GovernedExperiment, job_id: str, model_id: str, model_sha256: str
+) -> tuple[dict, dict]:
+    plan = {
+        "experiment_id": experiment.experiment_id,
+        "fit": 1,
+        "params": {"n_trials": 1},
+        "data": {"sha256": "b" * 64, "n_rows": 10, "n_columns": 2, "columns": ["x", "y"]},
+    }
+    fields = {
+        "fit": 1,
+        "model_id": model_id,
+        "model_sha256": model_sha256,
+        "params": plan["params"],
+        "data": plan["data"],
+        "features": ["x"],
+        "dropped_columns": [],
+        "acknowledged": {},
+        "leakage_warnings": [],
+        "metrics": {
+            "development_validation": None,
+            "development_validation_label": None,
+            "walk_forward_mean": None,
+        },
+        "after_unseal": False,
+        "job_id": job_id,
+    }
+    public = {
+        "ok": True,
+        "experiment_id": experiment.experiment_id,
+        "fit": 1,
+        "model_id": model_id,
+        "metrics": {},
+        "features": ["x"],
+        "leakage_warnings": [],
+        "after_unseal": False,
+    }
+    params = {
+        "experiment_id": experiment.experiment_id,
+        "_governed_fit": {
+            "experiment_id": experiment.experiment_id,
+            "fit": 1,
+            "plan": plan,
+        },
+    }
+    result = {
+        "_governed_fit": fields,
+        "_public_result": public,
+        "model_id": model_id,
+    }
+    return params, result
+
+
+def _insert_terminal_job(jobs, job_id: str, params: dict, status: str, result=None):
+    with sqlite3.connect(jobs.workspace.root / "jobs.db") as db:
+        db.execute(
+            """INSERT INTO training_jobs(job_id,params,status,created_at,result)
+               VALUES (?,?,?,'now',?)""",
+            (
+                job_id,
+                json.dumps(params),
+                status,
+                json.dumps(result) if result is not None else None,
+            ),
+        )
+
+
+def _append_test_fit(experiment, job_id: str, fit_no: int, model_id: str):
+    _, result = _completed_job_payload(experiment, job_id, model_id, "a" * 64)
+    fields = dict(result["_governed_fit"])
+    fields.pop("job_id")
+    fields["fit"] = fit_no
+    return experiment.ledger.append_terminal_once("fit", job_id=job_id, **fields)
+
+
 def _reserve_fit_number_concurrently(
     db_path, ledger_path, experiment_id, job_id, gate, terminal_gate, output
 ):
@@ -96,6 +206,469 @@ def _reserve_fit_number_concurrently(
         error="synthetic failure",
     )
     output.put(fit_no)
+
+
+@pytest.mark.parametrize("crash_state", ["before_ledger", "after_ledger", "after_publish"])
+def test_governed_fit_publication_reconciles_crash_windows(
+    tmp_path: Path, monkeypatch, crash_state
+):
+    monkeypatch.setattr(Workspace, "_refresh_artefact", lambda self, model_id: None)
+    frame = credit_frame().drop(columns=LEAKS)
+    data = tmp_path / "credit.csv"
+    frame.to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        data,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = f"governed-crash-{crash_state}"
+    model_id = f"model-{crash_state}"
+    staged_model, model_sha256 = _stage_fake_model(ws, job_id, model_id)
+    params, result = _completed_job_payload(exp, job_id, model_id, model_sha256)
+    destination = ws.models_dir / model_id
+
+    assert ws.list_models() == []
+    if crash_state in {"after_ledger", "after_publish"}:
+        exp.ledger.append_terminal_once(
+            "fit",
+            job_id=job_id,
+            **{key: value for key, value in result["_governed_fit"].items() if key != "job_id"},
+        )
+    if crash_state == "after_publish":
+        staged_model.rename(destination)
+
+    if crash_state == "before_ledger":
+        append = ExperimentLedger.append_terminal_once
+
+        def verify_before_publication(ledger, event, *, job_id, **fields):
+            if event == "fit" and ledger.path == exp.ledger.path:
+                assert not destination.exists()
+                assert staged_model.is_dir()
+            return append(ledger, event, job_id=job_id, **fields)
+
+        monkeypatch.setattr(ExperimentLedger, "append_terminal_once", verify_before_publication)
+
+    _insert_terminal_job(jobs, job_id, params, "completed", result)
+    try:
+        if crash_state == "before_ledger":
+            barrier = threading.Barrier(3)
+            errors = []
+
+            def finalize_concurrently():
+                try:
+                    barrier.wait()
+                    jobs.runner._notify_terminal(job_id)
+                except Exception as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=finalize_concurrently) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            barrier.wait()
+            for thread in threads:
+                thread.join(10)
+                assert not thread.is_alive()
+            assert not errors
+        else:
+            jobs.runner._notify_terminal(job_id)
+            jobs.runner._notify_terminal(job_id)
+
+        final = jobs.get(job_id).view()
+        assert final["status"] == "completed"
+        assert final["result"]["ok"] is True
+        assert final["result"]["model_id"] == model_id
+        assert [entry["job_id"] for entry in exp.ledger.entries("fit")] == [job_id]
+        assert exp.ledger.entries("fit_failed") == []
+        assert exp.ledger.verify() == []
+        assert [model["model_id"] for model in ws.list_models()] == [model_id]
+        assert not governed_fit_staging_dir(ws, job_id).exists()
+
+        holdout = frame.loc[frame["application_date"] >= "2019-12-01"]
+        with pytest.raises(HoldoutSealedError):
+            ws._scoring_guard(model_id, holdout, labelled=True, source="predict")
+    finally:
+        jobs.runner.close()
+
+
+def test_governed_finalization_retries_transient_publication_error(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(Workspace, "_refresh_artefact", lambda self, model_id: None)
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = "governed-transient-finalization"
+    staged_model, model_sha256 = _stage_fake_model(ws, job_id, "model-transient")
+    params, result = _completed_job_payload(exp, job_id, "model-transient", model_sha256)
+    _insert_terminal_job(jobs, job_id, params, "completed", result)
+
+    original_publish = governance_mcp.publish_governed_model
+    publish_calls = 0
+
+    def fail_publication_once(*args, **kwargs):
+        nonlocal publish_calls
+        publish_calls += 1
+        if publish_calls == 1:
+            raise OSError("transient publication failure")
+        return original_publish(*args, **kwargs)
+
+    monkeypatch.setattr(governance_mcp, "publish_governed_model", fail_publication_once)
+    restarted_server = None
+    original_runner_closed = False
+
+    def read_public_job():
+        with sqlite3.connect(ws.root / "jobs.db") as db:
+            db.row_factory = sqlite3.Row
+            stored = dict(
+                db.execute("SELECT * FROM training_jobs WHERE job_id=?", (job_id,)).fetchone()
+            )
+        stored.pop("experiment_id")
+        for field in ("params", "progress", "result"):
+            if stored[field] is not None:
+                stored[field] = json.loads(stored[field])
+        return Job(**stored).view()
+
+    try:
+        assert jobs.runner._notify_terminal(job_id) is False
+        assert len(exp.ledger.entries("fit")) == 1
+        assert exp.ledger.entries("fit_failed") == []
+        assert ws.list_models() == []
+        assert staged_model.is_dir()
+        assert read_public_job()["result"] is None
+
+        assert jobs.runner._notify_terminal(job_id) is True
+        final = jobs.get(job_id).view()
+        assert final["result"]["ok"] is True
+        assert len(exp.ledger.entries("fit")) == 1
+        assert exp.ledger.entries("fit_failed") == []
+        assert [model["model_id"] for model in ws.list_models()] == ["model-transient"]
+        assert not staged_model.exists()
+        assert publish_calls == 2
+        jobs.runner.records()
+        assert publish_calls == 2
+        jobs.runner.close()
+        original_runner_closed = True
+
+        restarted_server = create_governed_server(ws)
+        restarted_jobs = restarted_server._autoxgb_jobs
+        assert restarted_jobs.get(job_id).view()["result"]["ok"] is True
+        restarted_jobs.runner.records()
+        assert publish_calls == 2
+    finally:
+        if not original_runner_closed:
+            jobs.runner.close()
+        if restarted_server is not None:
+            restarted_server._autoxgb_jobs.runner.close()
+
+
+def test_existing_fit_ledger_without_artifact_is_finalized_as_error(tmp_path: Path):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = "governed-finalization-artifact-missing"
+    params, result = _completed_job_payload(exp, job_id, "missing-model", "d" * 64)
+    exp.ledger.append_terminal_once(
+        "fit",
+        job_id=job_id,
+        **{key: value for key, value in result["_governed_fit"].items() if key != "job_id"},
+    )
+    _insert_terminal_job(jobs, job_id, params, "completed", result)
+
+    try:
+        assert jobs.runner._notify_terminal(job_id) is True
+        final = jobs.get(job_id).view()
+        assert final["result"]["ok"] is False
+        assert final["result"]["error"]["code"] == "FIT_FINALIZATION_FAILED"
+        assert len(exp.ledger.entries("fit")) == 1
+        assert exp.ledger.entries("fit_failed") == []
+        assert ws.list_models() == []
+        with sqlite3.connect(ws.root / "jobs.db") as db:
+            stored_result = json.loads(
+                db.execute("SELECT result FROM training_jobs WHERE job_id=?", (job_id,)).fetchone()[
+                    0
+                ]
+            )
+        assert stored_result["_governed_finalized"] is True
+    finally:
+        jobs.runner.close()
+
+
+def test_finalization_conflict_preserves_staged_model(tmp_path: Path):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = "governed-conflicting-published-artifact"
+    model_id = "conflicting-model"
+    staged_model, model_sha256 = _stage_fake_model(ws, job_id, model_id)
+    params, result = _completed_job_payload(exp, job_id, model_id, model_sha256)
+    exp.ledger.append_terminal_once(
+        "fit",
+        job_id=job_id,
+        **{key: value for key, value in result["_governed_fit"].items() if key != "job_id"},
+    )
+    destination = ws.models_dir / model_id
+    destination.mkdir()
+    (destination / "model.pkl").write_bytes(b"conflicting artifact")
+    (destination / "meta.json").write_text(json.dumps({"model_id": model_id}), encoding="utf-8")
+    _insert_terminal_job(jobs, job_id, params, "completed", result)
+
+    try:
+        assert jobs.runner._notify_terminal(job_id) is True
+        final = jobs.get(job_id).view()
+        assert final["result"]["ok"] is False
+        assert final["result"]["error"]["code"] == "FIT_FINALIZATION_FAILED"
+        assert len(exp.ledger.entries("fit")) == 1
+        assert exp.ledger.entries("fit")[0]["job_id"] == job_id
+        assert exp.ledger.entries("fit_failed") == []
+        assert (staged_model / "model.pkl").is_file()
+        assert (staged_model / "model.pkl").read_bytes() == (
+            f"model artifact for {job_id}".encode()
+        )
+        assert (destination / "model.pkl").read_bytes() == b"conflicting artifact"
+    finally:
+        jobs.runner.close()
+
+
+def test_worker_staging_survives_until_ledger_finalization(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(Workspace, "_refresh_artefact", lambda self, model_id: None)
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    plan = exp.prepare_fit(n_trials=1, drop_columns=LEAKS)
+    job_id = "governed-worker-staging"
+    model_id = "model-worker-staging"
+
+    def fake_train(training_workspace, *args, **kwargs):
+        model_dir = training_workspace.models_dir / model_id
+        model_dir.mkdir()
+        (model_dir / "model.pkl").write_bytes(b"worker staged model")
+        (model_dir / "meta.json").write_text(
+            json.dumps(
+                {
+                    "model_id": model_id,
+                    "input_columns": ["income"],
+                    "metrics": {},
+                    "validation": {},
+                    "walk_forward": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        return {
+            "model_id": model_id,
+            "input_columns": ["income"],
+            "metrics": {},
+            "validation": {},
+            "walk_forward": {},
+        }
+
+    monkeypatch.setattr(Workspace, "train", fake_train)
+
+    class CapturingWorker:
+        def __init__(self):
+            self.job_id = job_id
+            self.result = None
+
+        def progress(self, values):
+            pass
+
+        def finish(self, publish, result):
+            publish(None)
+            self.result = result
+
+    worker = CapturingWorker()
+    exp.execute_prepared_fit(plan, 1, job=worker)
+    stage_root = governed_fit_staging_dir(ws, job_id)
+    assert stage_root.is_dir()
+    assert ws.list_models() == []
+    assert worker.result["_governed_fit"]["job_id"] == job_id
+
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    params = {
+        "experiment_id": exp.experiment_id,
+        "_governed_fit": {"experiment_id": exp.experiment_id, "fit": 1, "plan": plan},
+    }
+    _insert_terminal_job(jobs, job_id, params, "completed", worker.result)
+    try:
+        jobs.runner._notify_terminal(job_id)
+        assert [model["model_id"] for model in ws.list_models()] == [model_id]
+        assert [entry["job_id"] for entry in exp.ledger.entries("fit")] == [job_id]
+        assert not stage_root.exists()
+    finally:
+        jobs.runner.close()
+
+
+def test_cancelled_governed_fit_discards_staged_model(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(Workspace, "_refresh_artefact", lambda self, model_id: None)
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = "governed-cancelled-publication"
+    staged_model, model_sha256 = _stage_fake_model(ws, job_id, "model-cancelled")
+    params, _ = _completed_job_payload(exp, job_id, "model-cancelled", model_sha256)
+    _insert_terminal_job(jobs, job_id, params, "cancelled")
+    try:
+        jobs.runner._notify_terminal(job_id)
+        final = jobs.get(job_id).view()
+        assert final["status"] == "cancelled"
+        assert final["result"]["error"]["code"] == "FIT_FAILED"
+        assert exp.ledger.entries("fit") == []
+        assert [entry["job_id"] for entry in exp.ledger.entries("fit_failed")] == [job_id]
+        assert ws.list_models() == []
+        assert not staged_model.exists()
+        assert exp.ledger.verify() == []
+    finally:
+        jobs.runner.close()
+
+
+def test_completed_governed_fit_without_artifact_is_not_success(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(Workspace, "_refresh_artefact", lambda self, model_id: None)
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    job_id = "governed-missing-artifact"
+    params, result = _completed_job_payload(exp, job_id, "model-missing", "c" * 64)
+    _insert_terminal_job(jobs, job_id, params, "completed", result)
+    try:
+        jobs.runner._notify_terminal(job_id)
+        final = jobs.get(job_id).view()
+        assert final["status"] == "completed"
+        assert final["result"]["error"]["code"] == "FIT_FAILED"
+        assert exp.ledger.entries("fit") == []
+        assert [entry["job_id"] for entry in exp.ledger.entries("fit_failed")] == [job_id]
+        assert ws.list_models() == []
+    finally:
+        jobs.runner.close()
+
+
+def test_synchronous_governed_fit_publishes_after_ledger_entry(tmp_path: Path, monkeypatch):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+
+    def fake_train(training_workspace, *args, **kwargs):
+        assert training_workspace.models_dir != ws.models_dir
+        model_id = "synchronous-staged-model"
+        model_dir = training_workspace.models_dir / model_id
+        model_dir.mkdir()
+        (model_dir / "model.pkl").write_bytes(b"synchronous model")
+        meta = {
+            "model_id": model_id,
+            "input_columns": ["income"],
+            "metrics": {},
+            "validation": {},
+            "walk_forward": {},
+        }
+        (model_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        return meta
+
+    monkeypatch.setattr(Workspace, "train", fake_train)
+    append = ExperimentLedger.append_terminal_once
+
+    def verify_before_publication(ledger, event, *, job_id, **fields):
+        if event == "fit" and ledger.path == exp.ledger.path:
+            assert ws.list_models() == []
+        return append(ledger, event, job_id=job_id, **fields)
+
+    monkeypatch.setattr(ExperimentLedger, "append_terminal_once", verify_before_publication)
+    result = exp.fit(n_trials=1, drop_columns=LEAKS)
+    assert result["ok"] is True
+    assert [model["model_id"] for model in ws.list_models()] == [result["model_id"]]
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_synchronous_governed_fit_cleans_staging_without_masking_failure(
+    tmp_path: Path, monkeypatch, cleanup_fails: bool
+):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    job_id = "synchronous-training-failure"
+    monkeypatch.setattr(experiment_module.uuid, "uuid4", lambda: SimpleNamespace(hex=job_id))
+    stage_root = governed_fit_staging_dir(ws, job_id)
+
+    def fail_training(*args, **kwargs):
+        assert stage_root.is_dir()
+        raise RuntimeError("sentinel training failure")
+
+    monkeypatch.setattr(Workspace, "train", fail_training)
+    if cleanup_fails:
+
+        def fail_cleanup(path):
+            raise PermissionError("sentinel cleanup failure")
+
+        monkeypatch.setattr(experiment_module.shutil, "rmtree", fail_cleanup)
+
+    with pytest.raises(RuntimeError, match="sentinel training failure"):
+        exp.fit(n_trials=1, drop_columns=LEAKS)
+
+    assert stage_root.exists() is cleanup_fails
+    assert exp.ledger.entries("fit") == []
+    assert [entry["job_id"] for entry in exp.ledger.entries("fit_failed")] == [job_id]
+
+
+def test_synchronous_governed_fit_preserves_staging_after_ledger_append(
+    tmp_path: Path, monkeypatch
+):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(data, "default", workspace=ws)
+    job_id = "synchronous-publication-failure"
+    monkeypatch.setattr(experiment_module.uuid, "uuid4", lambda: SimpleNamespace(hex=job_id))
+
+    def fake_train(training_workspace, *args, **kwargs):
+        model_id = "synchronous-recoverable-model"
+        model_dir = training_workspace.models_dir / model_id
+        model_dir.mkdir()
+        (model_dir / "model.pkl").write_bytes(b"recoverable model")
+        meta = {
+            "model_id": model_id,
+            "input_columns": ["income"],
+            "metrics": {},
+            "validation": {},
+            "walk_forward": {},
+        }
+        (model_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        return meta
+
+    def fail_publication(*args, **kwargs):
+        raise OSError("sentinel publication failure")
+
+    monkeypatch.setattr(Workspace, "train", fake_train)
+    monkeypatch.setattr(experiment_module, "publish_governed_model", fail_publication)
+    stage_root = governed_fit_staging_dir(ws, job_id)
+
+    with pytest.raises(OSError, match="sentinel publication failure"):
+        exp.fit(n_trials=1, drop_columns=LEAKS)
+
+    fit_entries = exp.ledger.entries("fit")
+    assert [entry["job_id"] for entry in fit_entries] == [job_id]
+    staged_model = stage_root / "models" / "synchronous-recoverable-model" / "model.pkl"
+    assert staged_model.is_file()
+    assert ws.list_models() == []
 
 
 def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
@@ -200,6 +773,269 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
             assert unknown["error"]["code"] == "UNKNOWN_EXPERIMENT"
 
     anyio.run(run)
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["queued", "running", "cancelling", "completed", "failed", "cancelled", "interrupted"],
+)
+def test_unseal_refuses_active_or_unfinalized_governed_fits(tmp_path: Path, status: str):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        data,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    server = create_governed_server(ws)
+    job_id = f"governed-pending-{status}"
+    params = {"_governed_fit": {"experiment_id": exp.experiment_id, "fit": 1, "plan": {}}}
+    _insert_terminal_job(server._autoxgb_jobs, job_id, params, status)
+
+    async def run() -> None:
+        async with client_for(server) as client:
+            result = _payload(
+                await client.call_tool(
+                    "unseal_holdout",
+                    {
+                        "experiment_id": exp.experiment_id,
+                        "model_id": "not-evaluated",
+                        "reason": "The unseal must be blocked before evaluation",
+                    },
+                )
+            )
+        assert result["ok"] is False
+        assert result["error"]["code"] == "GOVERNED_FITS_PENDING"
+        assert result["error"]["details"]["jobs"] == [{"job_id": job_id, "status": status}]
+        assert result["error"]["next_actions"]
+
+    try:
+        anyio.run(run)
+        assert exp.holdout.is_sealed
+    finally:
+        server._autoxgb_jobs.runner.close()
+
+
+def test_unseal_ignores_unrelated_and_finalized_jobs_and_returns_current_counts(
+    tmp_path: Path, monkeypatch
+):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        data,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    unrelated = GovernedExperiment.start(
+        data,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    success_id, failure_id = "finalized-fit", "finalized-failure"
+    _append_test_fit(exp, success_id, 1, "finalized-model")
+    exp.ledger.append_terminal_once(
+        "fit_failed",
+        job_id=failure_id,
+        fit=2,
+        params={"n_trials": 1},
+        data={"sha256": "b" * 64, "n_rows": 10, "n_columns": 2, "columns": ["x", "y"]},
+        error="synthetic failure",
+    )
+    _insert_terminal_job(
+        jobs,
+        success_id,
+        {"_governed_fit": {"experiment_id": exp.experiment_id, "fit": 1, "plan": {}}},
+        "completed",
+        {"_governed_finalized": True, "public": {"ok": True}},
+    )
+    _insert_terminal_job(
+        jobs,
+        failure_id,
+        {"_governed_fit": {"experiment_id": exp.experiment_id, "fit": 2, "plan": {}}},
+        "failed",
+        {"_governed_finalized": True, "public": {"ok": False}},
+    )
+    _insert_terminal_job(
+        jobs,
+        "unrelated-governed-fit",
+        {"_governed_fit": {"experiment_id": unrelated.experiment_id, "fit": 1, "plan": {}}},
+        "running",
+    )
+    _insert_terminal_job(
+        jobs, "ordinary-running-job", {"experiment_id": exp.experiment_id}, "running"
+    )
+    monkeypatch.setattr(
+        GovernedExperiment,
+        "_evaluator",
+        lambda self, model_id, *, unsealing=False: lambda frame: {"rows": len(frame)},
+    )
+
+    async def run() -> None:
+        async with client_for(server) as client:
+            result = _payload(
+                await client.call_tool(
+                    "unseal_holdout",
+                    {
+                        "experiment_id": exp.experiment_id,
+                        "model_id": "finalized-model",
+                        "reason": "Selected on completed development results",
+                    },
+                )
+            )
+        assert result["ok"] is True
+        assert result["metrics"]["rows"] == exp.spec["holdout"]["rows"]
+        assert result["ledger"]["fits"] == 1
+        assert result["ledger"]["fit_attempts"] == 2
+
+    try:
+        anyio.run(run)
+        assert exp.report()["counts"]["fits"] == 1
+        assert exp.report()["counts"]["fit_attempts"] == 2
+        assert not exp.holdout.is_sealed
+    finally:
+        jobs.runner.close()
+
+
+def test_fit_acceptance_and_unseal_serialize_and_snapshot_after_unseal(tmp_path: Path, monkeypatch):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        data,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    server = create_governed_server(ws)
+    jobs = server._autoxgb_jobs
+    _append_test_fit(exp, "preexisting-finalist", 1, "race-model")
+    plan = exp.prepare_fit(n_trials=1, n_splits=2, drop_columns=LEAKS)
+    assert plan["after_unseal"] is False
+
+    def reuse_prepared_plan(self, **kwargs):
+        assert self.experiment_id == exp.experiment_id
+        return dict(plan)
+
+    monkeypatch.setattr(GovernedExperiment, "prepare_fit", reuse_prepared_plan)
+
+    monkeypatch.setattr(jobs.runner, "_dispatch", lambda: None)
+    evaluation_started, release_unseal = threading.Event(), threading.Event()
+    unseal_done, submission_done = threading.Event(), threading.Event()
+    lock_attempted = threading.Event()
+    outcomes: dict[str, Any] = {}
+    unseal_thread = None
+    submit_thread = None
+
+    def blocked_evaluator(self, model_id, *, unsealing=False):
+        def evaluate(frame):
+            evaluation_started.set()
+            if not release_unseal.wait(60):
+                raise TimeoutError("Test did not release unseal evaluation")
+            return {"rows": len(frame)}
+
+        return evaluate
+
+    monkeypatch.setattr(GovernedExperiment, "_evaluator", blocked_evaluator)
+
+    def unseal():
+        try:
+            outcomes["unseal"] = exp.unseal("race-model", "Selected on development results")
+        except BaseException as exc:
+            outcomes["unseal_error"] = exc
+        finally:
+            unseal_done.set()
+
+    try:
+        unseal_thread = threading.Thread(target=unseal)
+        unseal_thread.start()
+        assert evaluation_started.wait(30)
+
+        real_lock_factory = governance_mcp.governed_fit_unseal_lock
+
+        def observe_lock(workspace, experiment_id):
+            lock = real_lock_factory(workspace, experiment_id)
+
+            class ObservedLock:
+                def __enter__(self):
+                    lock_attempted.set()
+                    lock.acquire()
+                    return lock
+
+                def __exit__(self, exc_type, exc_value, traceback):
+                    lock.release()
+
+            return ObservedLock()
+
+        monkeypatch.setattr(governance_mcp, "governed_fit_unseal_lock", observe_lock)
+
+        def accept_fit():
+            try:
+
+                async def call_fit():
+                    from mcp.client.client import Client
+
+                    async with Client(server) as client:
+                        outcomes["accepted"] = _payload(
+                            await client.call_tool(
+                                "fit",
+                                {
+                                    "experiment_id": exp.experiment_id,
+                                    "n_trials": 1,
+                                    "n_splits": 2,
+                                    "drop_columns": LEAKS,
+                                },
+                            )
+                        )
+
+                anyio.run(call_fit)
+            except BaseException as exc:
+                outcomes["submit_error"] = exc
+            finally:
+                submission_done.set()
+
+        submit_thread = threading.Thread(target=accept_fit)
+        submit_thread.start()
+        assert lock_attempted.wait(30)
+        assert not submission_done.wait(0.5)
+
+        release_unseal.set()
+        assert unseal_done.wait(30)
+        assert submission_done.wait(30)
+        unseal_thread.join()
+        submit_thread.join()
+        assert "unseal_error" not in outcomes
+        assert "submit_error" not in outcomes
+        assert outcomes["unseal"]["ok"] is True
+        accepted = outcomes["accepted"]
+        assert accepted["job_id"]
+        assert accepted["status"] == "queued"
+        with sqlite3.connect(ws.root / "jobs.db") as db:
+            params = json.loads(
+                db.execute(
+                    "SELECT params FROM training_jobs WHERE job_id=?",
+                    (accepted["job_id"],),
+                ).fetchone()[0]
+            )
+        assert params["_governed_fit"]["plan"]["after_unseal"] is True
+        assert jobs.runner.cancel(accepted["job_id"]) == "cancelled"
+    finally:
+        release_unseal.set()
+        if unseal_thread is not None:
+            unseal_thread.join(30)
+        if submit_thread is not None:
+            submit_thread.join(30)
+        jobs.runner.close()
 
 
 def test_fit_returns_job_id_while_queued_and_cancellation_is_counted(tmp_path: Path, monkeypatch):
@@ -338,6 +1174,7 @@ def test_cancellation_completion_race_has_one_terminal_event(tmp_path: Path, mon
     server = create_governed_server(ws)
     jobs = server._autoxgb_jobs
     job_id = "governed-completion-cancel-race"
+    _, model_sha256 = _stage_fake_model(ws, job_id, "model-race")
     plan = {
         "experiment_id": exp.experiment_id,
         "params": {"n_trials": 1},
@@ -348,7 +1185,7 @@ def test_cancellation_completion_race_has_one_terminal_event(tmp_path: Path, mon
     fields = {
         "fit": None,
         "model_id": "model-race",
-        "model_sha256": "f" * 64,
+        "model_sha256": model_sha256,
         "params": plan["params"],
         "data": plan["data"],
         "features": ["x"],
@@ -538,10 +1375,11 @@ def test_completed_job_reconciles_exactly_once_after_restart(
     ws = Workspace(tmp_path / "ws")
     exp = GovernedExperiment.start(data, "default", workspace=ws)
     job_id = "governed-crash-window"
+    _, model_sha256 = _stage_fake_model(ws, job_id, "model-crash-window")
     fields = {
         "fit": 1,
         "model_id": "model-crash-window",
-        "model_sha256": "a" * 64,
+        "model_sha256": model_sha256,
         "params": {"n_trials": 1},
         "data": {"sha256": "b" * 64, "n_rows": 10, "n_columns": 2, "columns": ["x", "y"]},
         "features": ["x"],
@@ -581,6 +1419,7 @@ def test_completed_job_reconciles_exactly_once_after_restart(
     }
     first = create_governed_server(ws)
     first._autoxgb_jobs.runner.close()
+    assert ws.list_models() == []
     with sqlite3.connect(ws.root / "jobs.db") as db:
         db.execute("""CREATE TABLE governed_fit_attempts(
                    job_id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, fit INTEGER NOT NULL,
@@ -615,6 +1454,7 @@ def test_interrupted_fit_is_finalized_once_on_restart(tmp_path: Path):
     ws = Workspace(tmp_path / "ws")
     exp = GovernedExperiment.start(data, "default", workspace=ws)
     job_id = "governed-interrupted"
+    staged_model, _ = _stage_fake_model(ws, job_id, "model-interrupted")
     plan = {
         "experiment_id": exp.experiment_id,
         "params": {"n_trials": 1},
@@ -646,6 +1486,8 @@ def test_interrupted_fit_is_finalized_once_on_restart(tmp_path: Path):
         assert len(exp.ledger.entries("fit_failed")) == 1
         assert exp.ledger.entries("fit_failed")[0]["job_id"] == job_id
         assert exp.ledger.verify() == []
+        assert ws.list_models() == []
+        assert not staged_model.exists()
     finally:
         restarted._autoxgb_jobs.runner.close()
 

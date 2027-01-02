@@ -49,20 +49,36 @@ review `check_leakage`, then call `fit`. A successful validation returns a
 `job_id` immediately. Poll `get_job(job_id)` for progress and the final result;
 use `cancel_job(job_id)` to request cancellation between trials. Select a
 candidate using completed development metrics before calling `unseal_holdout`;
-the holdout cannot be unsealed twice. The standalone
+`unseal_holdout` returns `GOVERNED_FITS_PENDING` while this experiment has a
+queued/running fit or a terminal fit whose ledger finalization is still pending.
+Wait for those jobs to finalize and retry; it does not wait for workers. Ordinary
+jobs and fits for other experiments do not block unsealing. The standalone
 `python -m autoxgb.governance.mcp` server exposes the same job status and
 cancellation tools.
+
+Each queued fit snapshots `after_unseal` at the serialized acceptance point,
+not when its worker starts or finishes. If unsealing wins the transaction first,
+the later accepted fit records `after_unseal: true`; if fit acceptance wins,
+unsealing is refused until that job is terminal and finalized. Thus, when unseal
+succeeds, all earlier governed fit outcomes are already reflected in the ledger
+counts returned by the tool.
 
 Refusals are structured tool results with `ok: false` and an `error` object;
 branch on `error.code` rather than parsing messages. Examples include
 `DATA_NOT_FOUND` (missing or disallowed dataset), `HOLDOUT_REQUIRED`,
 `LEAKAGE_DETECTED`, `FIT_FAILED`, `HOLDOUT_SEALED`,
-`HOLDOUT_ALREADY_UNSEALED` and `UNKNOWN_EXPERIMENT`. Validation and leakage
-refusals occur before a job is accepted. A failed, cancelled or interrupted job
-has a structured `FIT_FAILED` result in `get_job` and exactly one corresponding
+`FIT_FINALIZATION_FAILED`, `GOVERNED_FITS_PENDING`, `HOLDOUT_ALREADY_UNSEALED`
+and `UNKNOWN_EXPERIMENT`.
+Validation and leakage refusals occur before a job is accepted. A failed,
+cancelled or interrupted job has a structured `FIT_FAILED` result in `get_job`
+and exactly one corresponding
 `fit_failed` ledger entry; successful jobs expose their fit result there.
 Interrupted jobs are not replayed after restart. Their terminal ledger event is
 reconciled from the persisted job record when the workspace is reopened.
+Transient finalization errors keep the governed result hidden and are retried on
+later job reads or after restart. `FIT_FINALIZATION_FAILED` is a persisted error
+when the ledger and artifact cannot be reconciled; it is never a successful
+public fit result.
 
 With HTTP bearer tokens, `list_governed_experiments`, `experiment_report`,
 `get_job`, and `list_jobs` require `read`; fit submission, `cancel_job`, and the

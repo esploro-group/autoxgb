@@ -328,6 +328,60 @@ def test_list_jobs_reconciles_terminal_race_before_exposing_model(tmp_path, capl
         runner.close()
 
 
+def test_finalized_governed_callback_is_skipped_across_restart(tmp_path):
+    path = tmp_path / "jobs.db"
+    job_id = "persisted-governed-finalization"
+    governed_calls = []
+    ordinary_calls = []
+
+    def governed_callback(row):
+        governed_calls.append(row["job_id"])
+
+    def ordinary_callback(row):
+        ordinary_calls.append(row["job_id"])
+
+    runner = JobRunner(path, logging.getLogger(__name__))
+    try:
+        runner.add_terminal_callback(governed_callback, skip_finalized_governed=True)
+        runner.add_terminal_callback(ordinary_callback)
+        with sqlite3.connect(path) as db:
+            db.execute(
+                """INSERT INTO training_jobs(job_id,params,status,created_at,result)
+                   VALUES (?,?,'completed','now',?)""",
+                (
+                    job_id,
+                    json.dumps({"_governed_fit": {"experiment_id": "exp"}}),
+                    json.dumps(
+                        {
+                            "_governed_finalized": True,
+                            "public": {
+                                "ok": False,
+                                "error": {"code": "FIT_FINALIZATION_FAILED"},
+                            },
+                        }
+                    ),
+                ),
+            )
+        assert runner.records(job_id)[0]["result"]["_governed_finalized"] is True
+        runner.records()
+        assert governed_calls == []
+        assert ordinary_calls == [job_id, job_id]
+    finally:
+        runner.close()
+
+    restarted = JobRunner(path, logging.getLogger(__name__))
+    try:
+        restarted.add_terminal_callback(governed_callback, skip_finalized_governed=True)
+        restarted.add_terminal_callback(ordinary_callback)
+        restarted.records(job_id)
+        restarted.records()
+    finally:
+        restarted.close()
+
+    assert governed_calls == []
+    assert ordinary_calls == [job_id] * 5
+
+
 def test_governed_workflow_on_main_server(tmp_path, credit_csv):
     allowed = tmp_path / "allowed"
     allowed.mkdir()

@@ -149,7 +149,7 @@ class JobRunner:
         self._processes: dict[str, BaseProcess] = {}
         self._watchers: dict[str, Thread] = {}
         self._locks: dict[str, FileLock] = {}
-        self._terminal_callbacks: list[Callable[[dict[str, Any]], None]] = []
+        self._terminal_callbacks: list[tuple[Callable[[dict[str, Any]], None], bool]] = []
         self._closed = False
         with _db(path) as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -157,9 +157,14 @@ class JobRunner:
             self._prune_terminal_locks(db)
         self.recover()
 
-    def add_terminal_callback(self, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Register a durable terminal-state reconciler and reconcile existing jobs."""
-        self._terminal_callbacks.append(callback)
+    def add_terminal_callback(
+        self,
+        callback: Callable[[dict[str, Any]], None],
+        *,
+        skip_finalized_governed: bool = False,
+    ) -> None:
+        """Register a terminal reconciler; optionally skip persisted governed finalizations."""
+        self._terminal_callbacks.append((callback, skip_finalized_governed))
         self._reconcile_terminal_jobs()
 
     def _notify_terminal(self, job_id: str) -> bool:
@@ -178,8 +183,16 @@ class JobRunner:
         for field in ("params", "progress", "result"):
             if item[field] is not None:
                 item[field] = json.loads(item[field])
+        governed_finalized = (
+            isinstance(item["params"], dict)
+            and "_governed_fit" in item["params"]
+            and isinstance(item["result"], dict)
+            and item["result"].get("_governed_finalized") is True
+        )
         succeeded = True
-        for callback in self._terminal_callbacks:
+        for callback, skip_finalized_governed in self._terminal_callbacks:
+            if skip_finalized_governed and governed_finalized:
+                continue
             try:
                 callback(item)
             except Exception:

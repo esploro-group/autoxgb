@@ -115,6 +115,7 @@ _ENTRIES = [
     _entry(
         "trial",
         {
+            "job_id": _STRING,
             "fit": _POSITION,
             "trial": _POSITION,
             "n_trials": _POSITION,
@@ -125,12 +126,23 @@ _ENTRIES = [
             "state": {"enum": ["complete", "pruned", "fail"]},
             "params": {"type": "object"},
         },
-        optional=("value", "state", "params"),
+        optional=("job_id", "value", "state", "params"),
     ),
-    _entry("fit_failed", {"fit": _POSITION, "params": _PARAMS, "data": _DATA, "error": _STRING}),
+    _entry(
+        "fit_failed",
+        {
+            "job_id": _STRING,
+            "fit": _POSITION,
+            "params": _PARAMS,
+            "data": _DATA,
+            "error": _STRING,
+        },
+        optional=("job_id",),
+    ),
     _entry(
         "fit",
         {
+            "job_id": _STRING,
             "fit": _POSITION,
             "model_id": _STRING,
             "model_sha256": _DIGEST,
@@ -152,7 +164,7 @@ _ENTRIES = [
             ),
             "after_unseal": _BOOL,
         },
-        optional=("model_sha256",),
+        optional=("job_id", "model_sha256"),
     ),
     _entry(
         "holdout_unsealed",

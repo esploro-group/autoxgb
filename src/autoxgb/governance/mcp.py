@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 import uuid
 from collections.abc import Callable
@@ -33,7 +34,11 @@ from autoxgb import __version__
 from autoxgb.governance.errors import GovernanceError
 from autoxgb.governance.experiment import (
     GovernedExperiment,
+    governed_model_artifact_matches,
+    governed_fit_staging_dir,
+    governed_fit_unseal_lock,
     list_experiments,
+    publish_governed_model,
     reserve_governed_fit_number,
 )
 from autoxgb.workspace import Workspace, WorkspaceError
@@ -58,60 +63,269 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldH
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 
 
+class _PermanentGovernedFinalizationError(Exception):
+    """Persist an error result when a governed fit can no longer be reconciled."""
+
+
 def _run_governed_fit(root: Path, allowed_dirs: list[Path], plan: dict[str, Any], job: Any) -> None:
     workspace = Workspace(root, allowed_dirs=list(allowed_dirs))
     exp = GovernedExperiment(plan["experiment_id"], workspace)
     exp.execute_prepared_fit(plan, plan["fit"], job=job, job_id=job.job_id)
 
 
+def _reserve_governed_fit_for_acceptance(
+    db: sqlite3.Connection,
+    experiment: GovernedExperiment,
+    job_id: str,
+    plan: dict[str, Any],
+) -> int:
+    fit_no = reserve_governed_fit_number(db, experiment.experiment_id, job_id, experiment.ledger)
+    plan["fit"] = fit_no
+    plan["after_unseal"] = experiment.holdout is not None and not experiment.holdout.is_sealed
+    return fit_no
+
+
+def _governed_finalization_failure(fit_no: int | None, status: str, message: str) -> dict[str, Any]:
+    return GovernanceError(
+        f"Governed fit could not be finalized safely: {message}",
+        code="FIT_FINALIZATION_FAILED",
+        details={"fit": fit_no, "job_status": status},
+        next_actions=[
+            "Inspect the experiment ledger and model artifact; do not treat this job as a "
+            "successful fit."
+        ],
+    ).to_dict()
+
+
 def _finalize_governed_job(workspace: Workspace, row: dict[str, Any]) -> None:
-    params = row["params"]
-    attempt = params.get("_governed_fit")
-    if not attempt:
-        return
-    result = row["result"]
-    if result and result.get("_governed_finalized"):
-        return
-
-    exp = GovernedExperiment(attempt["experiment_id"], workspace)
-    plan = attempt["plan"]
-    fit_no = attempt["fit"]
     job_id = row["job_id"]
-    status = row["status"]
-    if status == "completed":
-        payload = (result or {}).get("_governed_fit")
-        if payload is None:
-            raise RuntimeError(f"Completed governed job {job_id} has no fit finalization payload")
-        entry_fields = dict(payload)
-        entry_fields.pop("job_id", None)
-        entry = exp.ledger.append_terminal_once("fit", job_id=job_id, **entry_fields)
-        workspace.invalidate_experiment_index(exp.experiment_id)
-        workspace._refresh_artefact(entry["model_id"])
-        public = dict(result["_public_result"])
-        public["ledger"] = exp._counts()
-    else:
-        error = row["error"] or {
-            "cancelled": "Fit cancelled",
-            "interrupted": "Fit interrupted because its server stopped",
-        }.get(status, f"Fit {status}")
-        exp.ledger.append_terminal_once(
-            "fit_failed",
-            job_id=job_id,
-            fit=fit_no,
-            params=plan["params"],
-            data=plan["data"],
-            error=error,
-        )
-        public = GovernanceError(
-            error,
-            code="FIT_FAILED",
-            details={"fit": fit_no, "job_status": status},
-            next_actions=["This attempt was counted. Check experiment_report before retrying."],
-        ).to_dict()
-
-    finalized = json.dumps({"_governed_finalized": True, "public": public})
+    if "_governed_fit" not in row["params"]:
+        return
+    staging_root = governed_fit_staging_dir(workspace, job_id)
     with sqlite3.connect(workspace.root / "jobs.db") as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        stored = db.execute(
+            "SELECT status,params,result,error FROM training_jobs WHERE job_id=?", (job_id,)
+        ).fetchone()
+        if stored is None:
+            raise RuntimeError(f"Governed fit job {job_id} disappeared before finalization")
+
+        status = stored["status"]
+        params = json.loads(stored["params"])
+        attempt = params.get("_governed_fit")
+        try:
+            result = json.loads(stored["result"]) if stored["result"] else None
+        except json.JSONDecodeError:
+            result = None
+        if not isinstance(result, dict):
+            result = None
+        if result and result.get("_governed_finalized") is True:
+            return
+        if (
+            not isinstance(attempt, dict)
+            or not attempt
+            or not isinstance(attempt.get("experiment_id"), str)
+        ):
+            public = _governed_finalization_failure(
+                None, status, "the persisted governed fit attempt is missing or invalid"
+            )
+        else:
+            exp = GovernedExperiment(attempt["experiment_id"], workspace)
+            plan = attempt.get("plan")
+            fit_no = attempt.get("fit")
+            terminal = [
+                entry
+                for entry in exp.ledger.entries()
+                if entry.get("job_id") == job_id and entry.get("event") in {"fit", "fit_failed"}
+            ]
+            if len(terminal) > 1:
+                public = _governed_finalization_failure(
+                    fit_no, status, "multiple terminal ledger entries exist for this job"
+                )
+            elif (
+                not isinstance(plan, dict)
+                or not isinstance(fit_no, int)
+                or isinstance(fit_no, bool)
+            ):
+                public = _governed_finalization_failure(
+                    fit_no if isinstance(fit_no, int) else None,
+                    status,
+                    "the persisted fit plan or fit number is invalid",
+                )
+            else:
+                existing = terminal[0] if terminal else None
+                try:
+                    if status == "completed":
+                        payload = result.get("_governed_fit") if result else None
+                        if not isinstance(payload, dict):
+                            raise _PermanentGovernedFinalizationError(
+                                "the completed job has no valid fit finalization payload"
+                            )
+                        entry_fields = dict(payload)
+                        payload_job_id = entry_fields.pop("job_id", job_id)
+                        if payload_job_id != job_id:
+                            raise _PermanentGovernedFinalizationError(
+                                "the fit payload job_id does not match the queue job"
+                            )
+                        model_id = entry_fields.get("model_id")
+                        model_sha256 = entry_fields.get("model_sha256")
+                        if (
+                            not isinstance(model_id, str)
+                            or not model_id
+                            or Path(model_id).name != model_id
+                            or "/" in model_id
+                            or "\\" in model_id
+                            or not isinstance(model_sha256, str)
+                            or len(model_sha256) != 64
+                        ):
+                            raise _PermanentGovernedFinalizationError(
+                                "the fit payload has an invalid model id or artifact hash"
+                            )
+                        staged_model = staging_root / "models" / model_id
+                        destination = workspace.models_dir / model_id
+                        destination_matches = governed_model_artifact_matches(
+                            destination, model_id, model_sha256
+                        )
+                        staged_matches = governed_model_artifact_matches(
+                            staged_model, model_id, model_sha256
+                        )
+
+                        if existing and existing["event"] == "fit_failed":
+                            public = _governed_fit_failure(
+                                exp,
+                                job_id,
+                                fit_no,
+                                plan,
+                                status,
+                                existing["error"],
+                                existing=existing,
+                            )
+                        elif existing and existing["event"] == "fit":
+                            if (
+                                existing.get("model_id") != model_id
+                                or existing.get("model_sha256") != model_sha256
+                            ):
+                                raise _PermanentGovernedFinalizationError(
+                                    "the fit ledger entry does not match the persisted result"
+                                )
+                            if not destination_matches and not (
+                                not destination.exists() and staged_matches
+                            ):
+                                raise _PermanentGovernedFinalizationError(
+                                    "no matching published or staged model artifact exists"
+                                )
+                            entry = existing
+                            published_model = publish_governed_model(
+                                workspace, model_id, staged_model, model_sha256
+                            )
+                            if not governed_model_artifact_matches(
+                                published_model, model_id, model_sha256
+                            ):
+                                raise _PermanentGovernedFinalizationError(
+                                    "the published model artifact is missing or invalid"
+                                )
+                            workspace.invalidate_experiment_index(exp.experiment_id)
+                            workspace._refresh_artefact(model_id)
+                            public = dict(
+                                (result or {}).get("_public_result")
+                                or exp._fit_result(plan, fit_no, entry)
+                            )
+                            public["ledger"] = exp._counts()
+                        elif destination_matches or (not destination.exists() and staged_matches):
+                            entry = exp.ledger.append_terminal_once(
+                                "fit", job_id=job_id, **entry_fields
+                            )
+                            existing = entry
+                            if (
+                                entry.get("model_id") != model_id
+                                or entry.get("model_sha256") != model_sha256
+                            ):
+                                raise _PermanentGovernedFinalizationError(
+                                    "the durable fit ledger entry does not match the result"
+                                )
+                            published_model = publish_governed_model(
+                                workspace, model_id, staged_model, model_sha256
+                            )
+                            if not governed_model_artifact_matches(
+                                published_model, model_id, model_sha256
+                            ):
+                                raise _PermanentGovernedFinalizationError(
+                                    "the published model artifact is missing or invalid"
+                                )
+                            workspace.invalidate_experiment_index(exp.experiment_id)
+                            workspace._refresh_artefact(model_id)
+                            public = dict(
+                                (result or {}).get("_public_result")
+                                or exp._fit_result(plan, fit_no, entry)
+                            )
+                            public["ledger"] = exp._counts()
+                        else:
+                            public = _governed_fit_failure(
+                                exp,
+                                job_id,
+                                fit_no,
+                                plan,
+                                status,
+                                "Completed governed fit has no matching staged model artifact",
+                                existing=existing,
+                            )
+                    elif existing and existing["event"] == "fit":
+                        raise _PermanentGovernedFinalizationError(
+                            f"the job is {status} but already has a successful fit ledger entry"
+                        )
+                    else:
+                        error = stored["error"] or {
+                            "cancelled": "Fit cancelled",
+                            "interrupted": "Fit interrupted because its server stopped",
+                        }.get(status, f"Fit {status}")
+                        public = _governed_fit_failure(
+                            exp, job_id, fit_no, plan, status, error, existing=existing
+                        )
+                except _PermanentGovernedFinalizationError as exc:
+                    if existing and existing["event"] == "fit":
+                        public = _governed_finalization_failure(fit_no, status, str(exc))
+                    else:
+                        public = _governed_fit_failure(
+                            exp, job_id, fit_no, plan, status, str(exc), existing=existing
+                        )
+
+        public_error = public.get("error") if isinstance(public, dict) else None
+        preserve_staging = (
+            isinstance(public_error, dict) and public_error.get("code") == "FIT_FINALIZATION_FAILED"
+        )
+        if staging_root.exists() and not preserve_staging:
+            shutil.rmtree(staging_root)
+        finalized = json.dumps({"_governed_finalized": True, "public": public})
         db.execute("UPDATE training_jobs SET result=? WHERE job_id=?", (finalized, job_id))
+
+
+def _governed_fit_failure(
+    experiment: GovernedExperiment,
+    job_id: str,
+    fit_no: int,
+    plan: dict[str, Any],
+    status: str,
+    error: str,
+    *,
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    entry = existing or experiment.ledger.append_terminal_once(
+        "fit_failed",
+        job_id=job_id,
+        fit=fit_no,
+        params=plan["params"],
+        data=plan["data"],
+        error=error,
+    )
+    if entry["event"] != "fit_failed":
+        raise RuntimeError(f"Governed fit job {job_id} already has a successful fit entry")
+    return GovernanceError(
+        entry["error"],
+        code="FIT_FAILED",
+        details={"fit": fit_no, "job_status": status},
+        next_actions=["This attempt was counted. Check experiment_report before retrying."],
+    ).to_dict()
 
 
 class _ExperimentSummary(BaseModel, extra="allow"):
@@ -153,7 +367,9 @@ def register_governance_tools(
 ) -> None:
     """Register governed experiment tools on an existing MCP server."""
     ws = workspace
-    jobs.runner.add_terminal_callback(partial(_finalize_governed_job, ws))
+    jobs.runner.add_terminal_callback(
+        partial(_finalize_governed_job, ws), skip_finalized_governed=True
+    )
 
     def experiment(experiment_id: str) -> GovernedExperiment:
         return GovernedExperiment(experiment_id, ws)
@@ -248,11 +464,13 @@ def register_governance_tools(
         """Validate and enqueue a fit on development rows only; never trains on the sealed holdout.
 
         Returns a job_id promptly after validation. Poll get_job for progress and the final
-        result; cancel_job requests cancellation between trials. Leakage errors are returned
-        before a job is accepted. Failed, cancelled, or interrupted jobs record one fit_failed
-        entry. Strict entity overlap cannot be acknowledged or resolved by dropping the ID
-        column. For binary classification, evaluation_only_columns stay out of training.
-        Holdout group metrics appear only after the out-of-time unseal."""
+        result; cancel_job requests cancellation between trials. The after_unseal flag is
+        snapshotted atomically when the job is accepted. Unsealing is refused while this
+        experiment has active or unfinalized fit jobs. Leakage errors are returned before a
+        job is accepted. Failed, cancelled, or interrupted jobs record one fit_failed entry.
+        Strict entity overlap cannot be acknowledged or resolved by dropping the ID column.
+        For binary classification, evaluation_only_columns stay out of training. Holdout
+        group metrics appear only after the out-of-time unseal."""
         kwargs: dict[str, Any] = {"n_splits": n_splits, "gap": gap}
         for key, value in {
             "metric": metric,
@@ -285,16 +503,16 @@ def register_governance_tools(
         }
 
         def reserve(db: sqlite3.Connection, key: str) -> None:
-            fit_no = reserve_governed_fit_number(db, experiment_id, key, exp.ledger)
+            fit_no = _reserve_governed_fit_for_acceptance(db, exp, key, plan)
             attempt["fit"] = fit_no
-            plan["fit"] = fit_no
 
-        jobs.runner.submit(
-            partial(_run_governed_fit, ws.root, ws.allowed_dirs, plan),
-            job_params,
-            prepare_job=reserve,
-            job_id=job_id,
-        )
+        with governed_fit_unseal_lock(ws, experiment_id):
+            jobs.runner.submit(
+                partial(_run_governed_fit, ws.root, ws.allowed_dirs, plan),
+                job_params,
+                prepare_job=reserve,
+                job_id=job_id,
+            )
         return jobs.get(job_id).view()
 
     @mcp.tool(annotations=READ_ONLY)
@@ -312,8 +530,10 @@ def register_governance_tools(
     @_structured
     def unseal_holdout(experiment_id: str, model_id: str, reason: str) -> dict[str, Any]:
         """Unseal the out-of-time holdout ONCE for the chosen model and return its OOT
-        metrics. Irreversible: a second call returns HOLDOUT_ALREADY_UNSEALED. Choose the
-        model on development metrics first and give the reason for choosing it."""
+        metrics. Refused with GOVERNED_FITS_PENDING while this experiment has an active
+        fit or a terminal fit awaiting ledger finalization. Irreversible: a second call
+        returns HOLDOUT_ALREADY_UNSEALED. Choose the model on development metrics first
+        and give the reason for choosing it."""
         return experiment(experiment_id).unseal(model_id, reason)
 
     @mcp.tool(annotations=WRITES)
@@ -338,7 +558,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
     from autoxgb.mcp_server import JobManager, register_job_tools
 
     jobs = JobManager(ws, max_workers=int(os.environ.get("AUTOXGB_MCP_WORKERS", "1")))
-    mcp = MCPServer("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
+    mcp: Any = MCPServer("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
     mcp._autoxgb_jobs = jobs
     register_job_tools(mcp, jobs)
     register_governance_tools(mcp, ws, jobs)
