@@ -160,3 +160,133 @@ def test_lost_metrics_reader_is_an_interruption(tmp_path):
     assert row["status"] == "interrupted"
     assert row["progress"]["trial"] == 1
     runner.close()
+
+
+def test_terminal_callback_failure_does_not_abort_dispatch_or_retry(tmp_path, monkeypatch, caplog):
+    runner = JobRunner(tmp_path / "jobs.db", logging.getLogger(__name__))
+    dispatch = runner._dispatch
+    monkeypatch.setattr(runner, "_dispatch", lambda: None)
+    governed = runner.submit(_complete, {"_governed_fit": {}})
+    ordinary = runner.submit(_complete, {})
+    callback_attempts = 0
+    notified = []
+
+    def fail_once(row):
+        nonlocal callback_attempts
+        if row["job_id"] == governed:
+            callback_attempts += 1
+            if callback_attempts == 1:
+                raise RuntimeError("ledger temporarily unavailable")
+        notified.append(row["job_id"])
+
+    runner.add_terminal_callback(fail_once)
+
+    class End:
+        def close(self):
+            pass
+
+    class FakeProcess:
+        def __init__(self, owner, args):
+            self.owner = owner
+            self.path, self.job_id = args[:2]
+            self.exitcode = 0
+
+        def start(self):
+            self.owner.start_attempts += 1
+            if self.job_id == governed:
+                raise OSError("simulated spawn failure")
+            self.owner.started.append(self.job_id)
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute(
+                    "UPDATE training_jobs SET status='completed',finished_at='now' WHERE job_id=?",
+                    (self.job_id,),
+                )
+
+        def is_alive(self):
+            return False
+
+        def terminate(self):
+            pass
+
+    class FailingContext:
+        start_attempts = 0
+        started = []
+
+        def Pipe(self, duplex):
+            return End(), End()
+
+        def Process(self, args, **kwargs):
+            return FakeProcess(self, args)
+
+    class FakeThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self, timeout):
+            pass
+
+    context = FailingContext()
+    monkeypatch.setattr("autoxgb._jobs.mp.get_context", lambda _method: context)
+    monkeypatch.setattr("autoxgb._jobs.Thread", FakeThread)
+    monkeypatch.setattr(runner, "_dispatch", dispatch)
+
+    try:
+        with caplog.at_level(logging.ERROR):
+            runner._dispatch()
+
+        with closing(sqlite3.connect(runner.path)) as db:
+            statuses = dict(db.execute("SELECT job_id,status FROM training_jobs"))
+        assert statuses == {governed: "failed", ordinary: "completed"}
+        assert context.start_attempts == 2
+        assert context.started == [ordinary]
+        assert not runner._queued
+        assert ordinary not in notified
+        assert callback_attempts == 1
+        assert "Terminal callback failed" in caplog.text
+
+        assert runner._notify_terminal(governed)
+        assert callback_attempts == 2
+    finally:
+        if ordinary in runner._locks:
+            runner._release(ordinary)
+        runner.close()
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected_status"),
+    [("cancel", "cancelled"), ("close", "interrupted")],
+)
+def test_terminal_callback_failure_does_not_skip_cancel_or_shutdown_cleanup(
+    tmp_path, monkeypatch, caplog, operation, expected_status
+):
+    runner = JobRunner(tmp_path / "jobs.db", logging.getLogger(__name__))
+    monkeypatch.setattr(runner, "_dispatch", lambda: None)
+    job_id = runner.submit(_complete, {"_governed_fit": {}})
+    calls = []
+
+    def fail(row):
+        calls.append(row["job_id"])
+        raise RuntimeError("ledger temporarily unavailable")
+
+    runner.add_terminal_callback(fail)
+    try:
+        with caplog.at_level(logging.ERROR):
+            if operation == "cancel":
+                assert runner.cancel(job_id) == expected_status
+            else:
+                runner.close()
+
+        with closing(sqlite3.connect(runner.path)) as db:
+            status = db.execute(
+                "SELECT status FROM training_jobs WHERE job_id=?", (job_id,)
+            ).fetchone()[0]
+        assert status == expected_status
+        assert calls == [job_id]
+        assert not runner._locks
+        assert "Terminal callback failed" in caplog.text
+    finally:
+        if not runner._closed:
+            runner.close()

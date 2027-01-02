@@ -10,16 +10,20 @@ here are visible to ``list_models``, ``explain_model`` and ``predict`` there.
 
 Refusals come back as ordinary results with ``ok: false`` and an ``error`` object
 (``code``, ``message``, ``details``, ``next_actions``), so an agent can branch on the
-code. ``fit`` runs synchronously; keep ``n_trials`` small or use the main server's
-job queue for long searches.
+code. ``fit`` returns a persistent ``job_id`` after validation; poll ``get_job`` for
+progress and the final result, or call ``cancel_job`` to stop between trials.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import sqlite3
+import uuid
 from collections.abc import Callable
-from functools import wraps
+from functools import partial, wraps
+from pathlib import Path
 from typing import Any, Literal
 
 from mcp.types import ToolAnnotations
@@ -27,7 +31,11 @@ from pydantic import BaseModel, Field, StrictInt
 
 from autoxgb import __version__
 from autoxgb.governance.errors import GovernanceError
-from autoxgb.governance.experiment import GovernedExperiment, list_experiments
+from autoxgb.governance.experiment import (
+    GovernedExperiment,
+    list_experiments,
+    reserve_governed_fit_number,
+)
 from autoxgb.workspace import Workspace, WorkspaceError
 
 try:  # mcp >= 2.0 renamed FastMCP to MCPServer
@@ -43,8 +51,9 @@ INSTRUCTIONS = """\
 Governed model building with AutoXGBoost. Every fit and hyperparameter trial is counted
 in an experiment ledger, and the out-of-time holdout stays sealed until you unseal it once.
 Flow: start_experiment (declare target, time_column and holdout_start) -> check_leakage ->
-fit (repeat; compare on development metrics only) -> unseal_holdout once for the final
-candidate -> model_card. When a result has ok=false, read error.code and
+fit (returns a job_id; poll get_job and use cancel_job if needed) -> compare completed
+development metrics -> unseal_holdout once for the final candidate -> model_card. When a
+result has ok=false, read error.code and
 error.next_actions: LEAKAGE_DETECTED describes blocking findings; strict entity overlap
 requires an entity-disjoint holdout, not dropping or acknowledging the ID column.
 HOLDOUT_SEALED means compare on development metrics; HOLDOUT_ALREADY_UNSEALED means the
@@ -54,6 +63,62 @@ estimates; do not present them as credit decisions or advice.
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+
+def _run_governed_fit(root: Path, allowed_dirs: list[Path], plan: dict[str, Any], job: Any) -> None:
+    workspace = Workspace(root, allowed_dirs=list(allowed_dirs))
+    exp = GovernedExperiment(plan["experiment_id"], workspace)
+    exp.execute_prepared_fit(plan, plan["fit"], job=job, job_id=job.job_id)
+
+
+def _finalize_governed_job(workspace: Workspace, row: dict[str, Any]) -> None:
+    params = row["params"]
+    attempt = params.get("_governed_fit")
+    if not attempt:
+        return
+    result = row["result"]
+    if result and result.get("_governed_finalized"):
+        return
+
+    exp = GovernedExperiment(attempt["experiment_id"], workspace)
+    plan = attempt["plan"]
+    fit_no = attempt["fit"]
+    job_id = row["job_id"]
+    status = row["status"]
+    if status == "completed":
+        payload = (result or {}).get("_governed_fit")
+        if payload is None:
+            raise RuntimeError(f"Completed governed job {job_id} has no fit finalization payload")
+        entry_fields = dict(payload)
+        entry_fields.pop("job_id", None)
+        entry = exp.ledger.append_terminal_once("fit", job_id=job_id, **entry_fields)
+        workspace.invalidate_experiment_index(exp.experiment_id)
+        workspace._refresh_artefact(entry["model_id"])
+        public = dict(result["_public_result"])
+        public["ledger"] = exp._counts()
+    else:
+        error = row["error"] or {
+            "cancelled": "Fit cancelled",
+            "interrupted": "Fit interrupted because its server stopped",
+        }.get(status, f"Fit {status}")
+        exp.ledger.append_terminal_once(
+            "fit_failed",
+            job_id=job_id,
+            fit=fit_no,
+            params=plan["params"],
+            data=plan["data"],
+            error=error,
+        )
+        public = GovernanceError(
+            error,
+            code="FIT_FAILED",
+            details={"fit": fit_no, "job_status": status},
+            next_actions=["This attempt was counted. Check experiment_report before retrying."],
+        ).to_dict()
+
+    finalized = json.dumps({"_governed_finalized": True, "public": public})
+    with sqlite3.connect(workspace.root / "jobs.db") as db, db:
+        db.execute("UPDATE training_jobs SET result=? WHERE job_id=?", (finalized, job_id))
 
 
 class _ExperimentSummary(BaseModel, extra="allow"):
@@ -89,11 +154,13 @@ def _structured[T](func: Callable[..., T]) -> Callable[..., T | dict[str, Any]]:
 def register_governance_tools(
     mcp: Any,
     workspace: Workspace,
+    jobs: Any,
     *,
     log_tool: Callable[[Callable[..., Any]], Callable[..., Any]] | None = None,
 ) -> None:
     """Register governed experiment tools on an existing MCP server."""
     ws = workspace
+    jobs.runner.add_terminal_callback(partial(_finalize_governed_job, ws))
 
     def experiment(experiment_id: str) -> GovernedExperiment:
         return GovernedExperiment(experiment_id, ws)
@@ -185,14 +252,14 @@ def register_governance_tools(
         evaluation_only_columns: list[str] | None = None,
         min_group_size: StrictInt = 30,
     ) -> dict[str, Any]:
-        """Fit a model on development rows only (never the sealed holdout). Runs the leakage
-        check first; blocking findings return error LEAKAGE_DETECTED. Resolve feature errors
-        using drop_columns, or acknowledged as {column: reason} after you have checked them.
-        gap is a row count or a duration such as "31D". Strict entity overlap cannot be acknowledged or resolved by dropping the ID column;
-        use an entity-disjoint holdout in a new experiment. Every fit and trial is recorded.
-        Returns development metrics and ledger counts, or FIT_FAILED with the reason and fit number if training fails. For binary classification,
-        evaluation_only_columns stay out of training. The selected model's card shows metrics
-        for groups with at least min_group_size rows only after the out-of-time unseal."""
+        """Validate and enqueue a fit on development rows only; never trains on the sealed holdout.
+
+        Returns a job_id promptly after validation. Poll get_job for progress and the final
+        result; cancel_job requests cancellation between trials. Leakage errors are returned
+        before a job is accepted. Failed, cancelled, or interrupted jobs record one fit_failed
+        entry. Strict entity overlap cannot be acknowledged or resolved by dropping the ID
+        column. For binary classification, evaluation_only_columns stay out of training.
+        Holdout group metrics appear only after the out-of-time unseal."""
         kwargs: dict[str, Any] = {"n_splits": n_splits, "gap": gap}
         for key, value in {
             "metric": metric,
@@ -202,15 +269,40 @@ def register_governance_tools(
         }.items():
             if value is not None:
                 kwargs[key] = value
-        return experiment(experiment_id).fit(
+        exp = experiment(experiment_id)
+        plan = exp.prepare_fit(
             n_trials=n_trials,
             drop_columns=drop_columns,
             acknowledged=acknowledged,
             evaluation_only_columns=evaluation_only_columns,
             min_group_size=min_group_size,
-            _structured_failures=True,
             **kwargs,
         )
+        job_id = uuid.uuid4().hex
+        attempt: dict[str, Any] = {"experiment_id": experiment_id, "fit": None, "plan": plan}
+        job_params = {
+            "experiment_id": experiment_id,
+            "n_trials": n_trials,
+            "drop_columns": drop_columns,
+            "acknowledged": acknowledged,
+            **kwargs,
+            "evaluation_only_columns": evaluation_only_columns,
+            "min_group_size": min_group_size,
+            "_governed_fit": attempt,
+        }
+
+        def reserve(db: sqlite3.Connection, key: str) -> None:
+            fit_no = reserve_governed_fit_number(db, experiment_id, key, exp.ledger)
+            attempt["fit"] = fit_no
+            plan["fit"] = fit_no
+
+        jobs.runner.submit(
+            partial(_run_governed_fit, ws.root, ws.allowed_dirs, plan),
+            job_params,
+            prepare_job=reserve,
+            job_id=job_id,
+        )
+        return jobs.get(job_id).view()
 
     @mcp.tool(annotations=READ_ONLY)
     @_log
@@ -250,11 +342,16 @@ def register_governance_tools(
 def create_governed_server(workspace: Workspace | None = None) -> Any:
     """Build the governed MCP server; separate from ``main`` so tests can drive it in memory."""
     ws = workspace or Workspace()
+    from autoxgb.mcp_server import JobManager, register_job_tools
+
+    jobs = JobManager(ws, max_workers=int(os.environ.get("AUTOXGB_MCP_WORKERS", "1")))
     if MCP_V2:
         mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
     else:
         mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS)
-    register_governance_tools(mcp, ws)
+    mcp._autoxgb_jobs = jobs
+    register_job_tools(mcp, jobs)
+    register_governance_tools(mcp, ws, jobs)
     return mcp
 
 
@@ -267,7 +364,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--home", default=None, help="Workspace (default $AUTOXGB_HOME)")
     args = parser.parse_args(argv)
     os.environ.setdefault("AUTOXGB_PROGRESS_BAR", "0")
-    _run_stdio(create_governed_server(Workspace(args.home) if args.home else Workspace()))
+    server = create_governed_server(Workspace(args.home) if args.home else Workspace())
+    try:
+        _run_stdio(server)
+    finally:
+        server._autoxgb_jobs.runner.close()
 
 
 if __name__ == "__main__":

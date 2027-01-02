@@ -149,12 +149,54 @@ class JobRunner:
         self._processes: dict[str, BaseProcess] = {}
         self._watchers: dict[str, Thread] = {}
         self._locks: dict[str, FileLock] = {}
+        self._terminal_callbacks: list[Callable[[dict[str, Any]], None]] = []
         self._closed = False
         with _db(path) as db:
             db.execute("PRAGMA journal_mode=WAL")
             create_job_table(db)
             self._prune_terminal_locks(db)
         self.recover()
+
+    def add_terminal_callback(self, callback: Callable[[dict[str, Any]], None]) -> None:
+        """Register a durable terminal-state reconciler and reconcile existing jobs."""
+        self._terminal_callbacks.append(callback)
+        self._reconcile_terminal_jobs()
+
+    def _notify_terminal(self, job_id: str) -> bool:
+        if not self._terminal_callbacks:
+            return True
+        with _db(self.path) as db:
+            row = db.execute("SELECT * FROM training_jobs WHERE job_id=?", (job_id,)).fetchone()
+        if row is None or row["status"] not in (
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+        ):
+            return False
+        item = dict(row)
+        for field in ("params", "progress", "result"):
+            if item[field] is not None:
+                item[field] = json.loads(item[field])
+        succeeded = True
+        for callback in self._terminal_callbacks:
+            try:
+                callback(item)
+            except Exception:
+                succeeded = False
+                self.logger.exception("Terminal callback failed", extra={"job_id": job_id})
+        return succeeded
+
+    def _reconcile_terminal_jobs(self) -> set[str]:
+        if not self._terminal_callbacks:
+            return set()
+        with _db(self.path) as db:
+            rows = db.execute("""SELECT job_id FROM training_jobs
+                   WHERE status IN ('completed','failed','cancelled','interrupted')""").fetchall()
+        job_ids = {row[0] for row in rows}
+        for row in rows:
+            self._notify_terminal(row[0])
+        return job_ids
 
     def _prune_terminal_locks(self, db: sqlite3.Connection) -> None:
         # Check leftovers once at startup, not on every job-status poll.
@@ -196,13 +238,16 @@ class JobRunner:
                 continue
             # A second client can open the same workspace while the first is
             # alive. An OS lock goes away on process death, unlike a saved PID.
+            status = "active"
             try:
                 lock = self._lock(row[0])
                 with lock.acquire(timeout=0):
-                    self._reap(row[0])
+                    status = self._reap(row[0])
             except Timeout:
                 continue
             self._remove_lock_file(lock)
+            if status != "deleted":
+                self._notify_terminal(row[0])
 
     def _lock(self, job_id: str) -> FileLock:
         return FileLock(f"{self.path}.{job_id}.lock", thread_local=False)
@@ -228,6 +273,7 @@ class JobRunner:
         params: dict[str, Any],
         *,
         create_experiment: Callable[[sqlite3.Connection], int] | None = None,
+        prepare_job: Callable[[sqlite3.Connection, str], None] | None = None,
         job_id: str | None = None,
     ) -> str:
         with self._mutex:
@@ -239,6 +285,10 @@ class JobRunner:
             try:
                 with _db(self.path) as db:
                     experiment_id = create_experiment(db) if create_experiment else None
+                    if prepare_job is not None:
+                        if not db.in_transaction:
+                            db.execute("BEGIN IMMEDIATE")
+                        prepare_job(db, key)
                     db.execute(
                         """INSERT INTO training_jobs(job_id,experiment_id,params,status,created_at)
                            VALUES (?,?,?,'queued',?)""",
@@ -281,8 +331,11 @@ class JobRunner:
                 reader.close()
                 with _db(self.path) as db:
                     _terminal(db, key, "failed", str(exc))
-                self._release(key)
-                context.run(self._signal, key, "failed")
+                try:
+                    self._notify_terminal(key)
+                    context.run(self._signal, key, "failed")
+                finally:
+                    self._release(key)
                 continue
             finally:
                 writer.close()
@@ -309,6 +362,7 @@ class JobRunner:
             try:
                 status = self._reap(key)
                 if status != "deleted":
+                    self._notify_terminal(key)
                     self._signal(key, status)
             finally:
                 del self._processes[key]
@@ -336,18 +390,43 @@ class JobRunner:
             if key in self._locks and key not in self._processes:
                 self._queued = deque(item for item in self._queued if item[0] != key)
                 status = self._reap(key)
-                self._release(key)
+                try:
+                    self._notify_terminal(key)
+                finally:
+                    self._release(key)
                 return status
             return "cancelling"
 
     def records(self, key: str | None = None) -> list[dict[str, Any]]:
         self.recover()
+        reconciled = self._reconcile_terminal_jobs() if key is None else set()
         with _db(self.path) as db:
             rows = db.execute(
                 """SELECT * FROM training_jobs WHERE experiment_id IS NULL
                    AND (? IS NULL OR job_id=?) ORDER BY created_at DESC""",
                 (key, key),
             ).fetchall()
+        terminal = [
+            row["job_id"]
+            for row in rows
+            if row["status"]
+            in (
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+            )
+            and row["job_id"] not in reconciled
+        ]
+        for job_id in terminal:
+            self._notify_terminal(job_id)
+        if terminal:
+            with _db(self.path) as db:
+                rows = db.execute(
+                    """SELECT * FROM training_jobs WHERE experiment_id IS NULL
+                       AND (? IS NULL OR job_id=?) ORDER BY created_at DESC""",
+                    (key, key),
+                ).fetchall()
         result = []
         for row in rows:
             item = dict(row)
@@ -355,6 +434,10 @@ class JobRunner:
             for field in ("params", "progress", "result"):
                 if item[field] is not None:
                     item[field] = json.loads(item[field])
+            if "_governed_fit" in item["params"] and not (
+                item["result"] and item["result"].get("_governed_finalized")
+            ):
+                item["result"] = None
             result.append(item)
         return result
 
@@ -363,8 +446,11 @@ class JobRunner:
             self._closed = True
             while self._queued:
                 key, _, _ = self._queued.popleft()
-                self._reap(key)
-                self._release(key)
+                try:
+                    self._reap(key)
+                    self._notify_terminal(key)
+                finally:
+                    self._release(key)
             watchers = list(self._watchers.values())
             for proc in self._processes.values():
                 if proc.is_alive():

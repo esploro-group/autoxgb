@@ -39,25 +39,34 @@ allowlist.
 | `start_experiment(path, target, time_column?, holdout_start?, ...)` | write | Declare the experiment, its data and target, and optionally a sealed out-of-time holdout |
 | `list_governed_experiments()` | read | List experiments, ledger status, fit counts and holdout state |
 | `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | write | Check features and record leakage findings before fitting |
-| `fit(experiment_id, n_trials?, ...)` | write | Synchronously fit on development rows, record each attempt and return development metrics |
+| `fit(experiment_id, n_trials?, ...)` | write | Validates leakage and queues a fit on development rows; returns a `job_id` |
 | `experiment_report(experiment_id)` | read | Report ledger counts, fit results, leakage checks and holdout state |
 | `unseal_holdout(experiment_id, model_id, reason)` | write | Evaluate the chosen model on the sealed holdout once |
 | `model_card(experiment_id, model_id, intended_use?, limitations?)` | write | Write a model card and inventory record with governance evidence |
 
 Use the tools in this order: declare the experiment with `start_experiment`,
-review `check_leakage`, then call `fit`. Select a candidate using development
-metrics before calling `unseal_holdout`; the holdout cannot be unsealed twice.
-Governed `fit` is synchronous on the main server too: it does not return a job
-ID or use the `train_model` job queue, so keep `n_trials` small for interactive
-calls.
+review `check_leakage`, then call `fit`. A successful validation returns a
+`job_id` immediately. Poll `get_job(job_id)` for progress and the final result;
+use `cancel_job(job_id)` to request cancellation between trials. Select a
+candidate using completed development metrics before calling `unseal_holdout`;
+the holdout cannot be unsealed twice. The standalone
+`python -m autoxgb.governance.mcp` server exposes the same job status and
+cancellation tools.
 
 Refusals are structured tool results with `ok: false` and an `error` object;
 branch on `error.code` rather than parsing messages. Examples include
 `DATA_NOT_FOUND` (missing or disallowed dataset), `HOLDOUT_REQUIRED`,
 `LEAKAGE_DETECTED`, `FIT_FAILED`, `HOLDOUT_SEALED`,
-`HOLDOUT_ALREADY_UNSEALED` and `UNKNOWN_EXPERIMENT`. With HTTP bearer tokens,
-`list_governed_experiments` and `experiment_report` require `read`; the other
-governed tools require `train`.
+`HOLDOUT_ALREADY_UNSEALED` and `UNKNOWN_EXPERIMENT`. Validation and leakage
+refusals occur before a job is accepted. A failed, cancelled or interrupted job
+has a structured `FIT_FAILED` result in `get_job` and exactly one corresponding
+`fit_failed` ledger entry; successful jobs expose their fit result there.
+Interrupted jobs are not replayed after restart. Their terminal ledger event is
+reconciled from the persisted job record when the workspace is reopened.
+
+With HTTP bearer tokens, `list_governed_experiments`, `experiment_report`,
+`get_job`, and `list_jobs` require `read`; fit submission, `cancel_job`, and the
+other governed write tools require `train`.
 
 The standalone governed server remains available with
 `python -m autoxgb.governance.mcp [--home PATH]`. It retains the
@@ -122,7 +131,9 @@ stops its workers.
 
 Jobs are stored in `jobs.db` in the MCP workspace. A new session in the same
 workspace can look up earlier results by ID. Unfinished jobs whose owner
-stopped are marked `interrupted` and are not restarted automatically.
+stopped are marked `interrupted` and are not restarted automatically. Governed
+fit terminal ledger entries are reconciled from these persisted terminal job
+records; reconciliation is idempotent.
 Use `cancel_job` to stop a queued job or ask a worker to stop between trials.
 Poll until `cancelling` changes to `cancelled`. If training finished first,
 the completed model remains available.

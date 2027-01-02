@@ -66,8 +66,8 @@ A model fitted in a governed experiment keeps its out-of-time holdout sealed her
 compare_models on sealed rows returns ok=false with error.code HOLDOUT_SEALED, and
 predict, check_stability, explain_model and adverse_action_reasons on those rows are
 recorded in its ledger. For a governed workflow, use start_experiment -> check_leakage ->
-fit -> unseal_holdout (once, after selecting on development metrics) -> model_card.
-Governed fit runs synchronously; it does not use the train_model job queue.
+fit (returns a job_id; poll get_job or cancel_job) -> unseal_holdout (once, after
+selecting on development metrics) -> model_card.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -94,6 +94,15 @@ class Job:
 
     def view(self) -> dict[str, Any]:
         d = asdict(self)
+        if "_governed_fit" in self.params:
+            d["params"] = {
+                key: value for key, value in self.params.items() if not key.startswith("_")
+            }
+            if self.result and self.result.get("_governed_finalized"):
+                d["result"] = self.result["public"]
+            else:
+                d["result"] = None
+            return d
         if self.status == "completed" and self.result:
             r = self.result
             d["result"] = {
@@ -174,6 +183,51 @@ class JobManager:
             time.sleep(0.1)
             job = self.get(job.job_id)
         return job
+
+
+def register_job_tools(
+    mcp: Any,
+    jobs: JobManager,
+    *,
+    log_tool: Any = None,
+) -> None:
+    """Register the shared persistent-job status and cancellation tools."""
+    wrap = log_tool or (lambda func: func)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @wrap
+    def get_job(job_id: str) -> dict[str, Any]:
+        """Status and progress for a training job, including its final result or error."""
+        return jobs.get(job_id).view()
+
+    @mcp.tool(annotations=WRITES)
+    @wrap
+    def cancel_job(job_id: str) -> dict[str, Any]:
+        """Request cancellation between trials. Poll get_job to see whether it or completion won."""
+        jobs.get(job_id)
+        jobs.runner.cancel(job_id)
+        return jobs.get(job_id).view()
+
+    @mcp.tool(annotations=READ_ONLY)
+    @wrap
+    def list_jobs() -> list[dict[str, Any]]:
+        """List jobs in this workspace, most recent first."""
+        out = []
+        for row in jobs.runner.records():
+            job = Job(**row)
+            result = job.result or {}
+            if result.get("_governed_finalized"):
+                result = result["public"]
+            elif "_governed_fit" in job.params:
+                result = {}
+            out.append(
+                {
+                    key: job.view()[key]
+                    for key in ("job_id", "status", "created_at", "finished_at", "progress")
+                }
+                | {"model_id": result.get("model_id"), "error": job.error}
+            )
+        return out
 
 
 def create_server(
@@ -301,31 +355,7 @@ def create_server(
             job = jobs.wait(job, min(float(wait_seconds), 300.0))
         return job.view()
 
-    @mcp.tool(annotations=READ_ONLY)
-    @_log_tool
-    def get_job(job_id: str) -> dict[str, Any]:
-        """Status of a training job: queued | running | cancelling | cancelled | interrupted | completed | failed, Optuna
-        progress (trial / n_trials / best_value), and on completion the model_id,
-        holdout metrics, tuning fold summary and top SHAP features."""
-        return jobs.get(job_id).view()
-
-    @mcp.tool(annotations=WRITES)
-    @_log_tool
-    def cancel_job(job_id: str) -> dict[str, Any]:
-        """Request cancellation between trials. Poll get_job until cancelled."""
-        jobs.get(job_id)
-        jobs.runner.cancel(job_id)
-        return jobs.get(job_id).view()
-
-    @mcp.tool(annotations=READ_ONLY)
-    @_log_tool
-    def list_jobs() -> list[dict[str, Any]]:
-        """List training jobs in this workspace (most recent first)."""
-        return [
-            {k: j.view()[k] for k in ("job_id", "status", "created_at", "finished_at", "progress")}
-            | {"model_id": (j.result or {}).get("model_id"), "error": j.error}
-            for j in (Job(**row) for row in jobs.runner.records())
-        ]
+    register_job_tools(mcp, jobs, log_tool=_log_tool)
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
@@ -439,7 +469,7 @@ def create_server(
         during training. Returns the markdown and its path."""
         return ws.model_card(model_id, intended_use=intended_use, limitations=limitations)
 
-    register_governance_tools(mcp, ws, log_tool=_log_tool)
+    register_governance_tools(mcp, ws, jobs, log_tool=_log_tool)
 
     @mcp.resource("autoxgb://models", mime_type="application/json")
     def models_resource() -> list[dict[str, Any]]:
