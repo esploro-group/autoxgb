@@ -13,11 +13,13 @@ from autoxgb.templates.finance import FinanceTemplate, FraudDetectionTemplate
 from autoxgb.templates.healthcare import HealthcareTemplate, ReadmissionPredictionTemplate
 from autoxgb.templates.logistics import LogisticsTemplate, SupplyChainTemplate
 from autoxgb.templates.manufacturing import ManufacturingTemplate, PredictiveMaintenanceTemplate
+from autoxgb.templates.markets import MarketReturnTemplate, forward_returns
 from autoxgb.templates.registry import TemplateRegistry, get_registry, register_template
 from autoxgb.templates.retail import DemandForecastingTemplate, RetailTemplate
 
 # Auto-register all templates
 _registry = get_registry()
+register_template(MarketReturnTemplate)
 register_template(FinanceTemplate)
 register_template(FraudDetectionTemplate)
 register_template(RetailTemplate)
@@ -34,6 +36,8 @@ __all__ = [
     "TemplateRegistry",
     "get_registry",
     "register_template",
+    "MarketReturnTemplate",
+    "forward_returns",
     "FinanceTemplate",
     "FraudDetectionTemplate",
     "RetailTemplate",

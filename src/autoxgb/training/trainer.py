@@ -374,6 +374,7 @@ class AutoXGBTrainer:
         *,
         model_card_intervals: bool = False,
         reserve_validation: bool = False,
+        market_returns: pd.Series | None = None,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
@@ -382,6 +383,7 @@ class AutoXGBTrainer:
             X: Training features. If ``time_column`` is set for time-based
                 validation, it must be present and is used only for ordering.
             y: Training target
+            market_returns: Signed returns aligned with X for market holdout metrics.
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
             reserve_validation: Reserve validation_data for final scoring.
                 Tune on training rows only and fail if no inner split is possible.
@@ -479,6 +481,12 @@ class AutoXGBTrainer:
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
         self.holdout_group_report_ = None
+        if market_returns is not None and (
+            self.time_column is None
+            or validation_data is not None
+            or not market_returns.index.equals(X.index)
+        ):
+            raise ValueError("Market returns require aligned rows and an internal time holdout")
         if evaluation_only is not None:
             if validation_data is not None:
                 raise ValueError("evaluation_only requires an internal holdout")
@@ -952,6 +960,22 @@ class AutoXGBTrainer:
         else:
             self.training_metrics = self._evaluate(
                 task, self.model, X_val_encoded, np.asarray(y_val)
+            )
+        if market_returns is not None:
+            from autoxgb.templates.markets import market_metrics
+
+            scores = (
+                self._probabilities(X_val_encoded)[:, 1]
+                if task == "classification"
+                else self.model.predict(X_val_encoded)
+            )
+            self.training_metrics.update(
+                market_metrics(
+                    times.iloc[X_val.index].to_numpy(),
+                    market_returns.iloc[order[X_val.index]].to_numpy(),
+                    scores,
+                    task,
+                )
             )
         self.holdout_features_ = X_val
 

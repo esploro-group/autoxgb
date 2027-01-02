@@ -11,6 +11,8 @@ import pandas as pd
 # the ranking metrics (Gini, KS, Brier, alert budgets); regression the error metrics.
 REPORTED_METRICS = frozenset(
     {
+        "hit_rate",
+        "information_coefficient",
         "accuracy",
         "precision",
         "recall",
