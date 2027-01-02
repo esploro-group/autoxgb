@@ -420,6 +420,36 @@ def test_outcome_name_ignores_unrelated_off():
     assert warned == set()
 
 
+def test_numeric_time_column_does_not_flag_dates_as_future():
+    df = pd.DataFrame(
+        {
+            "year": np.tile(np.arange(2015, 2020), 40),
+            "approval_date": "2014-01-01",
+            "x": np.linspace(0, 1, 200),
+            "y": [0, 1] * 100,
+        }
+    )
+
+    report = check_leakage(df, "y", time_column="year")
+
+    assert not any(f.code == "future_dated_column" for f in report.findings)
+
+
+def test_numeric_time_column_still_flags_time_proxy():
+    df = pd.DataFrame(
+        {
+            "period": np.arange(100),
+            "row_number": np.arange(100),
+            "x": np.linspace(0, 1, 100),
+            "y": [0, 1] * 50,
+        }
+    )
+
+    report = check_leakage(df, "y", time_column="period")
+
+    assert any(f.code == "time_proxy" and f.column == "row_number" for f in report.findings)
+
+
 def test_check_leakage_clean_data_passes():
     df = credit_frame().drop(columns=LEAKS)
     report = check_leakage(df, "default", time_column="application_date")
@@ -1088,6 +1118,46 @@ def test_start_rejects_bad_availability(tmp_path: Path, credit_csv: Path, overri
     with pytest.raises(GovernanceError) as err:
         GovernedExperiment.start(credit_csv, "default", workspace=ws, **kwargs)
     assert err.value.code == code
+    assert list_experiments(ws) == []
+
+
+@pytest.mark.parametrize(
+    "id_columns,bad",
+    [
+        (["default"], "default"),
+        (["application_date"], "application_date"),
+    ],
+)
+def test_start_rejects_target_or_time_in_id_columns(
+    tmp_path: Path, credit_csv: Path, id_columns: list[str], bad: str
+):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=id_columns,
+            workspace=ws,
+        )
+    assert err.value.code == "INVALID_ARGUMENT"
+    assert bad in str(err.value)
+    assert list_experiments(ws) == []
+
+
+def test_start_materializes_id_columns_iterator(tmp_path: Path, credit_csv: Path):
+    ws = Workspace(tmp_path / "ws")
+    with pytest.raises(GovernanceError) as err:
+        GovernedExperiment.start(
+            credit_csv,
+            "default",
+            time_column="application_date",
+            holdout_start="2019-12-01",
+            id_columns=(c for c in ["missing_col"]),
+            workspace=ws,
+        )
+    assert err.value.code == "COLUMN_NOT_FOUND"
     assert list_experiments(ws) == []
 
 

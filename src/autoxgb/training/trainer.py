@@ -314,7 +314,7 @@ class AutoXGBTrainer:
                     report["calibrated"] = calibration_report(
                         y_enc, proba[:, 1], self.holdout_gains_
                     )
-            metrics = evaluator.evaluate(y_enc, y_pred, proba)
+            metrics = evaluator.evaluate(y_enc, y_pred, proba, labels=range(proba.shape[1]))
             if binary_holdout:
                 scores = proba[:, 1].astype(float)
                 metrics["brier_score"] = report.get("calibrated", report["raw"])["brier_score"]

@@ -213,6 +213,28 @@ class TestHolidayCalendar:
         assert "cal_is_holiday" in features.columns
         assert "cal_is_custom_event" in features.columns
 
+    def test_generate_features_major_holiday_matches_is_holiday(self):
+        """is_major_holiday is the integer form of is_holiday."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.to_datetime(["2024-01-01", "2024-06-15", "2024-07-04"])
+
+        features = calendar.generate_features(dates)
+
+        assert features["is_holiday"].tolist() == [True, False, True]
+        assert features["is_major_holiday"].tolist() == [int(v) for v in features["is_holiday"]]
+
+    def test_generate_features_major_holiday_matches_is_holiday_with_prefix(self):
+        """Prefixed is_major_holiday is the integer form of prefixed is_holiday."""
+        calendar = HolidayCalendar(country="US", years=[2024])
+        dates = pd.to_datetime(["2024-01-01", "2024-06-15", "2024-07-04"])
+
+        features = calendar.generate_features(dates, prefix="cal_")
+
+        assert features["cal_is_holiday"].tolist() == [True, False, True]
+        assert features["cal_is_major_holiday"].tolist() == [
+            int(v) for v in features["cal_is_holiday"]
+        ]
+
     def test_is_holiday_feature_correctness(self):
         """Test is_holiday feature correctness."""
         calendar = HolidayCalendar(country="US", years=[2024])

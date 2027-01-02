@@ -19,7 +19,7 @@ from autoxgb._jobs import Worker, _Stopped  # noqa: E402
 from autoxgb.governance import GovernedExperiment  # noqa: E402
 from autoxgb.governance.experiment import reserve_governed_fit_number  # noqa: E402
 from autoxgb.governance.ledger import ExperimentLedger  # noqa: E402
-from autoxgb.governance.mcp import MCP_V2, create_governed_server  # noqa: E402
+from autoxgb.governance.mcp import create_governed_server  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 from tests.unit.test_governance import LEAKS, credit_frame  # noqa: E402
 
@@ -37,16 +37,10 @@ TOOLS = {
 @asynccontextmanager
 async def client_for(server):
     try:
-        if MCP_V2:
-            from mcp.client.client import Client
+        from mcp.client.client import Client
 
-            async with Client(server) as client:
-                yield client
-        else:
-            from mcp.shared.memory import create_connected_server_and_client_session
-
-            async with create_connected_server_and_client_session(server._mcp_server) as session:
-                yield session
+        async with Client(server) as client:
+            yield client
     finally:
         jobs = getattr(server, "_autoxgb_jobs", None)
         if jobs is not None:

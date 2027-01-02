@@ -315,6 +315,13 @@ class GovernedExperiment:
                     "availability is for features, not the target or time column",
                     code="INVALID_ARGUMENT",
                 )
+        id_columns = list(id_columns or [])
+        for id_column in id_columns:
+            if id_column is not None and id_column in (target, time_column):
+                raise GovernanceError(
+                    f"id_columns must differ from the target and time column: {id_column!r}",
+                    code="INVALID_ARGUMENT",
+                )
         for column in [
             target,
             time_column,
@@ -1161,7 +1168,9 @@ def _holdout_metrics(
                     code="UNSEEN_CLASSES",
                 )
             y_true = trainer.label_encoder.transform(y_true)
-        metrics = ModelEvaluator("classification").evaluate(y_true, proba.argmax(axis=1), proba)
+        metrics = ModelEvaluator("classification").evaluate(
+            y_true, proba.argmax(axis=1), proba, labels=range(proba.shape[1])
+        )
         if proba.shape[1] == 2:
             metrics["brier_score"] = float(np.mean((proba[:, 1] - y_true) ** 2))
             if groups is not None:

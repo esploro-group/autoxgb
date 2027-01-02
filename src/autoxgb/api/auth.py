@@ -390,7 +390,11 @@ def mcp_tool_scope(server: Any, *, read_tools: Iterable[str] = ()) -> ToolScope:
         if not cache:
             for tool in await server.list_tools():
                 ann = getattr(tool, "annotations", None)
-                is_read = tool.name in explicit_read or getattr(ann, "readOnlyHint", False)
+                # mcp 2.x exposes snake_case fields; 1.x used the camelCase names.
+                hint = getattr(ann, "read_only_hint", None)
+                if hint is None:
+                    hint = getattr(ann, "readOnlyHint", False)
+                is_read = tool.name in explicit_read or bool(hint)
                 cache[tool.name] = READ if is_read else TRAIN
         return cache.get(name, TRAIN)
 

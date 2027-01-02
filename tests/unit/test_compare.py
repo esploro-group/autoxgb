@@ -142,6 +142,31 @@ def test_compare_workspace_and_cli(comparison, monkeypatch):
     assert report.exit_code == 0 and report.stdout.strip() == result["markdown"].strip()
 
 
+def test_compare_files_allow_unsigned_legacy_models(comparison, monkeypatch):
+    ws, good, bad, holdout = comparison
+    monkeypatch.setenv("AUTOXGB_HOME", str(ws.root))
+    monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "test-only")
+    models = [ws.models_dir / k / "model.pkl" for k in (bad, good)]
+    args = ["compare", *map(str, models), str(holdout), "--target", "outcome"]
+    runner = CliRunner()
+    rejected = runner.invoke(app, args)
+    assert rejected.exit_code == 1
+    assert "Missing model signature" in rejected.output
+    with pytest.warns(UserWarning, match="unsigned"):
+        legacy = runner.invoke(app, [*args, "--allow-unsigned"])
+    assert legacy.exit_code == 0, legacy.output
+    # The flag covers a missing signature, never a wrong one, for either model.
+    for model in models:
+        signature = model.with_name(model.name + ".sig")
+        signature.write_text("wrong")
+        try:
+            mismatch = runner.invoke(app, [*args, "--allow-unsigned"])
+        finally:
+            signature.unlink()
+        assert mismatch.exit_code == 1
+        assert "Model signature mismatch" in mismatch.output
+
+
 def test_compare_identity_and_ties(comparison):
     ws, model, _, holdout = comparison
     result = ws.compare(model, model, holdout, target="outcome")

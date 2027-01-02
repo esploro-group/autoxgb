@@ -38,14 +38,7 @@ from autoxgb.governance.experiment import (
 )
 from autoxgb.workspace import Workspace, WorkspaceError
 
-try:  # mcp >= 2.0 renamed FastMCP to MCPServer
-    from mcp.server.mcpserver import MCPServer as _ServerClass
-
-    MCP_V2 = True
-except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as _ServerClass
-
-    MCP_V2 = False
+from mcp.server.mcpserver import MCPServer
 
 INSTRUCTIONS = """\
 Governed model building with AutoXGBoost. Every fit and hyperparameter trial is counted
@@ -345,10 +338,7 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
     from autoxgb.mcp_server import JobManager, register_job_tools
 
     jobs = JobManager(ws, max_workers=int(os.environ.get("AUTOXGB_MCP_WORKERS", "1")))
-    if MCP_V2:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
-    else:
-        mcp = _ServerClass("autoxgb-governed", instructions=INSTRUCTIONS)
+    mcp = MCPServer("autoxgb-governed", instructions=INSTRUCTIONS, version=__version__)
     mcp._autoxgb_jobs = jobs
     register_job_tools(mcp, jobs)
     register_governance_tools(mcp, ws, jobs)

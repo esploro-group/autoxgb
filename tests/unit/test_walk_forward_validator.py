@@ -349,7 +349,9 @@ class TestWalkForwardValidator:
             assert isinstance(scores, np.ndarray)
             assert len(scores) > 0
 
-    @pytest.mark.parametrize("scoring", ["fold", "train_size", "test_size", "mapee"])
+    @pytest.mark.parametrize(
+        "scoring", ["fold", "train_size", "test_size", "mapee", "interval_coverage"]
+    )
     def test_invalid_scoring_never_fits(self, scoring):
         class CountingModel(LinearRegression):
             fits = 0

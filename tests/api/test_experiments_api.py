@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from autoxgb.api.server import create_app
+from tests.api._jobs import wait_for_experiment
 
 
 def _upload_sample_dataset(client: TestClient) -> int:
@@ -74,3 +75,34 @@ def test_create_experiment_accepts_valid_request(tmp_path, task):
         body = response.json()
         assert body["status"] == "queued"
         client.post(f"/api/train/{body['id']}/cancel")
+
+
+@pytest.mark.slow
+def test_auto_experiment_trains_regressor_on_few_decimal_values(tmp_path):
+    csv = "x1,x2,y\n" + "".join(
+        f"{i % 11 + 0.5},{(i * 3) % 13},{1.25 + 1.5 * (i % 15):.2f}\n" for i in range(90)
+    )
+    with TestClient(create_app(str(tmp_path))) as client:
+        dataset_resp = client.post(
+            "/api/datasets", files={"file": ("decimals.csv", csv, "text/csv")}
+        )
+        assert dataset_resp.status_code == 200
+        dataset_id = dataset_resp.json()["id"]
+
+        created = client.post(
+            "/api/experiments",
+            json={
+                "dataset_id": dataset_id,
+                "target_column": "y",
+                "task": "auto",
+                "n_trials": 1,
+                "test_size": 0.2,
+            },
+        )
+        assert created.status_code == 200
+        exp_id = created.json()["id"]
+
+        assert wait_for_experiment(client, exp_id) == "completed"
+        body = client.get(f"/api/experiments/{exp_id}").json()
+        assert body["status"] == "completed", body["message"]
+        assert body["task"] == "regression"

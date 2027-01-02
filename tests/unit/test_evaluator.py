@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from autoxgb import AutoXGBTrainer
 from autoxgb.validation.evaluator import ModelEvaluator, calibration_report, gains_table
 
 
@@ -55,6 +56,59 @@ def test_binary_class_labels(task, labels):
     assert metrics["f1_score"] == pytest.approx(0.8)
     assert metrics["roc_auc"] == 1.0
     assert metrics["ks_statistic"] == 1.0
+
+
+@pytest.mark.parametrize("labels", [[0, 1, 2], ["a", "b", "c"]])
+@pytest.mark.parametrize("predicted", [[1, 2, 1, 2], [1, 2, 1, 0]])
+def test_multiclass_holdout_with_two_classes(labels, predicted):
+    """The third class is missing from y_true, and only sometimes predicted."""
+    classes = np.array(labels)
+    y_true, y_pred = classes[[1, 2, 1, 2]], classes[predicted]
+    scores = np.full((4, 3), 0.1)
+    scores[np.arange(4), predicted] = 0.8
+    share = np.mean(np.array(predicted) == [1, 2, 1, 2])
+    evaluator = ModelEvaluator("classification")
+
+    metrics = evaluator.evaluate(y_true, y_pred, scores, labels=classes)
+    assert set(metrics) == {"accuracy", "precision", "recall", "f1_score", "roc_auc"}
+    assert metrics["precision"] == 1.0
+    assert metrics["recall"] == share
+    assert metrics["roc_auc"] == pytest.approx(1.0 if share == 1 else 0.875)
+
+    # The number of probability columns is enough to tell that it is not binary.
+    assert "gini_coefficient" not in evaluator.evaluate(y_true, y_pred, scores)
+    # Without probabilities, the fitted classes are.
+    assert "true_positives" not in evaluator.evaluate(y_true, y_pred, labels=classes)
+
+
+@pytest.mark.parametrize("labels", [[0, 1], ["no", "yes"]])
+def test_binary_holdout_with_one_class(labels):
+    classes = np.array(labels)
+    scores = np.array([[0.9, 0.1], [0.2, 0.8], [0.7, 0.3]])
+
+    metrics = ModelEvaluator("classification").evaluate(
+        classes[[0, 0, 0]], classes[[0, 1, 0]], scores, labels=classes
+    )
+
+    assert metrics["precision"] == metrics["recall"] == 0.0
+    assert metrics["false_positives"] == 1.0
+    assert metrics["true_negatives"] == 2.0
+    assert "roc_auc" not in metrics
+
+
+def test_fit_when_the_latest_rows_lack_a_class():
+    """The time-based holdout has classes 1 and 2, and one row is predicted as 0."""
+    rng = np.random.default_rng(0)
+    y = np.r_[np.arange(240) % 3, np.arange(60) % 2 + 1]
+    x = y + rng.normal(0, 0.1, 300)
+    x[-1] = 0.0
+    X = pd.DataFrame({"x": x, "t": pd.date_range("2024-01-01", periods=300)})
+
+    trainer = AutoXGBTrainer(task="classification", n_trials=1, time_column="t").fit(X, y)
+
+    assert trainer.training_metrics["accuracy"] == pytest.approx(59 / 60)
+    assert trainer.training_metrics["roc_auc"] > 0.9
+    assert "gini_coefficient" not in trainer.training_metrics
 
 
 def test_evaluator_regression_metrics():
